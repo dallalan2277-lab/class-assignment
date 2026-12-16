@@ -1,6 +1,6 @@
 // RepairDashboard.jsx — [G2A] 보정 결과 현황판(S4 맨 위, 보정 방식).
 // 언제나 compareToBase(기초 배정안, 지금 편성안)를 다시 계산한 값으로 그린다(직접 고친 뒤에도 그대로 맞음).
-// 세 질문에 답한다: 무엇이 문제인가 / 누구를 교환하면 해결되는가 / 교환 이후 다른 문제는 없는가
+// 세 질문에 답한다: 무엇이 문제였는가 / 누구를 교환해 해결했는가 / 교환한 뒤 다른 문제는 없는가
 // 근거는 검증기 reasons 에서만 만들고, 등급·석차 값은 문장에 넣지 않는다(표의 반 평균은 숫자로만 보여 준다).
 import { violationLines, preferBrokenText, studentReasonTexts, counterpartText, EXCHANGE_KIND_TEXT, criteriaViolationText, academicWord, repairMinimalityLines, SOFT_TIME_LIMIT_TEXT, repairEditedNote, meanChangeCell } from '../state/teacherText.mjs';
 import { actions } from '../state/appStore.mjs';
@@ -216,19 +216,19 @@ export function RepairDashboard({ compare, ctx, L }) {
             <div class="row"><button type="button" class="btn" onClick={() => { actions.go('S3'); actions.runRepair({ timeLimitMs: 30000 }); }}>시간을 더 주고 다시 보정(30초)</button></div>
           </div>
         ) : null}
-        <h3>무엇이 문제인가</h3>
+        <h3>무엇이 문제였는가</h3>
         <p class="small muted">'지도 부담이 몰린 반'은 −3 학생이나 음(−) 등급 학생이 고르게 나눴을 때보다 많은 반입니다.</p>
         <ProblemTable cmp={cmp} />
       </section>
 
       <section class="panel" aria-labelledby="s4-repair-who" data-tour="s4-repair-exchanges">
-        <h2 id="s4-repair-who">누구를 교환하면 해결되는가</h2>
+        <h2 id="s4-repair-who">누구를 교환해 해결했는가</h2>
         <p class="small muted">함께 옮겨야 풀리는 학생끼리 묶어 보여 줍니다. '함께 바꾼 학생'은 문제 학생을 옮길 때 인원·남녀 수{academicWord(unit) ? `·${academicWord(unit)}` : ''} 균형을 맞추려고 맞바꾼 상대입니다.</p>
         <Exchanges cmp={cmp} L={L} names={names} unit={unit} base={base} plan={ctx.plan} />
       </section>
 
       <section class="panel" aria-labelledby="s4-repair-verify" data-tour="s4-repair-verify">
-        <h2 id="s4-repair-verify">교환 이후 다른 문제는 없는가</h2>
+        <h2 id="s4-repair-verify">교환한 뒤 다른 문제는 없는가</h2>
         <p class="small muted">편성 계산과 따로 만든 검증기가 지금 이 안을 처음부터 다시 검사한 결과입니다.</p>
         <Verify cmp={cmp} names={names} L={L} unit={unit} />
       </section>

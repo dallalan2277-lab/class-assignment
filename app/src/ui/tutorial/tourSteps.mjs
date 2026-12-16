@@ -209,7 +209,7 @@ const REPAIR_STEPS = [
   },
   {
     id: 'repair-09-exchanges',
-    label: '누구를 교환하면 해결되는가',
+    label: '누구를 교환해 해결했는가',
     screen: 'S4',
     spot: [sel('s4-repair-exchanges')],
     solid: true,
@@ -217,7 +217,7 @@ const REPAIR_STEPS = [
     waitMs: PLAN_WAIT_MS,
     waitText: WAIT_REPAIR,
     missingText: MISSING_REPAIR,
-    title: '"누구를 교환하면 해결되는가"에서 교환 묶음과 근거를 봐요',
+    title: '"누구를 교환해 해결했는가"에서 교환 묶음과 근거를 봐요',
     body: [
       '함께 옮겨야 풀리는 학생끼리 한 묶음으로 보여 줘요. 두 반이 맞바꾸기도 하고, 세 반이 차례로 돌려 바꾸기도 해요.',
       '묶음마다 어떤 문제가 풀렸는지 근거가 적혀 있어요. "함께 바꾼 학생"은 인원·남녀 수·석차 균형을 맞추려고 맞바꾼 상대예요.',
@@ -225,7 +225,7 @@ const REPAIR_STEPS = [
   },
   {
     id: 'repair-10-verify',
-    label: '교환 이후 다른 문제는 없는가',
+    label: '교환한 뒤 다른 문제는 없는가',
     screen: 'S4',
     spot: [sel('s4-repair-verify')],
     solid: true,
@@ -233,7 +233,7 @@ const REPAIR_STEPS = [
     waitMs: PLAN_WAIT_MS,
     waitText: WAIT_REPAIR,
     missingText: MISSING_REPAIR,
-    title: '"교환 이후 다른 문제는 없는가"를 확인해요',
+    title: '"교환한 뒤 다른 문제는 없는가"를 확인해요',
     body: [
       '편성 계산과 따로 만든 검증기가 바꾼 안을 처음부터 다시 검사해요. 필수 조건 위반이 0건인지, 새로 생긴 문제는 없는지 여기서 봐요.',
     ],
@@ -732,8 +732,8 @@ export const SCREEN_HELP_TOURS = Object.freeze({
   S4: [
     help('s4-intro', null, '결과 현황판이에요', '만든 안이 얼마나 고르게 나뉘었는지 확인해요. 보정 방식이면 기초 배정과 무엇이 달라졌는지도 위쪽에 먼저 보여 줘요.'),
     help('s4-repair-summary', ['s4-repair-summary'], '기초 배정안과 비교', '전체 가운데 기초 배정 그대로인 학생과 바꾼 학생 수, 그 비율이 나와요. 바꾼 학생 수가 가장 적은지까지 확인됐는지는 막대 아래의 안내 문장을 확인하세요.'),
-    help('s4-repair-exchanges', ['s4-repair-exchanges'], '누구를 교환하면 해결되는가', '함께 옮겨야 풀리는 학생끼리 묶어서, 어떤 문제가 풀렸는지 근거와 함께 보여 줘요.'),
-    help('s4-repair-verify', ['s4-repair-verify'], '교환 이후 다른 문제는 없는가', '편성 계산과 따로 만든 검증기가 지금 안을 처음부터 다시 검사한 결과예요. 필수 조건 위반과 새로 생긴 문제를 확인해요.'),
+    help('s4-repair-exchanges', ['s4-repair-exchanges'], '누구를 교환해 해결했는가', '함께 옮겨야 풀리는 학생끼리 묶어서, 어떤 문제가 풀렸는지 근거와 함께 보여 줘요.'),
+    help('s4-repair-verify', ['s4-repair-verify'], '교환한 뒤 다른 문제는 없는가', '편성 계산과 따로 만든 검증기가 지금 안을 처음부터 다시 검사한 결과예요. 필수 조건 위반과 새로 생긴 문제를 확인해요.'),
     help('s4-repair-class-table', ['s4-repair-class-table'], '반별 전후 비교', '반마다 인원·남녀 수·반 평균·등급 분포가 기초 배정과 어떻게 다른지 보여 줘요. 교육적으로 알맞은지는 선생님이 판단해요.'),
     help('s4-chart', ['s4-grade-chart'], '학급별 7단계 막대그래프', '한 줄이 한 반이고, 왼쪽 −3부터 오른쪽 +3까지 등급별 학생 수가 이어져 있어요. 구간을 누르면 아래에 자세한 내용이 나와요.'),
     help('s4-table', ['s4-metrics-table'], '핵심 지표 표', '반별 인원, 남녀 수, 양·음 학생 수와 합계, +3·−3 인원을 숫자로 비교해요.'),
