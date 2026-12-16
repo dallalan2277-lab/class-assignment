@@ -195,9 +195,9 @@ export const ACADEMIC_AGGREGATES = Object.freeze(['mean_of_available']);
 /** 성적 설정 기본값. minSubjects=3 은 [교사 확인] 임시값. */
 export const DEFAULT_ACADEMIC_SETTINGS = Object.freeze({ enabled: true, subjects: Object.freeze([]), direction: 'higher_better', aggregate: 'mean_of_available', minSubjects: 3 });
 export const NUMBERING_RULES = Object.freeze(['name_ko']);
-/** 협의회 참여 교사 화면 집계 수준. 기본은 더 안전한 'sizeGender'(인원·성비만) — 05 §2.11, 06 질문 3. */
-export const PARTICIPANT_STATS_LEVELS = Object.freeze(['sizeGender', 'full']);
-export const DEFAULT_PARTICIPANT_STATS_LEVEL = 'sizeGender';
+/** 학급 집계 수준. 기본은 더 안전한 'sizeGender'(인원·성비만) — 05 §2.11, 06 질문 3. */
+export const CLASS_STATS_LEVELS = Object.freeze(['sizeGender', 'full']);
+export const DEFAULT_CLASS_STATS_LEVEL = 'sizeGender';
 export const OPTIONAL_RULE_TYPES = Object.freeze(['special_education_spread', 'twins', 'homonym_separate', 'emotional_support', 'sibling', 'origin_school_spread']);
 
 /** 성적을 이번 편성에 쓰는가. academicSettings 가 없으면(PoC 자료) 쓴다고 본다. */

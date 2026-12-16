@@ -1,4 +1,4 @@
-/* components.css — 버튼·표·배너·등급 표시·슬라이더·차트·편집 보드·전자칠판 */
+/* components.css — 버튼·표·배너·등급 표시·슬라이더·차트·편집 보드 */
 
 /* ---------- 머리 줄 ---------- */
 .app-header {
@@ -66,7 +66,6 @@
 .input--narrow { width: 7rem; }
 .input--mid { width: 16rem; max-width: 100%; }
 .textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
-.codebox { font-family: Consolas, 'D2Coding', monospace; font-size: var(--fs-sm); word-break: break-all; min-height: 110px; }
 .check { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--touch); cursor: pointer; }
 .check input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
@@ -227,16 +226,11 @@
 .delta-up { color: var(--err-fg); font-weight: 700; }
 .delta-same { color: var(--text-faint); }
 
-/* ---------- 탭·상태 줄(S7) ---------- */
+/* ---------- 탭 ---------- */
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line-strong); flex-wrap: wrap; }
 .tab { min-height: var(--touch); padding: 0 var(--sp-4); border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; cursor: pointer; font-weight: 600; color: var(--text-muted); margin-bottom: -1px; }
 .tab:hover { background: var(--panel); }
 .tab[aria-selected='true'] { background: var(--surface); border-color: var(--line-strong); color: var(--accent); }
-.status-line { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); font-weight: 700; font-variant-numeric: tabular-nums; }
-.status-line--live { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-line); }
-.status-line--checking { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-line); }
-.status-line--lost { background: var(--err-bg); color: var(--err-fg); border-color: var(--err-line); }
-.joincode { font-size: 2.5rem; font-weight: 700; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; line-height: 1.2; }
 
 /* ---------- 역할 고르기(S0)·끌어다 놓기 ---------- */
 .role-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--sp-4); }
@@ -253,20 +247,6 @@
 .modal { background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); padding: var(--sp-5); width: min(520px, 100%); display: flex; flex-direction: column; gap: var(--sp-4); }
 .busy-bar { position: fixed; left: 50%; bottom: var(--sp-5); transform: translateX(-50%); z-index: 40; background: var(--text); color: #fff; padding: var(--sp-3) var(--sp-5); border-radius: 999px; box-shadow: var(--shadow-pop); display: flex; align-items: center; gap: var(--sp-3); font-weight: 600; }
 .busy-bar::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; border-right-color: transparent; animation: spin 0.8s linear infinite; }
-
-/* ---------- 전자칠판(S8): 멀리서도 보이는 큰 글씨, 인원·성비만 ---------- */
-.wb { min-height: 100vh; background: var(--surface); padding: clamp(16px, 2.4vw, 48px); display: flex; flex-direction: column; gap: clamp(16px, 2vw, 40px); }
-.wb-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-5); flex-wrap: wrap; }
-.wb-head h1 { font-size: clamp(2rem, 3.4vw, 4rem); }
-.wb-meta { font-size: clamp(1.125rem, 1.6vw, 2rem); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.wb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(clamp(220px, 17vw, 420px), 1fr)); gap: clamp(12px, 1.4vw, 28px); flex: 1; align-content: start; }
-.wb-class { border: 2px solid var(--line-strong); border-radius: var(--radius-lg); padding: clamp(14px, 1.5vw, 32px); display: flex; flex-direction: column; gap: clamp(6px, 0.8vw, 16px); background: var(--surface); }
-.wb-class.is-changed { border-color: var(--accent); background: var(--accent-soft); }
-.wb-class h2 { font-size: clamp(1.75rem, 2.6vw, 3.25rem); }
-.wb-count { font-size: clamp(2.5rem, 4.6vw, 6rem); font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
-.wb-gender { font-size: clamp(1.25rem, 1.9vw, 2.5rem); font-variant-numeric: tabular-nums; }
-.wb-names { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: clamp(1.125rem, 1.35vw, 1.75rem); border-top: 1px solid var(--line); padding-top: var(--sp-3); }
-.wb-wait { font-size: clamp(1.5rem, 2.4vw, 3rem); color: var(--text-muted); max-width: 30ch; }
 
 /* ---------- 보충: 화면 조합에 필요한 것 ---------- */
 .banner--info { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-line); }
@@ -291,15 +271,6 @@ a.sr-only:focus { position: fixed; left: var(--sp-3); top: var(--sp-3); width: a
 .app-main:has(.page--wide) { max-width: none; }
 .page--wide .split { grid-template-columns: minmax(0, 1fr) minmax(360px, 420px); }
 @media (max-width: 1100px) { .split, .page--wide .split { grid-template-columns: minmax(0, 1fr); } .split-side { position: static; max-height: none; } }
-
-/* 참여 화면: 실시간이 아니면 표를 흐리게 */
-.table-wrap.is-stale { filter: grayscale(1); opacity: 0.55; }
-
-/* 전자칠판 보충 */
-.wb-wait { display: flex; flex-direction: column; gap: var(--sp-3); }
-.wb-wait strong { color: var(--text); }
-.wb-count > span { font-size: 0.45em; font-weight: 600; margin-left: 0.15em; }
-.wb-class h2 { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 
 /* [G2A] 편성 방식 고르기: 고른 카드는 테두리·바탕과 '고름' 글자로 함께 표시(색만으로 구분하지 않음) */
 .mode-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }

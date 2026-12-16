@@ -68,7 +68,7 @@ function SessionPanel({ state }) {
   return (
     <section class="panel" aria-labelledby="s9-end" data-tour="s9-end-session">
       <h2 id="s9-end">4. 작업 파일 저장과 세션 끝내기</h2>
-      <p class="muted">이 프로그램은 자료를 서버나 브라우저에 남기지 않습니다. 나중에 이어서 보려면 작업 파일로 저장해 두세요. 반별 비밀번호는 작업 파일에 들어가지 않습니다.</p>
+      <p class="muted">이 프로그램은 명단·편성안을 브라우저에 남기지 않습니다. 나중에 이어서 보려면 작업 파일로 저장해 두세요. 실시간 현황판을 공유했다면 올라간 현황판은 [⑤ 현황판]의 [현황판 비우기]로 따로 지웁니다. 반별 비밀번호는 작업 파일에 들어가지 않습니다.</p>
       <SecretField label={`작업 파일 비밀번호(${MIN_PASSWORD_LENGTH}자 이상)`} value={key} onInput={setKey} minLength={MIN_PASSWORD_LENGTH} hint="이 비밀번호를 잊으면 작업 파일을 열 수 없습니다." narrow />
       <div class="row">
         <button type="button" class="btn" disabled={key.length < MIN_PASSWORD_LENGTH || !!state.busy} onClick={async () => { const r = await actions.saveWorkspace(key); if (r.ok) setKey(''); }}>작업 파일 저장</button>
@@ -77,7 +77,7 @@ function SessionPanel({ state }) {
       {wipe ? (
         <ConfirmModal title="이 창의 자료를 모두 지울까요?" confirmLabel="모두 지우고 끝내기" danger onConfirm={() => { setWipe(false); actions.wipeAll(); }} onCancel={() => setWipe(false)}>
           <p>명단·제출 자료·편성안이 이 창에서 모두 지워집니다. 작업 파일을 저장하지 않았다면 되살릴 수 없습니다.</p>
-          <p class="muted">이미 내려받은 엑셀·작업 파일은 PC에 그대로 남습니다.</p>
+          <p class="muted">이미 내려받은 엑셀·작업 파일은 PC에 그대로 남습니다. 실시간 현황판 공유는 꺼지지만 이미 올라간 현황판은 남으니, 지우려면 먼저 [⑤ 현황판]에서 [현황판 비우기]를 눌러 주세요.</p>
         </ConfirmModal>
       ) : null}
     </section>
@@ -131,7 +131,7 @@ export function S9Finalize({ state }) {
   const fc = state.finalCheck;
   const checked = !!fc && fc.planId === ctx.plan.planId && fc.version === ctx.plan.version;
   const confirmed = ctx.plan.status === 'confirmed';
-  const canConfirm = checked && fc.valid && !ctx.stale && !state.council && !confirmed;
+  const canConfirm = checked && fc.valid && !ctx.stale && !confirmed;
   const names = { student: L.studentFull, cls: L.target };
   const compare = selectors.baseCompare(state);
 
@@ -143,7 +143,6 @@ export function S9Finalize({ state }) {
       </div>
       <PlanTabs state={state} />
       <StaleBanner ctx={ctx} classLabel={L.current} onGoCollect={() => actions.go('S3')} />
-      {state.council ? <Banner kind="warn" title="협의회가 아직 열려 있습니다."><p>협의회를 끝낸 뒤 확정해 주세요.</p><div class="row"><button type="button" class="btn" onClick={() => actions.go('S6')}>협의회 화면으로</button></div></Banner> : null}
 
       <section class="panel" aria-labelledby="s9-check" data-tour="s9-validate">
         <h2 id="s9-check">1. 독립 검증 다시 실행</h2>

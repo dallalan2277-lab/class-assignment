@@ -31,7 +31,7 @@ export function PlanTabs({ state, tour }) {
         const p = state.plans[id];
         const c = p?.status === 'confirmed' ? selectors.ctx(state, id) : null;
         return (
-          <button type="button" role="tab" class="tab" key={id} aria-selected={id === state.activePlanId} disabled={!!state.council && id !== state.activePlanId} onClick={() => actions.selectPlan(id)}>
+          <button type="button" role="tab" class="tab" key={id} aria-selected={id === state.activePlanId} onClick={() => actions.selectPlan(id)}>
             {state.planMeta[id]?.label ?? id}{c ? confirmedMark(c, true) : p?.status === 'confirmed' ? ' · 확정' : ''}{p?.version ? ` · 고침 ${p.version}번` : ''}
           </button>
         );
@@ -86,7 +86,7 @@ function CompareTable({ state, L }) {
             ))}
             <tr>
               <th scope="row">이 안 보기</th>
-              {cols.map((c) => <td class="num" key={c.id}>{c.id === state.activePlanId ? '보는 중' : <button type="button" class="btn" disabled={!!state.council} onClick={() => actions.selectPlan(c.id)}>이 안 보기</button>}</td>)}
+              {cols.map((c) => <td class="num" key={c.id}>{c.id === state.activePlanId ? '보는 중' : <button type="button" class="btn" onClick={() => actions.selectPlan(c.id)}>이 안 보기</button>}</td>)}
             </tr>
           </tbody>
         </table>
@@ -210,8 +210,8 @@ export function S4Dashboard({ state }) {
           <button type="button" class="btn btn--primary" disabled={confirmed} onClick={() => actions.go('S5')}>직접 고치기</button>
           {repair
             ? <button type="button" class="btn" disabled={running} onClick={() => actions.go('S3')}>다시 점검·보정</button>
-            : <button type="button" class="btn" data-tour="s4-btn-more-candidates" disabled={running || ctx.stale || !!state.council} onClick={() => actions.generate({ mode: 'multi', candidateCount: 3 })}>비교할 안 더 만들기(2~3안)</button>}
-          <button type="button" class="btn" onClick={() => actions.go('S6')}>협의회 열기</button>
+            : <button type="button" class="btn" data-tour="s4-btn-more-candidates" disabled={running || ctx.stale} onClick={() => actions.generate({ mode: 'multi', candidateCount: 3 })}>비교할 안 더 만들기(2~3안)</button>}
+          <button type="button" class="btn" onClick={() => actions.go('S6')}>실시간 현황판으로</button>
           <button type="button" class="btn" onClick={() => actions.go('S9')}>최종 확정으로</button>
         </div>
         <p class="small muted">{repair ? '[다시 점검·보정]은 수합 화면으로 가서 보정 기준을 확인하고 다시 보정합니다. 지금 안과 고친 내용은 그대로 남습니다.' : '[비교할 안 더 만들기]는 무엇을 더 고르게 할지 기준을 달리한 안을 2~3개 더 만듭니다. 지금 안과 고친 내용은 그대로 남습니다.'}</p>

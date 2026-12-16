@@ -23,7 +23,7 @@ export function S0Home({ state }) {
     <div class="page">
       <div class="page-head">
         <h1>중학교 반편성</h1>
-        <p>담임 선생님이 자기 반을 입력하면 자동으로 모아 한 번에 반을 나누고, 학년 선생님들이 함께 보며 고쳐 확정합니다. 설치 없이 이 창에서 바로 쓰고, 학생 자료는 이 PC 밖으로 나가지 않습니다.</p>
+        <p>담임 선생님이 자기 반을 입력하면 자동으로 모아 한 번에 반을 나누고, 학년 선생님들이 함께 보며 고쳐 확정합니다. 설치 없이 이 창에서 바로 쓰고, 학생 자료는 이 PC 안에서 처리합니다. 실시간 현황판 공유를 켰을 때만 현황판 자료가 암호를 걸어 올라갑니다.</p>
       </div>
 
       {state.project || state.homeroom ? (
@@ -41,19 +41,11 @@ export function S0Home({ state }) {
         <div class="role-grid">
           <button type="button" class="role-card" data-tour="s0-role-coordinator" onClick={() => actions.setRole('coordinator')}>
             <strong>반편성 담당자</strong>
-            <span>기초 반편성 엑셀(또는 명단)을 불러와 담임에게 나눠 주고, 제출을 모아 기존 반편성안을 보정하거나 자동으로 반을 나눈 뒤 협의회를 열고 확정합니다.</span>
+            <span>기초 반편성 엑셀(또는 명단)을 불러와 담임에게 나눠 주고, 제출을 모아 기존 반편성안을 보정하거나 자동으로 반을 나눈 뒤 함께 살펴보고 확정합니다.</span>
           </button>
           <button type="button" class="role-card" data-tour="s0-role-homeroom" onClick={() => actions.setRole('homeroom')}>
             <strong>담임 선생님</strong>
             <span>담당자에게 받은 우리 반 파일을 열어 학생별 등급과 관계를 입력하고 제출 파일을 만듭니다.</span>
-          </button>
-          <button type="button" class="role-card" data-tour="s0-role-participant" onClick={() => actions.setRole('participant')}>
-            <strong>협의회 참여 교사</strong>
-            <span>담당자가 알려 준 참여 코드로 들어가 편성안을 함께 봅니다. 보기만 할 수 있습니다.</span>
-          </button>
-          <button type="button" class="role-card" data-tour="s0-btn-whiteboard" onClick={() => actions.setRole('board')}>
-            <strong>전자칠판 화면</strong>
-            <span>담당자 PC에서 여는 큰 글씨 화면입니다. 반별 인원과 성비만 보여 줍니다.</span>
           </button>
         </div>
       </section>

@@ -621,7 +621,7 @@ export function CoachOverlay(props) {
 
 /**
  * @param {object} props
- * @param {string} props.screen                 현재 화면 코드(S0~S7, S9)
+ * @param {string} props.screen                 현재 화면 코드(S0~S6, S9)
  * @param {Array} [props.steps]                 직접 넘길 때(없으면 SCREEN_HELP_TOURS[screen])
  * @param {(reason:'done'|'skip'|'esc')=>void} [props.onClose]
  */

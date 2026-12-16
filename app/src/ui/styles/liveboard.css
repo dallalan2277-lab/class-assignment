@@ -1,0 +1,82 @@
+/* liveboard.css — 실시간 현황판(담임 보기 화면 + 담당자 미리보기). 색·간격은 tokens.css 값만 쓴다. */
+
+.live-page { min-height: 100vh; background: var(--bg); }
+.live-head {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  min-height: var(--header-h); padding: var(--sp-2) var(--sp-5);
+  background: var(--surface); border-bottom: 1px solid var(--line-strong);
+}
+.live-head h1 { font-size: var(--fs-xl); line-height: var(--lh-tight); }
+.live-status { gap: var(--sp-2); }
+.live-main { width: 100%; min-width: 0; max-width: var(--content-max); margin: 0 auto; padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-5); }
+.live-gate { max-width: 32rem; margin: var(--sp-7) auto 0; }
+
+/* 넓은 표가 화면을 밀어내지 않고 표 안에서만 옆으로 움직이게 한다 */
+.live-main > *, .live-board, .live-board > *, .live-board .stack > * { min-width: 0; max-width: 100%; }
+
+.live-num { font-variant-numeric: tabular-nums; }
+.live-summary { font-size: var(--fs-lg); }
+.live-empty { color: var(--text-muted); padding: var(--sp-4) 0; }
+
+/* 방금 바뀐 학생 한 줄 */
+.live-fresh-note {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-line); border-radius: var(--radius-lg);
+}
+.live-fresh-note span { white-space: nowrap; }
+
+/* 보기 방식 고르기 + 찾기 */
+.live-tools { align-items: flex-end; gap: var(--sp-3); }
+.live-tools .tabs { flex: 1 1 auto; }
+.live-search { margin-bottom: var(--sp-2); }
+.live-seg { flex-wrap: wrap; align-self: flex-start; max-width: 100%; }
+.live-seg .seg-btn { border-bottom: 1px solid var(--line); margin-bottom: -1px; }
+
+/* 새 반별 명단 */
+.live-classes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--sp-5) var(--sp-4); align-items: start; }
+.live-class { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.live-class h3 { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; padding-bottom: var(--sp-2); border-bottom: 2px solid var(--text); font-size: var(--fs-lg); }
+.live-class-count { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
+.live-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.live-list li { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; padding: 5px var(--sp-2); border-bottom: 1px solid var(--line); border-radius: var(--radius); }
+.live-list li.is-moved { background: var(--accent-soft); }
+.live-list li.is-moved .live-name { font-weight: 700; color: var(--accent); }
+.live-name { font-weight: 600; }
+.live-seat { font-size: var(--fs-sm); color: var(--text-muted); }
+.live-from { font-size: var(--fs-sm); color: var(--accent); margin-left: auto; white-space: nowrap; }
+.live-out { font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* 반별 표의 등급 분포 칸, 관계 표의 학생 목록 */
+.table .live-grade-col { text-align: center; padding-left: var(--sp-2); padding-right: var(--sp-2); }
+.table td.live-grade-col.is-zero { color: var(--text-faint); font-weight: 400; }
+.table td.live-grade-col:not(.is-zero) { font-weight: 700; }
+.live-rel-members { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px var(--sp-4); }
+.live-rel-members li { white-space: nowrap; }
+
+/* 방금 바뀐 줄: 한 번 짚어 주고 가라앉는다 */
+.table tr.live-fresh > *, .live-list li.live-fresh { animation: live-fresh var(--live-fresh-ms, 2400ms) var(--ease) 1 both; }
+@keyframes live-fresh {
+  0% { background: var(--warn-bg); box-shadow: inset 0 0 0 2px var(--warn-line); }
+  100% { box-shadow: inset 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .table tr.live-fresh > *, .live-list li.live-fresh { animation: none; }
+}
+
+.live-page ::selection, .live-board ::selection { background: var(--accent-soft); color: var(--text); }
+
+/* 담당자 화면: 링크 칸, 순서 목록 */
+.live-link { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+.live-link .input { flex: 1 1 22rem; min-width: 0; }
+.live-steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: var(--sp-2); max-width: 72ch; }
+
+@media (max-width: 720px) {
+  .live-head { padding: var(--sp-2) var(--sp-4); }
+  .live-main { padding: var(--sp-4); }
+  .live-status { margin-left: 0; }
+  .live-search { margin-left: 0; width: 100%; }
+  .live-search .input { width: 100%; }
+  .live-classes { grid-template-columns: minmax(0, 1fr); }
+}

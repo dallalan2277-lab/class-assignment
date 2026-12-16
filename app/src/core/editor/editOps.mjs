@@ -52,7 +52,7 @@ export function applyOp(assignment, op) {
   return next;
 }
 
-/** 협의회 DELTA.op 모양 (05 §2.11): { command, studentIds, toClassIds, fromClassIds, undoOfVersion? } */
+/** 편집 op 모양 (05 §2.11): { command, studentIds, toClassIds, fromClassIds, undoOfVersion? } */
 export function toDeltaOp(op) {
   const ms = movesOf(op);
   const out = { command: op.command, studentIds: ms.map((m) => m.studentId), toClassIds: ms.map((m) => m.toClassId), fromClassIds: ms.map((m) => m.fromClassId) };

@@ -56,7 +56,7 @@ export async function launchBrowser() {
 }
 
 /**
- * 문맥 단위 기록기. Worker·팝업(#board) 창의 요청·콘솔·예외까지 모은다.
+ * 문맥 단위 기록기. Worker·팝업 창의 요청·콘솔·예외까지 모은다.
  * allowConsole: 의도한 실패 경로에서 브라우저가 스스로 남기는 오류 문구(정규식) — 쓰면 보고서에 이유를 적는다.
  */
 export function recordContext(context, origin, { allowConsole = [] } = {}) {

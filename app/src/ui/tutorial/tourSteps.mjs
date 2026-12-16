@@ -1,6 +1,6 @@
 // tourSteps.mjs — 가이드 문구와 순서 (D-007)
 //   COACH_TRACKS      : `▶ 가이드` 실습형 코치 3개 트랙(기존 반편성안 보정 12단계(추천) · 전체 자동 반편성 10단계 · 담임 6단계)
-//   SCREEN_HELP_TOURS : `? 설명 보기` 화면별(S0~S7, S9) 짚어 주기
+//   SCREEN_HELP_TOURS : `? 설명 보기` 화면별(S0~S5, S9) 짚어 주기
 // - 순수 자료 모듈(브라우저·Node 공용). 화면 요소는 `data-tour` 값으로만 가리킨다(W3 명세 §4 계약).
 // - 문구는 모두 쉬운 한국어. 학생 이름은 가상 샌드박스(tourSandbox.mjs)의 `가상학생NNN` 만 쓴다.
 //
@@ -22,14 +22,14 @@
 
 import { tourSelector as sel } from './tourLogic.mjs';
 
-/** W3 명세 §4 `data-tour` 필수 계약 — 이 20개는 화면에 반드시 붙어 있어야 한다. */
+/** W3 명세 §4 `data-tour` 필수 계약 — 이 19개는 화면에 반드시 붙어 있어야 한다. */
 export const TOUR_CONTRACT_IDS = Object.freeze([
   'btn-open-help', 'btn-open-tutorial', 'btn-start-coordinator-tour', 'btn-start-homeroom-tour',
   's1-roster-summary', 's1-btn-distribute',
   's3-collect-table', 's3-conflict-panel', 's3-btn-oneclick',
   's4-grade-chart', 's4-deviation-card',
   's5-student-card-duet', 's5-preview-panel',
-  's6-btn-open-whiteboard', 's9-export-panel',
+  's9-export-panel',
   's2-student-list', 's2-first-unreviewed', 's2-grade-slider', 's2-relation-search', 's2-btn-submit',
 ]);
 
@@ -39,14 +39,13 @@ export const TOUR_CONTRACT_IDS = Object.freeze([
  */
 export const TOUR_OPTIONAL_IDS = Object.freeze([
   'btn-go-home',
-  's0-role-coordinator', 's0-role-homeroom', 's0-role-participant', 's0-btn-whiteboard', 's0-btn-load-workspace',
+  's0-role-coordinator', 's0-role-homeroom', 's0-btn-load-workspace',
   's1-import-roster', 's1-import-scores', 's1-class-settings', 's1-fixed-assignments',
   's2-class-distribution', 's2-bulk-confirm',
   's3-dropzone', 's3-status-banner',
   's4-metrics-table', 's4-hard-summary', 's4-btn-more-candidates',
   's5-search', 's5-board', 's5-btn-undo', 's5-btn-clone',
-  's6-join-code', 's6-pending-list', 's6-visibility', 's6-connection-banner', 's6-btn-end',
-  's7-status-line', 's7-tabs', 's7-my-class-tab', 's7-table',
+  's6-live-store', 's6-live-share', 's6-live-preview',
   's9-validate', 's9-confirm-check', 's9-end-session',
 ]);
 
@@ -65,7 +64,7 @@ export const COACH_REQUIREMENTS = Object.freeze(['conflictsResolved', 'planReady
 /** 준비 하나가 채워지면 함께 채워진 것으로 보는 준비(편성 결과가 있으면 충돌은 이미 정리된 것이다). */
 export const COACH_REQUIREMENT_IMPLIES = Object.freeze({ planReady: Object.freeze(['conflictsResolved']) });
 export const COACH_ACTION_TYPES = Object.freeze(['click', 'adjust', 'observe', 'enabled']);
-export const SCREEN_CODES = Object.freeze(['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9']);
+export const SCREEN_CODES = Object.freeze(['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S9']);
 
 export const SOLID_NUDGE = '이 단계는 설명이에요. 아래 [다음 ▸]을 눌러 주세요.';
 export const OUTSIDE_NUDGE = '노란 테두리 안쪽을 눌러 주세요.';
@@ -476,7 +475,7 @@ const COORDINATOR_STEPS = [
         title: '👆 이번엔 일부러 막히는 교환을 해 보세요',
         body: [
           '방금 고른 상대 듀엣을 한 번 더 눌러 선택을 풀고, 🔗 표시가 없는 다른 반 학생을 눌러 보세요.',
-          '"교환 불가"와 함께 어느 학생이 어떤 필수 조건에 걸리는지 나오고, 확정 버튼은 눌리지 않아요. 협의회에서 이 화면이 나와도 당황하지 않아도 돼요.',
+          '"교환 불가"와 함께 어느 학생이 어떤 필수 조건에 걸리는지 나오고, 확정 버튼은 눌리지 않아요. 나중에 이 화면이 나와도 당황하지 않아도 돼요.',
         ],
         praise: '맞아요! 필수 조건에 걸리는 교환은 이렇게 막혀요 ✓',
       },
@@ -484,28 +483,17 @@ const COORDINATOR_STEPS = [
   },
   {
     id: 'coord-10-finish',
-    label: '협의회·확정·엑셀 출력',
-    screen: 'S6',
-    spot: [sel('s6-btn-open-whiteboard')],
+    label: '확정·엑셀 출력',
+    screen: 'S9',
+    spot: [sel('s9-export-panel')],
     solid: true,
     requires: ['planReady'],
-    title: '협의회에서는 전자칠판에 띄워요',
+    title: '협의가 끝나면 확정하고 엑셀로 받아요',
     body: [
-      '먼저 [협의회 열기]를 누르면 이 버튼이 켜져요(지금은 협의회를 열기 전이라 흐리게 보여요). 켜진 버튼을 누르면 같은 PC의 다른 창(전자칠판이나 보조 모니터)에 반별 인원과 남녀 수가 큰 글씨로 떠요. 맞교환을 확정하면 그 창도 바로 바뀌어요.',
-      '등급, 성적, 관계는 전자칠판에 나오지 않아요.',
+      '확정 직전에 필수 조건을 한 번 더 검사해요. 그다음 교사용 엑셀과 게시용 엑셀(새 반·새 번호·이름)을 내려받을 수 있어요.',
+      '게시용에는 등급·성적 같은 민감한 정보가 들어가지 않아요.',
     ],
     then: [
-      {
-        screen: 'S9',
-        spot: [sel('s9-export-panel')],
-        solid: true,
-        requires: ['planReady'],
-        title: '협의가 끝나면 확정하고 엑셀로 받아요',
-        body: [
-          '확정 직전에 필수 조건을 한 번 더 검사해요. 그다음 교사용 엑셀과 게시용 엑셀(새 반·새 번호·이름)을 내려받을 수 있어요.',
-          '게시용에는 등급·성적 같은 민감한 정보가 들어가지 않아요.',
-        ],
-      },
       {
         screen: 'S9',
         spot: null,
@@ -518,7 +506,7 @@ const COORDINATOR_STEPS = [
           '한 번 눌러 자동 반편성',
           '막대그래프와 차이가 난 이유 읽기',
           '듀엣 맞교환과 필수 조건 차단',
-          '전자칠판, 확정, 엑셀 출력',
+          '확정과 엑셀 출력',
         ],
       },
     ],
@@ -672,18 +660,15 @@ export const SCREEN_HELP_TITLES = Object.freeze({
   S3: '수합 현황판',
   S4: '결과 현황판',
   S5: '수동 편집기',
-  S6: '협의회 진행',
-  S7: '참여 교사 화면',
+  S6: '실시간 현황판',
   S9: '확정과 출력',
 });
 
 export const SCREEN_HELP_TOURS = Object.freeze({
   S0: [
-    help('s0-intro', null, '처음 화면이에요', '하려는 일에 맞는 역할을 고르면 그 역할에 필요한 화면만 나와요. 학생 자료는 이 PC 안에서만 처리되고 인터넷으로 나가지 않아요.'),
-    help('s0-coordinator', ['s0-role-coordinator'], '반편성 담당자', '명단을 준비하고, 담임 입력을 모아 자동 반편성과 협의회를 진행하는 선생님이 골라요.'),
+    help('s0-intro', null, '처음 화면이에요', '하려는 일에 맞는 역할을 고르면 그 역할에 필요한 화면만 나와요. 학생 자료는 이 PC 안에서 처리되고, 담당 선생님이 실시간 현황판 공유를 켰을 때만 현황판 자료가 암호를 걸어 올라가요.'),
+    help('s0-coordinator', ['s0-role-coordinator'], '반편성 담당자', '명단을 준비하고, 담임 입력을 모아 반편성을 하고 확정하는 선생님이 골라요.'),
     help('s0-homeroom', ['s0-role-homeroom'], '담임 선생님', '담당 선생님께 받은 배포 파일로 우리 반 학생의 종합 등급과 교우관계를 입력해요.'),
-    help('s0-participant', ['s0-role-participant'], '협의회 참여 교사', '협의회가 열리는 동안 편성 결과를 내 기기에서 함께 봐요. 보기만 할 수 있어요.'),
-    help('s0-whiteboard', ['s0-btn-whiteboard'], '전자칠판 창 열기', '같은 PC의 다른 창이나 보조 모니터에 큰 글씨 화면을 띄워요. 등급·성적·관계는 나오지 않아요.'),
     help('s0-load', ['s0-btn-load-workspace'], '작업 파일 불러오기', '전에 저장해 둔 암호화 작업 파일을 열어 하던 일을 이어서 해요.'),
     help('s0-tours', ['btn-start-repair-tour', 'btn-start-coordinator-tour', 'btn-start-homeroom-tour'], '가상 학생으로 먼저 연습하기', '가상 학생 136명으로 두 가지 편성 방식(기존 반편성안 보정·전체 자동 반편성)과 담임 입력을 미리 해 볼 수 있어요. 처음이라면 추천 방식인 보정 연습부터 해 보세요. 하던 작업 자료는 그대로 보관돼요.'),
     help('s0-help', ['btn-open-help'], '? 설명 보기', '어느 화면에서든 누르면 지금처럼 그 화면의 버튼과 순서를 하나씩 짚어 줘요. 작업 자료는 바뀌지 않아요.'),
@@ -755,22 +740,10 @@ export const SCREEN_HELP_TOURS = Object.freeze({
     HEADER_HELP,
   ],
   S6: [
-    help('s6-intro', null, '협의회 진행 화면이에요', '학년 선생님들과 결과를 함께 보며 협의할 때 써요. 전자칠판에 띄우거나 각자 기기로 참여하게 할 수 있어요.'),
-    help('s6-connection', ['s6-connection-banner'], '연결 상태 안내', '다른 기기 연결이 이 학교망에서 되는지 알려 줘요. 안 되면 같은 PC 전자칠판으로 진행해요.'),
-    help('s6-whiteboard', ['s6-btn-open-whiteboard'], '전자칠판 창 열기', '같은 PC의 다른 창에 반별 인원과 남녀 수를 큰 글씨로 띄워요. 등급·성적·관계는 나오지 않아요.'),
-    help('s6-code', ['s6-join-code'], '참여 코드', '참여할 선생님께 알려 주는 코드예요. 코드만으로는 들어올 수 없고 아래에서 승인해야 해요.'),
-    help('s6-pending', ['s6-pending-list'], '승인 대기', '참여를 요청한 선생님 이름을 보고 승인하거나 거절해요.'),
-    help('s6-visibility', ['s6-visibility'], '공개 범위', '전자칠판과 참여 교사 화면에 어디까지 보여 줄지 정해요. 기본은 인원과 남녀 수만이에요.'),
-    help('s6-end', ['s6-btn-end'], '협의회 종료', '끝내면 참여한 선생님 화면의 자료가 모두 지워져요.'),
-    HOME_HELP,
-    HEADER_HELP,
-  ],
-  S7: [
-    help('s7-intro', null, '참여 교사 화면이에요', '협의회가 열리는 동안 편성 결과를 보기만 하는 화면이에요. 여기서는 아무것도 바꿀 수 없어요.'),
-    help('s7-status', ['s7-status-line'], '실시간 상태', '"실시간"일 때만 최신 화면이에요. "확인 중"이나 "연결 끊김"이면 표가 회색으로 바뀌고 최신이 아닐 수 있어요.'),
-    help('s7-tabs', ['s7-tabs'], '보기 방식', '전체 학급, 새 반별, 최근 변경 가운데 골라서 봐요.'),
-    help('s7-my-class', ['s7-my-class-tab'], '내 기존 반 학생은 어디로?', '지금 담임인 반을 고르면 그 반 학생들이 새로 어느 반에 갔는지 모아서 보여 줘요.'),
-    help('s7-table', ['s7-table'], '편성 결과 표', '담당 선생님이 맞교환을 확정하면 바뀐 학생과 이동 방향이 잠깐 강조돼요.'),
+    help('s6-intro', null, '실시간 현황판이에요', '담임 선생님들이 각자 기기에서 지금 편성안을 함께 보는 화면을 여는 곳이에요. 학생을 옮기면 몇 초 안에 담임 화면에도 반영돼요.'),
+    help('s6-store', ['s6-live-store'], '현황판 저장소', '현황판 자료를 올려 둘 곳이에요. 선생님 구글 계정에 한 번만 만들어 연결하면 돼요.'),
+    help('s6-share', ['s6-live-share'], '암호 정하고 공유 켜기', '암호를 정하고 공유를 켠 뒤, 링크와 암호를 담임 선생님들에게 알려 줘요. 회의가 끝나면 [현황판 비우기]로 지워요.'),
+    help('s6-preview', ['s6-live-preview'], '담임 선생님에게 보이는 화면', '담임 화면에 무엇이 어떻게 보이는지 미리 볼 수 있어요. 바뀐 학생, 새 반별·기존 반별 명단, 관계가 나와요.'),
     HOME_HELP,
     HEADER_HELP,
   ],

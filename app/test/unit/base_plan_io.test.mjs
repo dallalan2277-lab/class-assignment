@@ -15,7 +15,7 @@ import {
 } from '../../src/core/schema/schema.mjs';
 import { buildClassPackage, buildAllClassPackages, createDraftSubmission, Collector } from '../../src/core/collect/collector.mjs';
 import { packWorkspace, unpackWorkspace } from '../../src/core/crypto/crypto_pack.mjs';
-import { participantSnapshot, boardView, publicExcelRows, teacherExcelRows, changeListRows, scanForLeaks } from '../../src/core/projections/projections.mjs';
+import { publicExcelRows, teacherExcelRows, changeListRows, scanForLeaks } from '../../src/core/projections/projections.mjs';
 import { exportAssignment, exportChangeList, EXPORT_COLUMN_LABELS, CHANGE_LIST_SHEET_NAME } from '../../src/core/exporters/excel.mjs';
 import {
   makeBaseStudents, singleSheetAoa, perSheetSheets, aoaToCsv, sheetsToXlsx, rosterAoa, plantProblem, targetLabel,
@@ -499,7 +499,7 @@ describe('W2-E 작업 파일 왕복 · 기초 배정안이 새지 않음(4.3)', 
     project.baseAssignment.assignment[sid] = project.baseAssignment.assignment[sid] === 'N1' ? 'N2' : 'N1';
     assert.throws(() => new Collector(project), /기초 배정안 원본이 바뀌었습니다/);
   });
-  it('E3 담임 배포 파일·HomeroomSubmission·참여자 스냅샷·전자칠판·게시용 엑셀에 기초 배정안이 들어가지 않는다', (t) => {
+  it('E3 담임 배포 파일·HomeroomSubmission·게시용 엑셀에 기초 배정안이 들어가지 않는다', (t) => {
     const project = make();
     const sentinels = [SENT_SOURCE, project.baseAssignment.contentHash];
     const assertClean = (value, what) => {
@@ -514,9 +514,6 @@ describe('W2-E 작업 파일 왕복 · 기초 배정안이 새지 않음(4.3)', 
     }
     const plan = { planId: 'p1', version: 1, assignment: { ...project.baseAssignment.assignment } };
     const hostState = { project, snapshot: minimalSnapshot(project), plan };
-    const ps = participantSnapshot(hostState);
-    assertClean(ps, '참여자 스냅샷'); assert.equal(scanForLeaks(ps, 'participant', { sentinels }).ok, true);
-    for (const level of ['aggregate', 'names']) { const bv = boardView(hostState, { level }); assertClean(bv, '전자칠판'); assert.equal(scanForLeaks(bv, 'board', { sentinels }).ok, true); }
     assertClean(publicExcelRows(hostState), '게시용 줄');
     for (const format of ['csv', ...(XLSX ? ['xlsx'] : [])]) {
       const r = exportAssignment(hostState, { kind: 'public', format, XLSX, sentinels });
@@ -524,7 +521,7 @@ describe('W2-E 작업 파일 왕복 · 기초 배정안이 새지 않음(4.3)', 
       assert.deepEqual(r.columns, ['새 반', '새 번호', '이름']);
     }
     // 누출 검사기는 기초 배정 항목을 공개 화면에서 금지 항목으로 잡는다
-    assert.equal(scanForLeaks({ ...ps, baseAssignment: {} }, 'participant').violations[0].code, 'FORBIDDEN_KEY');
+    assert.equal(scanForLeaks([{ newClassId: 'N1', newNumber: 1, name: 'a', baseAssignment: {} }], 'publicExcel').violations[0].code, 'FORBIDDEN_KEY');
     assert.equal(scanForLeaks([{ newClassId: 'N1', newNumber: 1, name: 'a', baseClassId: 'N2' }], 'publicExcel').violations[0].code, 'FORBIDDEN_KEY');
   });
 });

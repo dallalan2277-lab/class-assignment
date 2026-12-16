@@ -1,10 +1,7 @@
 // StatusBanner.jsx — 상태를 한 문장으로 알려 주는 배너 모음
 //   OneClickStatus : 원클릭 편성 준비·결과 문장(05 §4.3 표의 문장 그대로)
 //   StaleBanner    : 입력이나 설정이 바뀌어 편성안을 다시 봐야 할 때
-//   LiveStatusLine : 협의회 참여 화면의 실시간/확인 중/끊김 상태 줄
-//   FallbackBanner : 다른 기기 실시간 열람이 아직 안 되는 학교망에서의 정직한 안내
 // 오류 문장은 계산 쪽의 message 를 그대로 쓰지 않고 teacherText.mjs 가 학생·반 이름으로 새로 만든다(내부 키·ID 노출 금지).
-import { fmtTime } from './common.jsx';
 import { preflightIssueLines, blockedRunText, solverConflictText, GENERIC_RUN_ERROR_TEXT, RUN_INPUT_CHANGED_TEXT, RUN_RESULT_OUTDATED_TEXT, incompatiblePlanText } from '../state/teacherText.mjs';
 
 function Sentence({ kind, children, extra }) {
@@ -121,26 +118,6 @@ export function IncompatibleBanner({ ctx, onGoCollect }) {
     <div class="banner banner--warn" role="alert" data-testid="plan-incompatible">
       <p class="banner-title">{incompatiblePlanText(ctx.meta?.mode)}</p>
       {onGoCollect ? <div class="row"><button type="button" class="btn btn--primary" onClick={onGoCollect}>수합 화면으로 가기</button></div> : null}
-    </div>
-  );
-}
-
-/** 협의회 참여 화면 상태 줄. isLive 일 때만 "실시간"이라고 쓴다. */
-export function LiveStatusLine({ display }) {
-  const v = display?.version ?? '—';
-  const at = fmtTime(display?.lastSyncAt);
-  if (display?.isLive) return <p class="status-line status-line--live" data-tour="s7-status-line" role="status">● 실시간 v{v} · {at}</p>;
-  if (display?.status === 'disconnected' || display?.status === 'ended' || display?.status === 'rejected') {
-    return <p class="status-line status-line--lost" data-tour="s7-status-line" role="alert">○ 연결 끊김 · 마지막 동기화 v{v} · {at} — 이 화면은 최신이 아닐 수 있습니다</p>;
-  }
-  return <p class="status-line status-line--checking" data-tour="s7-status-line" role="status">◐ 최신 상태 확인 중 · 마지막 확인 v{v} · {at}</p>;
-}
-
-export function FallbackBanner() {
-  return (
-    <div class="banner banner--warn" role="status" data-tour="s6-connection-banner">
-      <p class="banner-title">⚠ 지금은 같은 PC 전자칠판 모드입니다. '각 선생님 기기에서 실시간 열람' 기능은 이 학교망에서 아직 동작하지 않습니다(임시 대안).</p>
-      <p>교무실 큰 화면이나 전자칠판에 [전자칠판 창 열기]로 띄운 화면을 함께 보면서 협의해 주세요.</p>
     </div>
   );
 }

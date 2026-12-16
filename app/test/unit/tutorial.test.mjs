@@ -311,10 +311,10 @@ describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
     assert.equal(textMatches(blocked.action, '가능하지만 균형 악화 ⚠'), false);
   });
 
-  it('D6. 담당자 트랙은 S1 → S3 → S4 → S5 → S6 → S9 순서로 화면을 거친다', () => {
+  it('D6. 담당자 트랙은 S1 → S3 → S4 → S5 → S9 순서로 화면을 거친다', () => {
     const order = [];
     for (const b of allBeats('coordinator')) if (order[order.length - 1] !== b.screen) order.push(b.screen);
-    assert.deepEqual(order, ['S1', 'S3', 'S4', 'S5', 'S6', 'S9']);
+    assert.deepEqual(order, ['S1', 'S3', 'S4', 'S5', 'S9']);
     assert.ok(allBeats('homeroom').every((b) => b.screen === 'S2'));
     const repairOrder = [];
     for (const b of allBeats('repair')) if (repairOrder[repairOrder.length - 1] !== b.screen) repairOrder.push(b.screen);
@@ -387,8 +387,8 @@ describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
 
 // ---------------------------------------------------------------------------
 describe('E. ? 설명 보기 정의(SCREEN_HELP_TOURS)', () => {
-  it('E1. 화면 9개(S0~S7, S9) 정확히 — S8(전자칠판 창)은 없다', () => {
-    assert.deepEqual(Object.keys(SCREEN_HELP_TOURS).sort(), ['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S9']);
+  it('E1. 화면 8개(S0~S6, S9) 정확히', () => {
+    assert.deepEqual(Object.keys(SCREEN_HELP_TOURS).sort(), ['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S9']);
     assert.deepEqual(Object.keys(SCREEN_HELP_TITLES).sort(), Object.keys(SCREEN_HELP_TOURS).sort());
   });
 
@@ -423,9 +423,9 @@ describe('E. ? 설명 보기 정의(SCREEN_HELP_TOURS)', () => {
 
 // ---------------------------------------------------------------------------
 describe('F. data-tour 계약(W3 명세 §4)', () => {
-  it('F1. 계약 ID 20개 + 보정 계약 ID 12개가 모두 쓰이고, 그 밖의 ID 는 선택 목록에 적혀 있다', () => {
-    assert.equal(TOUR_CONTRACT_IDS.length, 20);
-    assert.equal(new Set(TOUR_CONTRACT_IDS).size, 20);
+  it('F1. 계약 ID 19개 + 보정 계약 ID 12개가 모두 쓰이고, 그 밖의 ID 는 선택 목록에 적혀 있다', () => {
+    assert.equal(TOUR_CONTRACT_IDS.length, 19);
+    assert.equal(new Set(TOUR_CONTRACT_IDS).size, 19);
     assert.equal(TOUR_REPAIR_CONTRACT_IDS.length, 12);
     assert.equal(new Set(TOUR_REPAIR_CONTRACT_IDS).size, 12);
     assert.deepEqual([...TOUR_REPAIR_CONTRACT_IDS].sort(), [
@@ -521,12 +521,12 @@ describe('G. 화면 계산(tourLogic)', () => {
 
   it('G6. 단계 펼치기와 진행률', () => {
     const beats = allBeats('coordinator');
-    assert.equal(beats.length, 14, '10단계 + ⑨의 이어지는 장면 2개 + ⑩의 이어지는 장면 2개');
+    assert.equal(beats.length, 13, '10단계 + ⑨의 이어지는 장면 2개 + ⑩의 이어지는 장면 1개');
     assert.equal(allBeats('homeroom').length, 7);
     assert.equal(allBeats('repair').length, 15, '12단계 + ⑩·⑪·⑫의 이어지는 장면 1개씩');
     assert.deepEqual(progressOf(allBeats('repair'), 0), { stepNo: 1, stepCount: 12, percent: 7 });
     assert.equal(new Set(beats.map((b) => b.beatId)).size, beats.length);
-    assert.deepEqual(progressOf(beats, 0), { stepNo: 1, stepCount: 10, percent: 7 });
+    assert.deepEqual(progressOf(beats, 0), { stepNo: 1, stepCount: 10, percent: 8 });
     assert.deepEqual(progressOf(beats, beats.length - 1), { stepNo: 10, stepCount: 10, percent: 100 });
     assert.deepEqual(progressOf([], 0), { stepNo: 0, stepCount: 0, percent: 0 });
     let prev = 0;
@@ -1129,7 +1129,7 @@ describe('F. 연습 자료로 자유롭게 살펴보기(가이드 없이) — G2
     assert.deepEqual(Object.keys(FREE_TRACK_LABELS), ['repair', 'coordinator', 'homeroom']);
     // 기존 가이드 계약은 그대로
     assert.equal(TOUR_REPAIR_CONTRACT_IDS.length, 12);
-    assert.equal(TOUR_CONTRACT_IDS.length, 20);
+    assert.equal(TOUR_CONTRACT_IDS.length, 19);
     // S0 에 세 트랙 모두 자유롭게 살펴보기 단추
     const s0 = readFileSync(fileURLToPath(new URL('../../src/ui/screens/S0Home.jsx', import.meta.url)), 'utf8');
     for (const track of ['repair', 'coordinator', 'homeroom']) assert.match(s0, new RegExp(`'${track}'\\]`), track);

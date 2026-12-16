@@ -1,4 +1,4 @@
-// collect_sync_io.test.mjs — Gate 1 W2: 스키마·수합·암호화·동기화·프로젝션·입출력·전송 단위 시험
+// collect_sync_io.test.mjs — Gate 1 W2: 스키마·수합·암호화·프로젝션·입출력 단위 시험
 // 실행: node --test app/test/unit/collect_sync_io.test.mjs   (합성 데이터만 사용)
 // 앱 코드(src)는 외부 패키지를 쓰지 않는다. 시험은 W1 이 설치한 xlsx(SheetJS)가 있으면 실제 엑셀 읽기·쓰기도 확인하고, 없으면 그 부분만 건너뛴다.
 // A~L: Gate 0 PoC 65개 시험 이관(회귀). M 이후: Gate 1 신규 시험.
@@ -19,10 +19,8 @@ import {
 } from '../../src/core/collect/collector.mjs';
 import { packClasspack, unpackClasspack, DEFAULT_PBKDF2_ITERATIONS } from '../../src/core/crypto/crypto_pack.mjs';
 import {
-  participantSnapshot, boardView, publicExcelRows, teacherExcelRows, scanForLeaks, checkMustConstraints,
+  publicExcelRows, teacherExcelRows, scanForLeaks, checkMustConstraints, computeClassStats,
 } from '../../src/core/projections/projections.mjs';
-import { HostSession, ParticipantClient, MSG, WIRE_ENVELOPE_KEYS, assignmentHash } from '../../src/core/sync/sync_protocol.mjs';
-import { BoardBroadcaster, BoardDisplay, BOARD_MSG, makeBoardChannelName } from '../../src/transport/broadcast.mjs';
 // [G1] 새 모듈
 import { validateWorkspace, isAcademicEnabled, activeStudents } from '../../src/core/schema/schema.mjs';
 import { batchImportEncryptedSubmissions, guessClassFromFileName, explainImportCode } from '../../src/core/collect/collector.mjs';
@@ -32,7 +30,6 @@ import { parseDelimited, readTable, detectDelimiter, decodeText, looksLikeXlsx }
 import { importRoster, suggestRosterMapping, buildProjectFromRoster } from '../../src/core/importers/roster.mjs';
 import { importScores, parseScoreCell } from '../../src/core/importers/scores.mjs';
 import { exportAssignment, buildTeacherExportRows, buildPublicExportRows } from '../../src/core/exporters/excel.mjs';
-import { RtcPeerLink, RtcHostHub, encodeSignal, decodeSignal, WEBRTC_FIELD_STATUS, RTC_ERRORS } from '../../src/transport/webrtc.mjs';
 
 /** 시험 전용: W1 이 vendor 로 설치한 SheetJS(실제 엑셀 읽기·쓰기 확인). 앱 코드는 이것을 직접 불러오지 않고 주입받는다. */
 async function loadXlsx() {
@@ -130,9 +127,9 @@ function teacherFillsAll(draft, seed) {
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** 이 워커(g1-core-collect-io)가 만든 브라우저용 모듈 전체 — K1·M 시험이 순수 ESM 여부를 검사한다. */
 const W2_OWNED_FILES = [
-  'core/schema/schema.mjs', 'core/collect/collector.mjs', 'core/crypto/crypto_pack.mjs', 'core/sync/sync_protocol.mjs',
+  'core/schema/schema.mjs', 'core/collect/collector.mjs', 'core/crypto/crypto_pack.mjs',
   'core/projections/projections.mjs', 'core/importers/tableParser.mjs', 'core/importers/roster.mjs', 'core/importers/scores.mjs',
-  'core/exporters/excel.mjs', 'transport/broadcast.mjs', 'transport/webrtc.mjs',
+  'core/exporters/excel.mjs',
 ].filter((rel) => existsSync(join(SRC_DIR, rel)));
 const T = (m) => new Date(Date.UTC(2026, 11, 16, 9, m, 0)).toISOString(); // 고정 시각
 const sid = (n) => `stu-${String(n).padStart(4, '0')}`; // 1번=C1, 2번=C2 ... (5개 학급 순환 배정)
@@ -187,7 +184,7 @@ function readyCollector(opts = {}) {
   assert.equal(snap.ok, true);
   const plan = { kind: 'PlanVersion', planId: 'plan-A', snapshotId: snap.snapshot.snapshotId, version: 0, assignment: standInAssignment(sc.project, snap.snapshot), status: 'draft', createdAt: T(41) };
   assert.equal(checkMustConstraints(snap.snapshot, plan.assignment).ok, true);
-  return { ...sc, collector, snapshot: snap.snapshot, plan, hostState: { project: sc.project, snapshot: snap.snapshot, plan, participantStatsLevel: 'full' } }; // [G1] PoC 시험은 'full' 집계 기준(기본값은 'sizeGender')
+  return { ...sc, collector, snapshot: snap.snapshot, plan, hostState: { project: sc.project, snapshot: snap.snapshot, plan, statsLevel: 'full' } }; // [G1] PoC 시험은 'full' 집계 기준(기본값은 'sizeGender')
 }
 
 // ===========================================================================
@@ -749,614 +746,11 @@ describe('H. 암호화 파일 패키지 (.classpack, PBKDF2-SHA256 600,000회 + 
   });
 });
 
-// ===========================================================================
-// 협의회 동기화 시험 장치: 호스트 → 참여자 메시지는 받은편지함에 쌓아 두고 시험이 전달 순서를 정한다.
-/**
- * [G1] HostSession 은 검증기를 주입하지 않으면 모든 편집을 거부한다(fail-closed). 시험 장치는 시험 전용 대용 검증기를 넣는다
- * (실제 앱은 어댑터 → 독립 검증기 validateHard 를 넣는다 — W1 담당).
- */
-function standInCanApply(snapshot) {
-  return (next) => {
-    const c = checkMustConstraints(snapshot, next);
-    return c.ok ? { ok: true } : { ok: false, code: 'MUST_CONSTRAINT_VIOLATION', violations: c.violations };
-  };
-}
-function rig(hostState, { clients = 2, persist = false, logWindow = 50, canApply = standInCanApply(hostState.snapshot), hostOpts = {} } = {}) {
-  let clock = 1_000_000;
-  const now = () => clock;
-  const inbox = new Map();
-  const wire = [];
-  const host = new HostSession({ hostState, now, logWindow, canApply, ...hostOpts, send: (to, raw) => { wire.push({ to, raw }); if (!inbox.has(to)) inbox.set(to, []); inbox.get(to).push(raw); } });
-  const storages = {};
-  const purged = {};
-  const mk = (id) => {
-    const store = new Map();
-    storages[id] = store;
-    return new ParticipantClient({
-      clientId: id, now, persist,
-      storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
-      send: (raw) => host.receive(id, raw),
-      onPurge: () => { purged[id] = true; },
-    });
-  };
-  const cs = Object.fromEntries(Array.from({ length: clients }, (_, i) => [`T${i + 1}`, mk(`T${i + 1}`)]));
-  const take = (id) => { const a = inbox.get(id) ?? []; inbox.set(id, []); return a; };
-  const deliver = (id) => { let n = 0; while ((inbox.get(id) ?? []).length) { for (const raw of take(id)) { if (cs[id].connected) cs[id].receive(raw); n++; } } return n; };
-  const deliverAll = () => { let moved; do { moved = 0; for (const id of Object.keys(cs)) moved += deliver(id); } while (moved); };
-  const joinAndApprove = (id) => { cs[id].join(host.sessionId, host.joinCode, `${id} 선생님`); deliver(id); host.approve(id); deliver(id); };
-  return { host, cs, inbox, wire, take, deliver, deliverAll, joinAndApprove, storages, purged, advance: (ms) => { clock += ms; }, mk };
-}
-function differentClassPair(host, rand) {
-  const ids = Object.keys(host.state.plan.assignment);
-  for (;;) {
-    const a = ids[Math.floor(rand() * ids.length)], b = ids[Math.floor(rand() * ids.length)];
-    if (host.state.plan.assignment[a] !== host.state.plan.assignment[b]) return [a, b];
-  }
-}
-/** 필수 조건을 지키는 교환이 나올 때까지 시도(무작위 교환이 필수 조건에 걸리면 호스트가 거부하므로). */
-function doSwap(host, rand) {
-  for (let i = 0; i < 1000; i++) { const r = host.applySwap(...differentClassPair(host, rand)); if (r.ok) return r; }
-  throw new Error('유효한 교환을 찾지 못함');
-}
-function assertConverged(host, client) {
-  const expect = participantSnapshot(host.state);
-  assert.equal(client.version, host.version);
-  assert.deepEqual(client.view.assignment, expect.assignment);
-  assert.deepEqual(client.view.classStats, expect.classStats);
-  assert.deepEqual(client.view.constraintSummary, expect.constraintSummary);
-  assert.deepEqual(client.view.assignment, host.state.plan.assignment);
-}
-
-describe('I. 협의회 동기화·권한', () => {
-  let base;
-  before(() => { base = readyCollector(); });
-
-  it('I1 승인 전 대기 중인 참여자는 학생 자료를 0건 받는다', () => {
-    const r = rig(base.hostState);
-    r.cs.T1.join(r.host.sessionId, r.host.joinCode, '김교사');
-    const msgs = r.take('T1').map((x) => JSON.parse(x));
-    assert.deepEqual(msgs.map((m) => m.type), [MSG.JOIN_PENDING]);
-    assert.deepEqual(Object.keys(msgs[0]).sort(), ['sessionId', 'type']);
-    r.cs.T1.receive(JSON.stringify(msgs[0]));
-    assert.equal(r.cs.T1.status, 'pending');
-    assert.equal(r.cs.T1.view, null);
-    // 대기 중 스냅샷 요청·위조 토큰 → 거부
-    r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.RESYNC_REQUEST, token: 'guess', haveVersion: -1 }));
-    assert.deepEqual(r.take('T1').map((x) => JSON.parse(x).code), ['UNAUTHORIZED']);
-    // 다른 참여자의 swap 이 일어나도 대기자에게는 아무 것도 안 감
-    r.joinAndApprove('T2');
-    doSwap(r.host, mulberry32(1));
-    assert.equal(r.take('T1').length, 0);
-    assert.ok(r.host.pendingClients().some((p) => p.clientId === 'T1' && p.displayName === '김교사'));
-  });
-  it('I2 참여 코드 오류·만료·세션 ID 오류는 거부, 실패 5회면 코드 자동 교체', () => {
-    const r = rig(base.hostState);
-    const code = r.host.joinCode;
-    assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/);
-    assert.ok(r.host.sessionId.length >= 22); // 128비트
-    r.cs.T1.join('wrong-session-id', code);
-    assert.equal(JSON.parse(r.take('T1')[0]).code, 'UNKNOWN_SESSION');
-    for (let i = 0; i < 5; i++) { r.cs.T1.join(r.host.sessionId, 'AAAAAA'); }
-    assert.deepEqual(r.take('T1').map((x) => JSON.parse(x).code), Array(5).fill('WRONG_CODE'));
-    assert.notEqual(r.host.joinCode, code, '5회 실패 후 코드가 바뀌어야 함');
-    r.cs.T2.join(r.host.sessionId, code); // 옛 코드
-    assert.equal(JSON.parse(r.take('T2')[0]).code, 'WRONG_CODE');
-    r.advance(10 * 60 * 1000 + 1);
-    r.cs.T2.join(r.host.sessionId, r.host.joinCode);
-    assert.equal(JSON.parse(r.take('T2')[0]).code, 'CODE_EXPIRED');
-    assert.equal(r.host.approvedClients().length, 0);
-  });
-  it('I3 호스트 승인 → 초기 스냅샷 수신, 호스트 참여자 화면 자료와 100% 일치, 거절 시 자료 없음', () => {
-    const r = rig(base.hostState, { clients: 3 });
-    r.joinAndApprove('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.status, 'synced');
-    r.cs.T3.join(r.host.sessionId, r.host.joinCode);
-    r.deliver('T3');
-    r.host.deny('T3');
-    r.deliver('T3');
-    assert.equal(r.cs.T3.status, 'rejected');
-    assert.equal(r.cs.T3.view, null);
-  });
-  it('I4 참여자가 SWAP 명령을 직접 전송(클라이언트 API 우회)하면 호스트가 FORBIDDEN_READ_ONLY 로 거부', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const before = deepClone(r.host.state.plan);
-    assert.equal(r.cs.T1.requestSwap(sid(1), sid(2)).code, 'FORBIDDEN_READ_ONLY'); // 화면 단 차단
-    const [a, b] = differentClassPair(r.host, mulberry32(2));
-    r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.COMMAND, token: r.cs.T1.token, command: 'SWAP', studentIds: [a, b] }));
-    const reply = r.take('T1').map((x) => JSON.parse(x));
-    assert.equal(reply[0].type, MSG.COMMAND_REJECTED);
-    assert.equal(reply[0].code, 'FORBIDDEN_READ_ONLY');
-    assert.deepEqual(r.host.state.plan, before);
-    // 토큰을 훔쳐 다른 연결에서 쓰면 UNAUTHORIZED
-    r.host.receive('EVIL', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.COMMAND, token: r.cs.T1.token, command: 'SWAP', studentIds: [a, b] }));
-    assert.equal(JSON.parse(r.take('EVIL')[0]).code, 'UNAUTHORIZED');
-    assert.deepEqual(r.host.state.plan, before);
-    assert.ok(r.host.audit.some((e) => e.event === 'COMMAND_REJECTED' && e.code === 'FORBIDDEN_READ_ONLY'));
-  });
-  it('I5 호스트 맞교환 → 모든 참여자 화면 일치, 필수 조건 위반 교환은 확정 차단', () => {
-    const r = rig(base.hostState, { clients: 3 });
-    for (const id of ['T1', 'T2', 'T3']) r.joinAndApprove(id);
-    const rand = mulberry32(5);
-    for (let i = 0; i < 10; i++) doSwap(r.host, rand);
-    r.deliverAll();
-    for (const c of Object.values(r.cs)) assertConverged(r.host, c);
-    // 필수 분리 stu-0001 / stu-0003 을 같은 반으로 만드는 교환
-    const asg = r.host.state.plan.assignment;
-    const mate = Object.keys(asg).find((id) => asg[id] === asg[sid(3)] && id !== sid(3) && ![sid(1), sid(2), sid(4)].includes(id));
-    const v = r.host.version;
-    const res = r.host.applySwap(sid(1), mate);
-    assert.equal(res.ok, false);
-    assert.equal(res.code, 'MUST_CONSTRAINT_VIOLATION');
-    assert.equal(r.host.version, v);
-    assert.equal(r.take('T1').length, 0);
-  });
-  it('I6 순서 뒤바뀜: v3 가 v2 보다 먼저 와도 보관했다가 v2 도착 시 차례로 적용(재동기화 없이)', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(6);
-    doSwap(r.host, rand); // v1
-    r.deliver('T1');
-    doSwap(r.host, rand); // v2
-    doSwap(r.host, rand); // v3
-    const [m2, m3] = r.take('T1');
-    r.cs.T1.receive(m3);
-    assert.equal(r.cs.T1.version, 1);
-    assert.equal(r.cs.T1.buffer.size, 1);
-    r.cs.T1.receive(m2);
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.stats.resyncRequests, 0);
-    assert.equal(r.cs.T1.buffer.size, 0);
-  });
-  it('I7 누락: v2 유실 후 v3 도착 → 기다림 시간 초과 시 자동 스냅샷 재동기화, 마지막 변경 유실은 하트비트로 발견', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(7);
-    doSwap(r.host, rand); // v1
-    r.deliver('T1');
-    doSwap(r.host, rand); // v2 (유실)
-    doSwap(r.host, rand); // v3
-    const [, m3] = r.take('T1');
-    r.cs.T1.receive(m3);
-    r.cs.T1.tick();
-    assert.equal(r.cs.T1.stats.resyncRequests, 0, '시간 초과 전에는 기다림');
-    r.advance(1500);
-    r.cs.T1.tick();
-    assert.equal(r.cs.T1.stats.resyncRequests, 1);
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    // 꼬리 유실: v4 유실, 이후 아무 변경 없음 → 하트비트가 알려 줌
-    doSwap(r.host, rand);
-    r.take('T1');
-    r.host.heartbeat();
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.stats.resyncRequests, 2);
-  });
-  it('I8 중복 수신과 오래된 스냅샷은 무시', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(8);
-    doSwap(r.host, rand);
-    const [m1] = r.take('T1');
-    r.cs.T1.receive(m1); r.cs.T1.receive(m1); r.cs.T1.receive(m1);
-    assert.equal(r.cs.T1.stats.duplicates, 2);
-    const staleSnap = JSON.stringify({ sessionId: r.host.sessionId, type: MSG.SNAPSHOT, version: 0, stateHash: 'x', view: participantSnapshot(base.hostState) });
-    r.cs.T1.receive(staleSnap);
-    assert.equal(r.cs.T1.stats.staleSnapshotsIgnored, 1);
-    assertConverged(r.host, r.cs.T1);
-  });
-  it('I9 늦은 접속: 교환 7회 후 들어온 교사도 최신 버전 스냅샷으로 시작', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(9);
-    for (let i = 0; i < 7; i++) doSwap(r.host, rand);
-    r.joinAndApprove('T2');
-    r.deliverAll();
-    assert.equal(r.cs.T2.version, 7);
-    assertConverged(r.host, r.cs.T1);
-    assertConverged(r.host, r.cs.T2);
-  });
-  it('I10 일시 끊김 후 재접속: 짧은 끊김은 빠진 변경분 묶음, 긴 끊김은 전체 스냅샷으로 복구', () => {
-    const r = rig(base.hostState, { logWindow: 5 });
-    r.joinAndApprove('T1');
-    const rand = mulberry32(10);
-    r.cs.T1.disconnect();
-    assert.equal(r.cs.T1.display().isLive, false);
-    for (let i = 0; i < 3; i++) doSwap(r.host, rand);
-    r.deliver('T1'); // 끊겨서 못 받음
-    assert.equal(r.cs.T1.version, 0);
-    assert.equal(r.cs.T1.display().lastSyncAt !== null, true); // 마지막 동기화 시각 표시
-    r.cs.T1.reconnect();
-    assert.equal(r.cs.T1.display().isLive, false, '재접속 응답을 확인하기 전에는 실시간 아님');
-    assert.equal(r.cs.T1.status, 'resyncing');
-    const batch = r.inbox.get('T1').map((x) => JSON.parse(x).type);
-    assert.deepEqual(batch, [MSG.DELTA_BATCH]);
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-    r.cs.T1.disconnect();
-    for (let i = 0; i < 12; i++) doSwap(r.host, rand); // 보관 범위(5) 초과
-    r.deliver('T1');
-    r.cs.T1.reconnect();
-    assert.equal(r.cs.T1.display().isLive, false);
-    assert.deepEqual(r.inbox.get('T1').map((x) => JSON.parse(x).type), [MSG.SNAPSHOT]);
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-  it('I11 혼돈 시험: 참여자 4명, 교환 60회, 무작위 유실 20%·중복 10%·순서 뒤섞기 → 최종 버전·상태 100% 일치', () => {
-    const r = rig(base.hostState, { clients: 4, logWindow: 20 });
-    for (const id of Object.keys(r.cs)) r.joinAndApprove(id);
-    const rand = mulberry32(11);
-    let swaps = 0;
-    for (let step = 0; step < 60; step++) {
-      if (doSwap(r.host, rand).ok) swaps++;
-      if (step % 7 === 0) r.host.heartbeat();
-      for (const id of Object.keys(r.cs)) {
-        let msgs = r.take(id).filter(() => rand() >= 0.2);
-        msgs = msgs.flatMap((m) => (rand() < 0.1 ? [m, m] : [m]));
-        for (const m of shuffle(msgs, rand)) r.cs[id].receive(m);
-      }
-      r.advance(400);
-      for (const c of Object.values(r.cs)) c.tick();
-    }
-    // 네트워크 안정화 후
-    for (let k = 0; k < 5; k++) { r.host.heartbeat(); r.deliverAll(); r.advance(2000); for (const c of Object.values(r.cs)) c.tick(); r.deliverAll(); }
-    assert.ok(swaps > 40);
-    for (const c of Object.values(r.cs)) { assertConverged(r.host, c); assert.equal(c.display().isLive, true); }
-    const totalResync = Object.values(r.cs).reduce((a, c) => a + c.stats.resyncRequests, 0);
-    assert.ok(totalResync > 0, '유실이 있었으므로 재동기화가 일어나야 함');
-  });
-  it('I12 호스트 세션 종료 → 참여자 메모리·임시 저장 정리 콜백, 이후 재접속·재참여 모두 차단', () => {
-    const r = rig(base.hostState, { clients: 2, persist: true });
-    r.joinAndApprove('T1'); r.joinAndApprove('T2');
-    doSwap(r.host, mulberry32(12));
-    r.deliverAll();
-    assert.ok(r.storages.T1.size > 0, '종료 전에는 임시 저장에 화면 자료가 있음');
-    const oldToken = r.cs.T1.token;
-    const code = r.host.joinCode;
-    r.host.end();
-    r.deliverAll();
-    for (const id of ['T1', 'T2']) {
-      assert.equal(r.purged[id], true);
-      assert.equal(r.cs[id].status, 'ended');
-      assert.equal(r.cs[id].view, null);
-      assert.equal(r.cs[id].token, null);
-      assert.equal(r.cs[id].buffer.size, 0);
-      assert.equal(r.storages[id].size, 0);
-      assert.equal(r.cs[id].display().view, null);
-    }
-    // 옛 토큰으로 재동기화, 옛 코드로 재참여 → 모두 SESSION_ENDED, 호스트는 더 이상 자료를 보내지 않음
-    r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.RESYNC_REQUEST, token: oldToken, haveVersion: 0 }));
-    r.host.receive('T9', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.JOIN_REQUEST, joinCode: code }));
-    assert.deepEqual(r.take('T1').map((x) => JSON.parse(x).type), [MSG.SESSION_ENDED]);
-    assert.deepEqual(r.take('T9').map((x) => JSON.parse(x).type), [MSG.SESSION_ENDED]);
-    assert.equal(r.host.applySwap(sid(1), sid(2)).code, 'SESSION_ENDED');
-    assert.equal(r.host.joinCode, null);
-    // 종료 뒤 늦게 도착한 변경분은 참여자가 버린다
-    r.cs.T2.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.SNAPSHOT, version: 99, view: participantSnapshot(base.hostState) }));
-    assert.equal(r.cs.T2.view, null);
-    assert.equal(r.cs.T2.stats.ignoredAfterEnd, 1);
-  });
-  it('I13 참여자에게 실제로 나간 모든 메시지(전송선 기록)에 개별 등급·성적·관계·사유가 0건', () => {
-    const r = rig(base.hostState, { clients: 3, logWindow: 3 });
-    for (const id of Object.keys(r.cs)) r.joinAndApprove(id);
-    const rand = mulberry32(13);
-    for (let i = 0; i < 10; i++) doSwap(r.host, rand);
-    r.deliverAll();
-    r.cs.T1.disconnect(); for (let i = 0; i < 6; i++) doSwap(r.host, rand); r.deliver('T1'); r.cs.T1.reconnect(); r.deliverAll(); // 긴 끊김 → SNAPSHOT
-    r.cs.T2.disconnect(); doSwap(r.host, rand); r.deliver('T2'); r.cs.T2.reconnect(); r.deliverAll(); // 짧은 끊김 → DELTA_BATCH
-    r.host.heartbeat(); r.host.end();
-    r.deliverAll();
-    const types = new Set();
-    for (const { raw } of r.wire) {
-      const m = JSON.parse(raw);
-      types.add(m.type);
-      const res = scanForLeaks(m, 'participant', { extraAllowedKeys: WIRE_ENVELOPE_KEYS, sentinels: [SENTINEL_REASON, SENTINEL_SCORE] });
-      assert.equal(res.ok, true, `${m.type}: ${JSON.stringify(res.violations.slice(0, 3))}`);
-    }
-    for (const t of [MSG.JOIN_PENDING, MSG.WELCOME, MSG.DELTA, MSG.DELTA_BATCH, MSG.SNAPSHOT, MSG.HEARTBEAT, MSG.SESSION_ENDED]) assert.ok(types.has(t), `${t} 메시지가 검사에 포함되어야 함`);
-  });
-  it('I14 [결함2] 승인 뒤 늦게·중복으로 온 WELCOME·JOIN_PENDING·JOIN_REJECTED 는 버전·상태·토큰을 되돌리지 못한다', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rawOf = (type) => r.wire.find((w) => w.to === 'T1' && JSON.parse(w.raw).type === type).raw;
-    const oldWelcome = rawOf(MSG.WELCOME); // v0 시점의 진짜 WELCOME
-    const oldPending = rawOf(MSG.JOIN_PENDING);
-    const rand = mulberry32(14);
-    doSwap(r.host, rand); doSwap(r.host, rand);
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1); // v2
-    const token = r.cs.T1.token;
-    r.cs.T1.receive(oldWelcome);
-    r.cs.T1.receive(oldPending);
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.JOIN_REJECTED, code: 'ALREADY_JOINED' }));
-    assert.equal(r.cs.T1.version, 2);
-    assert.equal(r.cs.T1.status, 'synced');
-    assert.equal(r.cs.T1.token, token);
-    assert.equal(r.cs.T1.stats.ignoredControl, 3);
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-    // 실제 호스트의 ALREADY_JOINED 응답(이미 승인된 연결이 참여 요청을 다시 보냄)도 상태를 바꾸지 못한다
-    r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.JOIN_REQUEST, joinCode: r.host.joinCode }));
-    r.deliver('T1');
-    assert.equal(r.cs.T1.status, 'synced');
-    assert.equal(r.cs.T1.lastError, 'ALREADY_JOINED');
-    // 승인 전(대기 중) 참여자에게 온 SNAPSHOT 은 토큰이 없으므로 무시
-    r.cs.T2.join(r.host.sessionId, r.host.joinCode);
-    r.deliver('T2');
-    r.cs.T2.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.SNAPSHOT, version: r.host.version, stateHash: r.host.stateHash, view: participantSnapshot(r.host.state) }));
-    assert.equal(r.cs.T2.view, null);
-    assert.equal(r.cs.T2.status, 'pending');
-  });
-  it('I15 [결함2·3] 검수 재현 순서(합성 메시지 직접 전달): 재접속 대기·지문 불일치·늦은 WELCOME·늦은 JOIN_PENDING', () => {
-    const sent = [];
-    const a = new ParticipantClient({ clientId: 'test', send: (raw) => sent.push(JSON.parse(raw)) });
-    a.join('s', 'test');
-    const snap = (version, asg = {}) => ({ sessionId: 's', version, view: { assignment: asg }, stateHash: assignmentHash(version, asg) });
-    a.receive({ ...snap(1), type: MSG.WELCOME, token: 'fake' });
-    assert.equal(a.display().isLive, true);
-    a.disconnect(); a.reconnect();
-    assert.equal(a.display().isLive, false, '재접속 응답 전');
-    a.receive({ ...snap(2), type: MSG.SNAPSHOT, stateHash: 'bad' });
-    assert.deepEqual([a.display().isLive, a.version, a.stats.hashMismatches], [false, 1, 1]);
-    assert.equal(sent.at(-1).haveVersion, -1, '지문 불일치 → 전체 스냅샷 요청');
-    a.receive({ ...snap(1), type: MSG.WELCOME, token: 'fake2' });
-    assert.equal(a.version, 1);
-    assert.equal(a.token, 'fake');
-    a.receive({ type: MSG.JOIN_PENDING, sessionId: 's' });
-    assert.equal(a.status, 'resyncing');
-    // 변형: 정상 v2 를 받은 뒤 늦은 v1 WELCOME 이 와도 v2 유지
-    // (2차 수정) 요청 번호가 없는 스냅샷은 자료만 반영하고 최신 확인 근거로 쓰지 않는다 → 지금 요청의 번호를 단 응답이어야 실시간
-    a.receive({ ...snap(2, { x: 'N1' }), type: MSG.SNAPSHOT });
-    assert.deepEqual([a.version, a.status, a.display().isLive], [2, 'resyncing', false]);
-    a.receive({ ...snap(2, { x: 'N1' }), type: MSG.SNAPSHOT, reqId: sent.at(-1).reqId });
-    assert.deepEqual([a.version, a.status, a.display().isLive], [2, 'synced', true]);
-    a.receive({ ...snap(1), type: MSG.WELCOME, token: 'fake3' });
-    a.receive({ type: MSG.JOIN_PENDING, sessionId: 's' });
-    assert.deepEqual([a.version, a.status, a.token, a.view.assignment], [2, 'synced', 'fake', { x: 'N1' }]);
-  });
-  it('I16 [결함3] 재접속 응답이 유실되면 실시간 표시를 보류한 채 시간 초과 후 다시 요청하고, 응답이 확인되면 실시간', () => {
-    const r = rig(base.hostState, { persist: true });
-    r.joinAndApprove('T1');
-    const rand = mulberry32(16);
-    r.cs.T1.disconnect();
-    doSwap(r.host, rand);
-    r.deliver('T1'); // 끊겨서 못 받음
-    const stored = r.storages.T1.get('classAssign.meeting');
-    r.cs.T1.reconnect();
-    r.take('T1'); // 재접속 응답 유실
-    assert.equal(r.cs.T1.display().isLive, false);
-    r.cs.T1.tick();
-    assert.equal(r.cs.T1.stats.resyncRequests, 1, '시간 초과 전에는 기다림');
-    r.advance(1500);
-    r.cs.T1.tick();
-    assert.equal(r.cs.T1.stats.resyncRequests, 2);
-    assert.equal(r.cs.T1.display().isLive, false);
-    assert.equal(r.storages.T1.get('classAssign.meeting'), stored, '검증 전에는 임시 저장도 그대로');
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-    assert.equal(JSON.parse(r.storages.T1.get('classAssign.meeting')).version, r.host.version);
-    // 끊김 동안 변경이 없었으면 HEARTBEAT 응답(같은 버전·같은 지문)으로 확인
-    r.cs.T1.disconnect(); r.cs.T1.reconnect();
-    assert.equal(r.cs.T1.display().isLive, false);
-    assert.deepEqual(r.inbox.get('T1').map((x) => JSON.parse(x).type), [MSG.HEARTBEAT]);
-    r.deliver('T1');
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-  it('I17 [결함3] 상태 지문이 틀린 SNAPSHOT·DELTA·HEARTBEAT 는 화면·저장에 반영하지 않고 전체 재동기화로 복구, 계속 틀리면 자동 재요청을 멈춘다', () => {
-    const r = rig(base.hostState, { persist: true });
-    r.joinAndApprove('T1');
-    const rand = mulberry32(17);
-    doSwap(r.host, rand);
-    r.deliver('T1'); // v1
-    const keyS = 'classAssign.meeting';
-    const before = { version: r.cs.T1.version, view: deepClone(r.cs.T1.view), stored: r.storages.T1.get(keyS) };
-    // (1) 변조된 변경분: 내용은 바꾸고 지문은 그대로
-    doSwap(r.host, rand);
-    const [d2] = r.take('T1');
-    const bad = JSON.parse(d2);
-    const [sa] = Object.keys(bad.changes.assignment);
-    bad.changes.assignment[sa] = Object.values(r.host.state.plan.assignment).find((cl) => cl !== bad.changes.assignment[sa]);
-    r.cs.T1.receive(JSON.stringify(bad));
-    assert.equal(r.cs.T1.version, before.version);
-    assert.deepEqual(r.cs.T1.view, before.view);
-    assert.equal(r.storages.T1.get(keyS), before.stored);
-    assert.equal(r.cs.T1.display().isLive, false);
-    assert.equal(r.cs.T1.stats.hashMismatches, 1);
-    assert.deepEqual(r.inbox.get('T1').map((x) => JSON.parse(x).type), [MSG.SNAPSHOT], '버전 번호를 믿지 않고 전체 스냅샷 요청');
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-    // (2) 같은 버전인데 지문이 다른 하트비트 → 실시간 해제 → 전체 스냅샷으로 확인
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.HEARTBEAT, version: r.host.version, stateHash: 'bad' }));
-    assert.equal(r.cs.T1.display().isLive, false);
-    r.deliver('T1');
-    assert.equal(r.cs.T1.display().isLive, true);
-    // (3) 계속 틀린 스냅샷만 오는 경우: 3번까지만 즉시 재요청(무한 왕복 방지), 이후 tick 의 느린 재시도
-    const sent = [];
-    const p = new ParticipantClient({ clientId: 'p', send: (raw) => sent.push(JSON.parse(raw)), now: () => 0 });
-    p.join('s', 'x');
-    p.receive({ sessionId: 's', type: MSG.WELCOME, token: 't', version: 1, view: { assignment: {} }, stateHash: assignmentHash(1, {}) });
-    for (let i = 0; i < 6; i++) p.receive({ sessionId: 's', type: MSG.SNAPSHOT, version: 2, view: { assignment: { a: 'X' } }, stateHash: 'bad' });
-    assert.equal(p.stats.hashMismatches, 6);
-    assert.equal(p.stats.resyncRequests, 3);
-    assert.deepEqual([p.version, p.display().isLive, p.lastError], [1, false, 'STATE_HASH_MISMATCH']);
-    // 첫 WELCOME 의 지문이 틀리면 화면 자료를 올리지 않는다
-    const q = new ParticipantClient({ clientId: 'q', send: () => {} });
-    q.join('s', 'x');
-    q.receive({ sessionId: 's', type: MSG.WELCOME, token: 't', version: 1, view: { assignment: { a: 'X' } }, stateHash: 'bad' });
-    assert.deepEqual([q.view, q.status, q.display().isLive], [null, 'resyncing', false]);
-  });
-  it('I18 [결함3] 빈 DELTA_BATCH·이미 받은 변경분만 든 오래된 묶음으로는 재동기화 확인(실시간)이 되지 않는다', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(18);
-    doSwap(r.host, rand); doSwap(r.host, rand);
-    r.deliver('T1'); // v2
-    const oldDeltas = r.wire.filter((w) => w.to === 'T1' && JSON.parse(w.raw).type === MSG.DELTA).map((w) => JSON.parse(w.raw));
-    r.cs.T1.disconnect(); r.cs.T1.reconnect();
-    r.take('T1'); // 진짜 응답은 유실
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: [] }));
-    assert.equal(r.cs.T1.display().isLive, false, '빈 묶음');
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: oldDeltas.slice(0, 1) }));
-    assert.equal(r.cs.T1.display().isLive, false, '이미 받은 v1 만 든 묶음');
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: [{ ...oldDeltas[1], stateHash: 'bad' }] }));
-    assert.equal(r.cs.T1.display().isLive, false, '마지막 변경분 지문이 다른 묶음');
-    assert.equal(r.cs.T1.status, 'resyncing');
-    r.advance(1500); r.cs.T1.tick(); r.deliver('T1'); // 다시 요청 → 같은 버전·같은 지문 HEARTBEAT
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-    // 위조된 큰 버전 하트비트로 생긴 "뒤처짐"은 검증된 스냅샷을 받으면 풀린다
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.HEARTBEAT, version: 9999, stateHash: 'x' }));
-    assert.equal(r.cs.T1.display().isLive, false);
-    r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.RESYNC_REQUEST, token: r.cs.T1.token, haveVersion: -1 }));
-    r.deliverAll();
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-  // ---- 2차 교차 검수(Neon) 결함 1·2 회귀 시험: 늦은·중복 메시지로 '실시간'이 잘못 켜지지 않는다 ----
-  it('I19 [Neon 결함1] v3 하트비트로 더 새 버전을 안 뒤 늦은 v2 SNAPSHOT 이 와도 알려진 버전을 낮추지 않고, 실시간 아님 + tick 재요청', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(19);
-    doSwap(r.host, rand); doSwap(r.host, rand);
-    r.deliver('T1'); // v2, 실시간
-    assertConverged(r.host, r.cs.T1);
-    // 전체 재동기화 요청 → 호스트의 v2 SNAPSHOT 응답이 네트워크에서 늦어진다고 가정(잡아 둠)
-    r.cs.T1.requestResync({ full: true });
-    const [lateSnap] = r.take('T1');
-    assert.equal(JSON.parse(lateSnap).type, MSG.SNAPSHOT);
-    assert.equal(JSON.parse(lateSnap).version, 2);
-    // 호스트가 v3 로 진행. DELTA 는 유실, HEARTBEAT(v3) 만 도착
-    doSwap(r.host, rand);
-    r.take('T1');
-    r.host.heartbeat();
-    const hb = r.take('T1');
-    r.cs.T1.receive(hb[0]);
-    assert.deepEqual([r.cs.T1.knownHostVersion, r.cs.T1.version, r.cs.T1.display().isLive], [3, 2, false]);
-    const afterHb = r.take('T1'); // 하트비트가 일으킨 재요청의 응답(이것도 늦어진다고 가정해 버림)
-    assert.ok(afterHb.length >= 1);
-    // 늦은 v2 SNAPSHOT 도착 — 검수 재현: 수정 전에는 'late v2 2 2 true 0'
-    r.cs.T1.receive(lateSnap);
-    const reqBefore = r.cs.T1.stats.resyncRequests;
-    assert.equal(r.cs.T1.version, 2);
-    assert.equal(r.cs.T1.knownHostVersion, 3, '알려진 상위 버전을 보존');
-    assert.equal(r.cs.T1.display().isLive, false, '구버전 v2 를 실시간으로 표시하지 않음');
-    assert.equal(r.cs.T1.status, 'resyncing');
-    r.advance(3000); r.cs.T1.tick();
-    assert.ok(r.cs.T1.stats.resyncRequests > reqBefore, '3초 뒤 tick 이 재동기화를 다시 요청');
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-  it('I20 [Neon 결함2] 재접속(v2 요청) 직후 이미 적용한 같은 버전 v2 DELTA_BATCH 가 중복 도착해도 실시간으로 확인하지 않는다', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(20);
-    doSwap(r.host, rand); doSwap(r.host, rand);
-    r.deliver('T1'); // v2
-    const v2 = r.wire.filter((w) => w.to === 'T1' && JSON.parse(w.raw).type === MSG.DELTA).map((w) => JSON.parse(w.raw)).find((d) => d.version === 2);
-    r.cs.T1.disconnect(); r.cs.T1.reconnect(); // haveVersion=2 요청
-    const reqId = r.cs.T1.pendingResync?.reqId;
-    r.take('T1'); // 진짜 응답 유실
-    // 검수 재현 1: 요청 번호 없는 중복 묶음 — 수정 전에는 'duplicate 2 1 true'
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: [v2] }));
-    assert.deepEqual([r.cs.T1.version, r.cs.T1.stats.duplicates, r.cs.T1.display().isLive], [2, 1, false]);
-    assert.equal(r.cs.T1.pendingResync.haveVersion, 2, '재접속 요청 당시 버전 기록');
-    // 검수 재현 2: 지금 요청 번호를 달고 와도 요청 당시 버전(2)보다 진전이 없으면 정상 응답이 아니다
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: [v2], reqId }));
-    assert.equal(r.cs.T1.display().isLive, false, '같은 버전 정상 지문 중복 묶음');
-    assert.equal(r.cs.T1.status, 'resyncing');
-    // 그사이 호스트가 v3 로 진행했어도, 다시 요청하면 진짜 응답으로 따라잡는다
-    doSwap(r.host, rand); r.take('T1');
-    const reqBefore = r.cs.T1.stats.resyncRequests;
-    r.advance(1500); r.cs.T1.tick();
-    assert.ok(r.cs.T1.stats.resyncRequests > reqBefore);
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-  it('I21 [Neon 결함1·2 같은 유형] 늦은·중복 HEARTBEAT·SNAPSHOT·옛 요청의 응답으로도 실시간이 켜지지 않는다', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(21);
-    doSwap(r.host, rand); doSwap(r.host, rand);
-    r.deliver('T1'); // v2
-    r.host.heartbeat();
-    const oldHb = r.take('T1')[0]; // v2 방송 하트비트(요청 번호 없음)
-    r.cs.T1.requestResync({ full: true });
-    const oldResp = r.take('T1')[0]; // v2 SNAPSHOT, 옛 요청 번호
-    // (1) 재접속 직후 끊기기 전의 방송 하트비트(같은 버전·같은 지문)가 늦게 도착 → 확인 근거 아님
-    r.cs.T1.disconnect(); r.cs.T1.reconnect(); r.take('T1');
-    r.cs.T1.receive(oldHb);
-    assert.equal(r.cs.T1.display().isLive, false, '늦은 방송 하트비트');
-    // (2) 끊기기 전 요청의 응답(옛 요청 번호)이 늦게 도착 → 자료는 같아도 확인 근거 아님
-    r.cs.T1.receive(oldResp);
-    assert.equal(r.cs.T1.display().isLive, false, '옛 요청의 늦은 응답');
-    assert.ok(r.cs.T1.stats.unconfirmedResponses >= 2);
-    // (3) 알려진 버전 3 이 있을 때 같은 지문의 v2 방송 하트비트가 늦게 와도 synced 로 올리지 않고 tick 재요청이 살아 있다
-    //     (수정 전에는 status 가 synced 로 바뀌어 isLive 는 거짓이어도 tick 재요청이 멈췄다)
-    doSwap(r.host, rand); r.take('T1');
-    r.host.heartbeat();
-    r.cs.T1.receive(r.take('T1')[0]); // v3 하트비트 → 재요청
-    r.take('T1'); // 그 응답은 유실
-    r.cs.T1.receive(oldHb);
-    assert.deepEqual([r.cs.T1.status, r.cs.T1.display().isLive, r.cs.T1.knownHostVersion], ['resyncing', false, 3]);
-    const reqBefore = r.cs.T1.stats.resyncRequests;
-    r.advance(1500); r.cs.T1.tick();
-    assert.ok(r.cs.T1.stats.resyncRequests > reqBefore);
-    r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-  it('I22 [요청 번호] 위조된 큰 버전 하트비트는 그 뒤에 보낸 요청의 응답으로만 바로잡고, 요청 뒤에 알게 된 진짜 새 버전은 지우지 않는다', () => {
-    const r = rig(base.hostState);
-    r.joinAndApprove('T1');
-    const rand = mulberry32(22);
-    doSwap(r.host, rand);
-    r.deliver('T1'); // v1
-    // 위조 하트비트 9999 → 자동 재요청(요청 번호 n, haveVersion 1)
-    r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.HEARTBEAT, version: 9999, stateHash: 'x' }));
-    assert.equal(r.cs.T1.display().isLive, false);
-    const resp = r.take('T1'); // 요청 n 의 응답(HEARTBEAT v1, reqId n)이 늦어진다고 가정해 잡아 둠
-    assert.deepEqual(resp.map((x) => [JSON.parse(x).type, JSON.parse(x).reqId]), [[MSG.HEARTBEAT, r.cs.T1.pendingResync.reqId]]);
-    // 요청 번호 없는 스냅샷(다른 경로로 온 자료)은 위조 버전을 지우지 못한다
-    r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.RESYNC_REQUEST, token: r.cs.T1.token, haveVersion: -1 }));
-    r.deliver('T1');
-    assert.deepEqual([r.cs.T1.knownHostVersion, r.cs.T1.display().isLive], [9999, false]);
-    // 요청 n 을 보낸 뒤 호스트가 v2·v3 로 진행: v2 변경분은 유실, v3 변경분만 도착(보관) → 요청 뒤에 안 버전 3
-    doSwap(r.host, rand); r.take('T1');
-    doSwap(r.host, rand);
-    r.deliver('T1');
-    assert.equal(r.cs.T1.buffer.size, 1);
-    // 늦게 온 요청 n 의 응답(호스트 v1): 요청 전에 알던 9999 는 위조로 보고 잊되, 요청 뒤에 안 3 은 남긴다(경합 방지)
-    for (const raw of resp) r.cs.T1.receive(raw);
-    assert.equal(r.cs.T1.knownHostVersion, 3);
-    assert.equal(r.cs.T1.display().isLive, false, 'v1 화면은 v3 보다 뒤처짐');
-    r.advance(1500); r.cs.T1.tick(); r.deliver('T1');
-    assertConverged(r.host, r.cs.T1);
-    assert.equal(r.cs.T1.display().isLive, true);
-  });
-});
-
-// ===========================================================================
 describe('J. 역할별 데이터 최소화와 누출 검사', () => {
   let base;
   before(() => { base = readyCollector(); });
   const sentinels = [SENTINEL_REASON, SENTINEL_SCORE];
 
-  it('J1 전자칠판 화면(기본: 집계만 / 승인 시: 이름 목록)에 점수·등급·관계·사유·등급 분포 0건', () => {
-    for (const level of ['aggregate', 'names']) {
-      const v = boardView(base.hostState, { level, lastChange: { changedClassIds: ['N1', 'N2'] } });
-      const res = scanForLeaks(v, 'board', { sentinels });
-      assert.equal(res.ok, true, JSON.stringify(res.violations));
-      assert.equal(v.classes.reduce((a, c) => a + c.total, 0), 136);
-      assert.equal(level === 'aggregate', v.classes.every((c) => c.students === undefined));
-    }
-  });
   it('J2 게시용 엑셀은 새 반·새 번호·이름만', () => {
     const rows = publicExcelRows(base.hostState);
     assert.equal(rows.length, 136);
@@ -1371,69 +765,29 @@ describe('J. 역할별 데이터 최소화와 누출 검사', () => {
     assert.equal(scanForLeaks(approved, 'teacherExcel', { allowKeys: ['schoolLifeGrade'] }).ok, true);
     assert.throws(() => teacherExcelRows(base.hostState, { approvedSensitiveFields: ['relationReason'] }));
   });
-  it('J4 참여 교사 화면: 집계(7단계 분포·P·N 등)는 있으나 개별 등급·성적·관계는 없음', () => {
-    const v = participantSnapshot(base.hostState);
-    assert.equal(scanForLeaks(v, 'participant', { sentinels }).ok, true);
-    const sum = Object.values(v.classStats).reduce((a, s) => a + Object.values(s.gradeCounts).reduce((x, y) => x + y, 0), 0);
-    assert.equal(sum, 136); // 7단계 누적 막대 합 = 전체 인원
-    for (const s of Object.values(v.classStats)) assert.ok('P' in s && 'N' in s && 'positiveCount' in s && 'negativeCount' in s); // P-N 하나로 줄이지 않음
-  });
   it('J5 검사기 자체 검증(음성 대조): 민감 항목·처음 보는 항목·표식 값을 실제로 잡아낸다', () => {
-    const v = boardView(base.hostState, { level: 'names' });
-    const leaked = deepClone(v);
-    leaked.classes[0].students[0].schoolLifeGrade = -3;
-    leaked.classes[1].nickname = 'x';
-    leaked.classes[2].note = `${SENTINEL_REASON}`;
-    const res = scanForLeaks(leaked, 'board', { sentinels });
+    const leaked = deepClone(publicExcelRows(base.hostState));
+    leaked[0].schoolLifeGrade = -3;
+    leaked[1].nickname = 'x';
+    leaked[2].note = `${SENTINEL_REASON}`;
+    const res = scanForLeaks(leaked, 'publicExcel', { sentinels });
     const codes = res.violations.map((x) => x.code).sort();
     assert.equal(res.ok, false);
     assert.deepEqual(codes, ['FORBIDDEN_KEY', 'SENTINEL_FOUND', 'UNEXPECTED_KEY', 'UNEXPECTED_KEY']);
-    const p = participantSnapshot(base.hostState);
-    p.students[0].score = SENTINEL_SCORE;
-    assert.equal(scanForLeaks(p, 'participant', { sentinels }).ok, false);
-    const agg = boardView(base.hostState);
-    agg.classes[0].gradeCounts = { '-3': 1 };
-    assert.equal(scanForLeaks(agg, 'board').violations[0].code, 'FORBIDDEN_KEY');
-  });
-  it('J6 같은 PC 전자칠판 모드: 실제 BroadcastChannel 로 공개 화면 전송·늦게 연 창 동기화·종료 시 정리', async () => {
-    const name = `board-${Math.random()}`;
-    const tx = new BoardBroadcaster({ channelName: name, level: 'names' });
-    const received = [];
-    const waitFor = (pred) => new Promise((res, rej) => {
-      const t0 = Date.now();
-      const iv = setInterval(() => { if (pred()) { clearInterval(iv); res(); } else if (Date.now() - t0 > 3000) { clearInterval(iv); rej(new Error('BroadcastChannel 시간 초과')); } }, 5);
-    });
-    let ended = false;
-    const rx = new BoardDisplay({ channelName: name, onUpdate: (v) => received.push(v), onEnd: () => { ended = true; } });
-    try {
-      const hs = deepClone(base.hostState);
-      tx.publish(hs);
-      await waitFor(() => received.length >= 1);
-      const ids = Object.keys(hs.plan.assignment);
-      const a = ids[0], b = ids.find((id) => hs.plan.assignment[id] !== hs.plan.assignment[a]);
-      [hs.plan.assignment[a], hs.plan.assignment[b]] = [hs.plan.assignment[b], hs.plan.assignment[a]];
-      hs.plan.version = 1;
-      tx.publish(hs, { changedClassIds: [hs.plan.assignment[a], hs.plan.assignment[b]] });
-      await waitFor(() => rx.view?.planVersion === 1);
-      const late = new BoardDisplay({ channelName: name }); // 늦게 연 전자칠판 창
-      try {
-        await waitFor(() => late.view?.planVersion === 1);
-      } finally { late.close(); }
-      for (const v of received) assert.equal(scanForLeaks(v, 'board', { sentinels }).ok, true);
-      tx.end();
-      await waitFor(() => ended);
-      assert.equal(rx.view, null);
-    } finally {
-      tx.close(); rx.close();
-    }
+    const t = teacherExcelRows(base.hostState);
+    t[0].score = SENTINEL_SCORE;
+    assert.equal(scanForLeaks(t, 'teacherExcel', { sentinels }).ok, false);
+    const agg = teacherExcelRows(base.hostState);
+    agg[0].gradeCounts = { '-3': 1 };
+    assert.equal(scanForLeaks(agg, 'teacherExcel').violations[0].code, 'FORBIDDEN_KEY');
   });
 });
 
 // ===========================================================================
 describe('K. 브라우저 호환(설치 없이 바로 실행)', () => {
-  it('K1 이 워커 담당 모듈(core 수합·입출력 + transport)은 node: 모듈·require·Buffer·process 를 쓰지 않고 상대 경로 import 만 쓴다', () => {
+  it('K1 이 워커 담당 모듈(core 수합·입출력)은 node: 모듈·require·Buffer·process 를 쓰지 않고 상대 경로 import 만 쓴다', () => {
     const files = W2_OWNED_FILES;
-    assert.equal(files.length, 11, `검사 대상 파일 수: ${files.length}`);
+    assert.equal(files.length, 8, `검사 대상 파일 수: ${files.length}`);
     for (const rel of files) {
       const raw = readFileSync(join(SRC_DIR, rel), 'utf8');
       const code = raw.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
@@ -1464,7 +818,7 @@ describe('L. 처음부터 끝까지 (E2E, 합성 데이터)', () => {
     { label: '136명·현재 5반→새 6반', total: 136, male: 67, cc: 5, tc: 6 },
     { label: '300명·현재 10반→새 10반 (스트레스)', total: 300, male: 152, cc: 10, tc: 10 },
   ]) {
-    it(`L ${cfg.label}: 배포 → 담임 입력·암호화 제출 → 일괄 수합 → 스냅샷 → 편성 → 협의회 교환 → 출력 → 종료`, async () => {
+    it(`L ${cfg.label}: 배포 → 담임 입력·암호화 제출 → 일괄 수합 → 스냅샷 → 편성 → 출력`, async () => {
       const project = makeProject({ total: cfg.total, male: cfg.male, currentClassCount: cfg.cc, targetClassCount: cfg.tc, seed: cfg.total + cfg.tc });
       const files = [];
       for (const [i, pkg] of buildAllClassPackages(project).entries()) {
@@ -1495,23 +849,12 @@ describe('L. 처음부터 끝까지 (E2E, 합성 데이터)', () => {
       const plan = { kind: 'PlanVersion', planId: 'p1', snapshotId: snap.snapshotId, version: 0, assignment: standInAssignment(project, snap), status: 'draft', createdAt: T(90) };
       assert.equal(c.registerPlan(plan).ok, true);
       const hostState = { project, snapshot: snap, plan };
-      const r = rig(hostState, { clients: 3 });
-      for (const id of Object.keys(r.cs)) r.joinAndApprove(id);
-      const rand = mulberry32(cfg.total);
-      let ok = 0;
-      for (let i = 0; i < 20; i++) if (doSwap(r.host, rand).ok) ok++;
-      r.deliverAll();
-      assert.ok(ok >= 15);
-      for (const cl of Object.values(r.cs)) assertConverged(r.host, cl);
-      assert.equal(checkMustConstraints(snap, r.host.state.plan.assignment).ok, true);
-      const pub = publicExcelRows(r.host.state);
+      assert.equal(checkMustConstraints(snap, hostState.plan.assignment).ok, true);
+      const pub = publicExcelRows(hostState);
       assert.equal(pub.length, cfg.total);
       assert.equal(scanForLeaks(pub, 'publicExcel').ok, true);
-      r.host.end();
-      r.deliverAll();
-      assert.ok(Object.values(r.cs).every((cl) => cl.view === null && cl.status === 'ended'));
       assert.equal(c.getPlanStatus('p1').isStale, false);
-      assert.equal(fingerprint(c.getPlanStatus('p1').plan.assignment), fingerprint(plan.assignment)); // 협의회 교환이 원본 편성안을 몰래 바꾸지 않음
+      assert.equal(fingerprint(c.getPlanStatus('p1').plan.assignment), fingerprint(plan.assignment)); // 내보내기가 원본 편성안을 몰래 바꾸지 않음
     });
   }
 });
@@ -1572,14 +915,11 @@ describe('M. [G1] 제외 학생(전출 등)은 세 곳 모두에서 빠진다', 
     ex.excluded = 'yes';
     assert.ok(validateProject(p2).some((e) => e.message.includes('excluded')));
   });
-  it('M3 참여자 화면·전자칠판·게시용/교사용 내보내기에도 제외 학생이 없다', () => {
+  it('M3 학급 집계·게시용/교사용 내보내기에도 제외 학생이 없다', () => {
     const { hostState, project } = excludedScenario();
     const active = activeStudents(project).length;
     assert.equal(active, 38);
-    const ps = participantSnapshot(hostState);
-    assert.equal(ps.students.length, active);
-    assert.ok(!ps.students.some((s) => [sid(6), sid(7)].includes(s.studentId)));
-    assert.equal(boardView(hostState).classes.reduce((a, c) => a + c.total, 0), active);
+    assert.equal(Object.values(computeClassStats(hostState)).reduce((a, c) => a + c.total, 0), active);
     assert.equal(publicExcelRows(hostState).length, active);
     const csv = exportAssignment(hostState, { kind: 'teacher' });
     assert.equal(csv.ok, true);
@@ -1588,27 +928,27 @@ describe('M. [G1] 제외 학생(전출 등)은 세 곳 모두에서 빠진다', 
   });
 });
 
-describe('N. [G1] 참여자 집계 수준과 성적 미사용', () => {
+describe('N. [G1] 학급 집계 수준과 성적 미사용', () => {
   let base;
   before(() => { base = readyCollector(); });
-  it('N1 기본 수준(sizeGender)은 인원·성비와 필수 조건 위반 수만, full 은 7단계 분포·P·N·성적 집계까지', () => {
+  it('N1 기본 수준(sizeGender)은 인원·성비만, full 은 7단계 분포·P·N·성적 집계까지', () => {
     const hs = { ...base.hostState };
-    delete hs.participantStatsLevel;
+    delete hs.statsLevel;
     assert.equal(statsLevelOf(hs), 'sizeGender');
-    const v = participantSnapshot(hs);
-    for (const st of Object.values(v.classStats)) assert.deepEqual(Object.keys(st).sort(), ['female', 'male', 'total']);
-    assert.deepEqual(Object.keys(v.constraintSummary), ['mustViolationCount']);
-    assert.equal(scanForLeaks(v, 'participant').ok, true);
-    const full = participantSnapshot(base.hostState);
-    for (const st of Object.values(full.classStats)) for (const k of ['gradeCounts', 'P', 'N', 'scoreAvg', 'scoreValidCount']) assert.ok(k in st, k);
+    assert.throws(() => statsLevelOf(hs, { statsLevel: 'everything' }));
+    for (const st of Object.values(computeClassStats(hs))) assert.deepEqual(Object.keys(st).sort(), ['female', 'male', 'total']);
+    const full = computeClassStats(base.hostState);
+    const sum = Object.values(full).reduce((a, s) => a + Object.values(s.gradeCounts).reduce((x, y) => x + y, 0), 0);
+    assert.equal(sum, 136); // 7단계 누적 막대 합 = 전체 인원
+    for (const st of Object.values(full)) for (const k of ['gradeCounts', 'P', 'N', 'positiveCount', 'negativeCount', 'scoreAvg', 'scoreValidCount']) assert.ok(k in st, k);
   });
   it('N2 성적 미사용(academicSettings.enabled=false): 성적 집계 항목이 아예 없고, 교사용 성적 열은 거부', () => {
     const hs = deepClone(base.hostState);
     hs.project.academicSettings = { enabled: false };
     assert.deepEqual(validateProject(hs.project), []);
     assert.equal(isAcademicEnabled(hs.project), false);
-    const v = participantSnapshot(hs);
-    for (const st of Object.values(v.classStats)) {
+    const v = computeClassStats(hs);
+    for (const st of Object.values(v)) {
       assert.ok('gradeCounts' in st);
       for (const k of ['scoreAvg', 'scoreValidCount', 'scoreMissing']) assert.ok(!(k in st), `${k} 가 없어야 함`);
     }
@@ -1618,137 +958,6 @@ describe('N. [G1] 참여자 집계 수준과 성적 미사용', () => {
     assert.equal(r.ok, false);
     assert.equal(r.code, 'ACADEMIC_DISABLED');
     assert.ok(!('bytes' in r));
-  });
-  it('N3 협의 중 집계 수준을 바꾸면 모든 참여자가 전체 스냅샷을 다시 받아 호스트와 같아진다', () => {
-    const hs = deepClone(base.hostState);
-    delete hs.participantStatsLevel;
-    const r = rig(hs, { clients: 2 });
-    for (const id of Object.keys(r.cs)) r.joinAndApprove(id);
-    assert.ok(!('gradeCounts' in Object.values(r.cs.T1.view.classStats)[0]));
-    assert.equal(r.host.setParticipantStatsLevel('everything').code, 'INVALID_LEVEL');
-    assert.equal(r.host.setParticipantStatsLevel('full').ok, true);
-    r.deliverAll();
-    for (const cl of Object.values(r.cs)) {
-      assert.ok('gradeCounts' in Object.values(cl.view.classStats)[0]);
-      assert.deepEqual(cl.view.classStats, r.host.participantView().classStats);
-    }
-    doSwap(r.host, mulberry32(3));
-    r.deliverAll();
-    for (const cl of Object.values(r.cs)) assertConverged(r.host, cl);
-    assert.equal(r.host.setParticipantStatsLevel('sizeGender').ok, true);
-    r.deliverAll();
-    for (const cl of Object.values(r.cs)) assert.ok(!('gradeCounts' in Object.values(cl.view.classStats)[0]));
-  });
-});
-
-describe('O. [G1] 편집 확정 applyEdit (SWAP·MOVE·되돌리기, 검증기 주입)', () => {
-  let base;
-  before(() => { base = readyCollector(); });
-  const classOf = (host, id) => host.state.plan.assignment[id];
-  const pickInClass = (host, cid, n, avoid = []) => Object.keys(host.state.plan.assignment).filter((id) => classOf(host, id) === cid && !avoid.includes(id)).slice(0, n);
-  const freeIds = (base) => {
-    const bound = new Set(base.snapshot.relations.flatMap((r) => r.studentIds));
-    return (host, cid, n) => pickInClass(host, cid, n, [...bound]);
-  };
-  it('O1 MOVE: 한 반 학생 2명을 다른 반으로 → 새 버전, 변경 기록(fromClassIds 포함), 참여자 화면 일치', () => {
-    const r = rig(base.hostState, { clients: 2 });
-    for (const id of Object.keys(r.cs)) r.joinAndApprove(id);
-    const pick = freeIds(base);
-    const [x, y] = base.hostState.project.targetClassSettings.classIds;
-    const ids = pick(r.host, x, 2);
-    const res = r.host.applyEdit({ command: 'MOVE', studentIds: ids, toClassIds: [y, y] }, { at: T(50) });
-    assert.equal(res.ok, true, JSON.stringify(res));
-    assert.equal(res.version, 1);
-    assert.deepEqual(res.delta.op, { command: 'MOVE', studentIds: ids, toClassIds: [y, y], fromClassIds: [x, x] });
-    assert.deepEqual(res.entry, { planId: 'plan-A', fromVersion: 0, toVersion: 1, at: T(50), actor: 'host', op: res.delta.op, validation: { valid: true } });
-    assert.equal(r.host.changeLog.length, 1);
-    r.deliverAll();
-    for (const cl of Object.values(r.cs)) assertConverged(r.host, cl);
-    assert.equal(r.host.state.plan.assignment[ids[0]], y);
-  });
-  it('O2 SWAP 묶음(편집기 모양 sideA 2명 ↔ sideB 1명) → 각 학생이 상대 반으로', () => {
-    const r = rig(base.hostState, { clients: 1 });
-    r.joinAndApprove('T1');
-    const pick = freeIds(base);
-    const [x, y] = base.hostState.project.targetClassSettings.classIds;
-    const a = pick(r.host, x, 2), b = pick(r.host, y, 1);
-    const res = r.host.applyEdit({ command: 'SWAP', sideA: { studentIds: a }, sideB: { studentIds: b } });
-    assert.equal(res.ok, true, JSON.stringify(res));
-    assert.deepEqual(res.delta.op.toClassIds, [y, y, x]);
-    r.deliverAll();
-    assertConverged(r.host, r.cs.T1);
-  });
-  it('O3 되돌리기·다시 하기: 반대 동작을 새 버전으로(undoOfVersion), 새 편집이 오면 다시 하기 목록 비움', () => {
-    const r = rig(base.hostState, { clients: 1 });
-    r.joinAndApprove('T1');
-    const orig = deepClone(r.host.state.plan.assignment);
-    assert.equal(r.host.undo().code, 'NOTHING_TO_UNDO');
-    assert.equal(r.host.redo().code, 'NOTHING_TO_REDO');
-    const pick = freeIds(base);
-    const [x, y, z] = base.hostState.project.targetClassSettings.classIds;
-    const ids = pick(r.host, x, 1);
-    assert.equal(r.host.applyEdit({ command: 'MOVE', studentIds: ids, toClassIds: [y] }).ok, true);
-    const u = r.host.undo();
-    assert.equal(u.ok, true);
-    assert.equal(u.version, 2);
-    assert.equal(u.delta.op.undoOfVersion, 1);
-    assert.deepEqual(r.host.state.plan.assignment, orig);
-    const rd = r.host.redo();
-    assert.equal(rd.ok, true);
-    assert.equal(rd.version, 3);
-    assert.equal(r.host.state.plan.assignment[ids[0]], y);
-    assert.equal(r.host.undo().ok, true); // v4 (되돌림)
-    assert.equal(r.host.applyEdit({ command: 'MOVE', studentIds: pick(r.host, z, 1), toClassIds: [x] }).ok, true); // 새 편집 → 다시 하기 비움
-    assert.equal(r.host.redo().code, 'NOTHING_TO_REDO');
-    assert.deepEqual(r.host.changeLog.map((e) => e.toVersion), [1, 2, 3, 4, 5]);
-    // 되돌리기 표시가 실제 반대 동작과 다르면 거부
-    const e1 = r.host.changeLog[0];
-    assert.equal(r.host.applyEdit({ command: 'MOVE', studentIds: e1.op.studentIds, toClassIds: [z], undoOfVersion: 1 }).code, 'UNDO_MISMATCH');
-    assert.equal(r.host.applyEdit({ command: 'MOVE', studentIds: e1.op.studentIds, toClassIds: [y], undoOfVersion: 99 }).code, 'UNKNOWN_VERSION');
-    r.deliverAll();
-    assertConverged(r.host, r.cs.T1);
-    for (const { raw } of r.wire) {
-      const m = JSON.parse(raw);
-      assert.equal(scanForLeaks(m, 'participant', { extraAllowedKeys: WIRE_ENVELOPE_KEYS, sentinels: [SENTINEL_REASON, SENTINEL_SCORE] }).ok, true, m.type);
-    }
-  });
-  it('O4 검증기를 넣지 않으면 모든 편집 거부(VALIDATOR_REQUIRED), 검증기 오류·구조 오류도 버전 그대로', () => {
-    const noValidator = new HostSession({ hostState: base.hostState, send: () => {} });
-    const [x, y] = base.hostState.project.targetClassSettings.classIds;
-    const id = pickInClass(noValidator, x, 1)[0];
-    const r0 = noValidator.applyEdit({ command: 'MOVE', studentIds: [id], toClassIds: [y] });
-    assert.equal(r0.code, 'VALIDATOR_REQUIRED');
-    assert.equal(noValidator.version, 0);
-    assert.equal(noValidator.applySwap(id, pickInClass(noValidator, y, 1)[0]).code, 'VALIDATOR_REQUIRED');
-    const throwing = new HostSession({ hostState: base.hostState, send: () => {}, canApply: () => { throw new Error('boom'); } });
-    assert.equal(throwing.applyEdit({ command: 'MOVE', studentIds: [id], toClassIds: [y] }).code, 'VALIDATOR_ERROR');
-    let seen = null;
-    const h = new HostSession({ hostState: base.hostState, send: () => {}, canApply: (next, ctx) => { seen = ctx; return { ok: true }; } });
-    const a = pickInClass(h, x, 1)[0], b = pickInClass(h, y, 2);
-    assert.equal(h.applyEdit({ command: 'MOVE', studentIds: [a, b[0]], toClassIds: [y, y] }).code, 'SAME_CLASS');
-    assert.equal(h.applyEdit({ command: 'MOVE', studentIds: [a, b[0]], toClassIds: [x === 'N3' ? 'N4' : 'N3', 'N3'] }).code, 'STRUCTURE_INVALID');
-    assert.equal(h.applyEdit({ command: 'MOVE', studentIds: [a], toClassIds: ['N99'] }).code, 'UNKNOWN_CLASS');
-    assert.equal(h.applyEdit({ command: 'MOVE', studentIds: [a, a], toClassIds: [y, y] }).code, 'DUPLICATE_STUDENT');
-    assert.equal(h.applyEdit({ command: 'DELETE', studentIds: [a], toClassIds: [y] }).code, 'INVALID_OP');
-    assert.equal(h.applyEdit({ command: 'SWAP', studentIds: [a, b[0]], toClassIds: [y, base.hostState.project.targetClassSettings.classIds[2]] }).code, 'STRUCTURE_INVALID'); // 상대 반이 아닌 제3의 반
-    assert.equal(h.applyEdit({ command: 'MOVE', studentIds: ['nobody'], toClassIds: [y] }).code, 'UNKNOWN_STUDENT');
-    assert.equal(h.version, 0);
-    assert.equal(seen, null, '구조 오류는 검증기까지 가지 않는다');
-    assert.equal(h.applyEdit({ command: 'MOVE', studentIds: [a], toClassIds: [y] }).ok, true);
-    assert.deepEqual(seen.op, { command: 'MOVE', studentIds: [a], toClassIds: [y], fromClassIds: [x] });
-    assert.equal(seen.prevAssignment[a], x);
-  });
-  it('O5 필수 분리를 깨는 MOVE 는 검증기가 거부하고 참여자에게 아무것도 나가지 않는다', () => {
-    const r = rig(base.hostState, { clients: 1 });
-    r.joinAndApprove('T1');
-    const before = r.wire.length;
-    const sep = base.snapshot.relations.find((x) => x.status === 'active' && x.family === 'separate' && x.strength === 'must');
-    const [p, q] = sep.studentIds;
-    const res = r.host.applyEdit({ command: 'MOVE', studentIds: [p], toClassIds: [r.host.state.plan.assignment[q]] });
-    assert.equal(res.ok, false);
-    assert.equal(res.code, 'MUST_CONSTRAINT_VIOLATION');
-    assert.equal(r.wire.length, before);
-    assert.equal(r.host.version, 0);
   });
 });
 
@@ -1915,12 +1124,11 @@ describe('Q. [G1] 담당자 작업 파일(ProjectWorkspace) 암호화 저장·�
   it('Q1 저장 → 암호화 → 복원: 대시보드·스냅샷 지문·편성안 상태·변경 기록이 그대로', async () => {
     const rc = readyCollector();
     assert.equal(rc.collector.registerPlan(rc.plan).ok, true);
-    const r = rig(rc.hostState, { clients: 1 });
     const pick = Object.keys(rc.plan.assignment).filter((id) => !rc.snapshot.relations.some((x) => x.studentIds.includes(id)));
     const [x, y] = rc.project.targetClassSettings.classIds;
     const mover = pick.find((id) => rc.plan.assignment[id] === x);
-    assert.equal(r.host.applyEdit({ command: 'MOVE', studentIds: [mover], toClassIds: [y] }, { at: T(55) }).ok, true);
-    const ws = rc.collector.toWorkspace({ savedAt: T(60), changeLog: r.host.changeLog, generations: [{ generationId: 'g1', createdAt: T(45) }] });
+    const changeLog = [{ planId: rc.plan.planId, fromVersion: 0, toVersion: 1, at: T(55), actor: 'host', op: { command: 'MOVE', studentIds: [mover], toClassIds: [y], fromClassIds: [x] }, validation: { valid: true } }];
+    const ws = rc.collector.toWorkspace({ savedAt: T(60), changeLog, generations: [{ generationId: 'g1', createdAt: T(45) }] });
     assert.deepEqual(validateWorkspace(ws), []);
     const bytes = await packWorkspace(ws, 'pw-workspace-owner-2026', { iterations: LOW_ITER, createdAt: T(60) });
     assert.equal((await unpackWorkspace(bytes, 'wrong-password-x')).code, 'WRONG_PASSWORD');
@@ -1931,7 +1139,7 @@ describe('Q. [G1] 담당자 작업 파일(ProjectWorkspace) 암호화 저장·�
     assert.deepEqual(back.collector.dashboard(), rc.collector.dashboard());
     assert.equal(back.collector.createSnapshot({ createdAt: T(40) }).snapshot.contentHash, rc.snapshot.contentHash);
     assert.equal(back.collector.getPlanStatus('plan-A').isStale, false);
-    assert.deepEqual(back.changeLog, r.host.changeLog);
+    assert.deepEqual(back.changeLog, changeLog);
     assert.ok(!('rejections' in ws));
   });
   it('Q2 비밀번호 같은 항목이 섞이면 저장 거부, 스냅샷 변조·다른 종류 파일은 복원 거부', async () => {
@@ -1950,15 +1158,12 @@ describe('Q. [G1] 담당자 작업 파일(ProjectWorkspace) 암호화 저장·�
 });
 
 describe('R. [G1] 누출 검사: 편차 설명 카드·추가 규칙 대상은 어떤 공개 화면에도 없다', () => {
-  it('R1 deviationCard·optionalRuleSlots 가 끼어들면 참여자·전자칠판·게시용·교사용 검사 모두 차단', () => {
+  it('R1 deviationCard·optionalRuleSlots 가 끼어들면 게시용·교사용 검사 모두 차단', () => {
     const rc = readyCollector();
     const card = { deviationCard: { reason: '필수 분리 때문', studentIds: [sid(1)] } };
-    const p = participantSnapshot(rc.hostState);
-    Object.assign(p, card);
-    assert.ok(scanForLeaks(p, 'participant').violations.some((v) => v.key === 'deviationCard'));
-    const b = boardView(rc.hostState);
-    b.optionalRuleSlots = [];
-    assert.ok(scanForLeaks(b, 'board').violations.some((v) => v.key === 'optionalRuleSlots'));
+    const t = teacherExcelRows(rc.hostState);
+    t[0].optionalRuleSlots = [];
+    assert.ok(scanForLeaks(t, 'teacherExcel').violations.some((v) => v.key === 'optionalRuleSlots'));
     for (const kind of ['public', 'teacher']) {
       const r = exportAssignment(rc.hostState, { kind, rowsOverride: (rows) => rows.map((x, i) => (i === 0 ? { ...x, ...card } : x)) });
       assert.equal(r.ok, false);
@@ -2186,215 +1391,5 @@ describe('U. [G1] 내보내기 (내보내기 직전 누출 검사 필수)', () =
     const back = readTable(real.bytes, { XLSX });
     assert.deepEqual(back.rows[0], ['새 반', '새 번호', '이름', '성별', '이전 반', '이전 번호']);
     assert.equal(back.rows.length, 137);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// V. 전송 어댑터 (가짜 BroadcastChannel / 가짜 RTCPeerConnection — 실제 네트워크 없음)
-// ---------------------------------------------------------------------------
-function fakeBroadcastFactory() {
-  const chans = new Map();
-  const posted = [];
-  class FakeBC {
-    constructor(name) { this.name = name; this.closed = false; if (!chans.has(name)) chans.set(name, new Set()); chans.get(name).add(this); }
-    postMessage(m) {
-      if (this.closed) throw new Error('closed');
-      posted.push(m);
-      for (const o of chans.get(this.name)) if (o !== this) queueMicrotask(() => { if (!o.closed) o.onmessage?.({ data: structuredClone(m) }); });
-    }
-    close() { this.closed = true; chans.get(this.name).delete(this); }
-  }
-  return { FakeBC, posted, open: (name) => chans.get(name)?.size ?? 0 };
-}
-const flush = () => new Promise((r) => setTimeout(r, 0));
-async function waitUntil(pred, ms = 3000) {
-  const t0 = Date.now();
-  while (!pred()) { if (Date.now() - t0 > ms) throw new Error('시간 초과'); await new Promise((r) => setTimeout(r, 2)); }
-}
-
-function fakeRtcFactory({ mode = 'ok' } = {}) {
-  const registry = new Map();
-  const created = [];
-  let seq = 0;
-  class FakeChannel {
-    constructor(label) { this.label = label; this.readyState = 'connecting'; this.peer = null; }
-    send(d) { if (this.readyState !== 'open') throw new Error('not open'); const p = this.peer; queueMicrotask(() => { if (p?.readyState === 'open') p.onmessage?.({ data: d }); }); }
-    close() {
-      if (this.readyState === 'closed') return;
-      this.readyState = 'closed';
-      const p = this.peer;
-      if (p && p.readyState !== 'closed') { p.readyState = 'closed'; queueMicrotask(() => p.onclose?.()); }
-    }
-    _open() { this.readyState = 'open'; this.onopen?.(); }
-  }
-  class FakePC {
-    constructor(config) { this.config = config; this.id = ++seq; created.push(this); this.iceGatheringState = 'new'; this.connectionState = 'new'; this.iceConnectionState = 'new'; this.localDescription = null; this.channel = null; this.closed = false; }
-    createDataChannel(label) { this.channel = new FakeChannel(label); return this.channel; }
-    async createOffer() { return { type: 'offer', sdp: `v=0\r\no=fake ${this.id} offer\r\n` }; }
-    async createAnswer() { return { type: 'answer', sdp: `v=0\r\no=fake ${this.id} answer\r\n` }; }
-    async setLocalDescription(d) {
-      this.localDescription = d; registry.set(this.id, this); this.iceGatheringState = 'gathering';
-      setTimeout(() => { this.iceGatheringState = 'complete'; this.onicegatheringstatechange?.({}); }, 1);
-    }
-    async setRemoteDescription(d) {
-      const other = registry.get(Number(/o=fake (\d+)/.exec(d.sdp)[1]));
-      if (d.type !== 'answer') return;
-      if (mode === 'ice-fail') { setTimeout(() => { this.connectionState = 'failed'; this.onconnectionstatechange?.(); }, 2); return; }
-      if (mode === 'silent') return;
-      const gch = new FakeChannel(this.channel.label);
-      gch.peer = this.channel; this.channel.peer = gch;
-      setTimeout(() => { other.ondatachannel?.({ channel: gch }); this.connectionState = 'connected'; other.connectionState = 'connected'; this.channel._open(); gch._open(); }, 2);
-    }
-    close() { this.closed = true; this.connectionState = 'closed'; this.channel?.close(); }
-  }
-  return { FakePC, created };
-}
-
-describe('V. [G1] 전송 어댑터: 같은 PC 전자칠판(BroadcastChannel) · 다른 기기(WebRTC 수동/QR 연결)', () => {
-  let base;
-  before(() => { base = readyCollector(); });
-  it('V1 전자칠판: 보내기 전 누출 검사(실패 시 전송 0건), 받은 쪽도 재검사, 종료 뒤 늦게 연 창은 종료 신호를 받고, 닫으면 채널 정리', async () => {
-    const { FakeBC, posted, open } = fakeBroadcastFactory();
-    const name = makeBoardChannelName('sess-1');
-    const someName = boardView(base.hostState, { level: 'names' }).classes[0].students[0].name;
-    const guarded = new BoardBroadcaster({ channelName: name, BroadcastChannelImpl: FakeBC, level: 'names', sentinels: [someName] });
-    assert.throws(() => guarded.publish(base.hostState), (e) => e.code === 'LEAK_BLOCKED');
-    assert.equal(posted.length, 0);
-    assert.equal(guarded.setLevel('aggregate'), null, '막힌 자료는 기억하지 않으므로 다시 보낼 것도 없음');
-    assert.equal(guarded.publish(base.hostState).level, 'aggregate'); // 집계만이면 이름 표식이 없으므로 통과
-    assert.equal(posted.length, 1);
-    guarded.close();
-    const tx = new BoardBroadcaster({ channelName: name, BroadcastChannelImpl: FakeBC });
-    let rejected = 0;
-    const rx = new BoardDisplay({ channelName: name, BroadcastChannelImpl: FakeBC, onRejected: () => { rejected += 1; } });
-    await flush();
-    const forger = new FakeBC(name);
-    const bad = boardView(base.hostState);
-    bad.classes[0].gradeCounts = { 3: 2 };
-    forger.postMessage({ type: BOARD_MSG.VIEW, view: bad });
-    await flush();
-    assert.equal(rejected, 1);
-    assert.equal(rx.view, null);
-    tx.publish(base.hostState);
-    await flush();
-    assert.equal(rx.view.planVersion, 0);
-    assert.equal(scanForLeaks(rx.view, 'board').ok, true);
-    tx.end();
-    await flush();
-    assert.equal(rx.view, null);
-    assert.equal(rx.ended, true);
-    let lateEnded = false;
-    const late = new BoardDisplay({ channelName: name, BroadcastChannelImpl: FakeBC, onEnd: () => { lateEnded = true; } });
-    await flush();
-    assert.equal(lateEnded, true);
-    assert.equal(tx.publish(base.hostState), null, '종료 뒤에는 보내지 않음');
-    for (const x of [tx, rx, late, forger]) x.close();
-    assert.equal(open(name), 0);
-    assert.throws(() => new BoardBroadcaster({ channelName: name, BroadcastChannelImpl: null }), (e) => e.code === 'BROADCAST_UNSUPPORTED');
-  });
-  it('V2 WebRTC: 제안/응답 문자열(QR) 교환으로 연결, 외부 서버 0(iceServers=[]), 협의회 동기화가 DataChannel 위에서 그대로 동작', async () => {
-    const { FakePC, created } = fakeRtcFactory();
-    let host;
-    const hub = new RtcHostHub({ RTCPeerConnectionImpl: FakePC, sessionId: 'meet-1', onMessage: (id, raw) => host.receive(id, raw) });
-    host = new HostSession({ hostState: base.hostState, canApply: standInCanApply(base.hostState.snapshot), send: (to, raw) => hub.sendTo(to, raw) });
-    const statuses = [];
-    let client;
-    const guest = new RtcPeerLink({ role: 'guest', RTCPeerConnectionImpl: FakePC, sessionId: 'meet-1', onMessage: (raw) => client.receive(raw), onStatus: (s) => statuses.push(s.status) });
-    client = new ParticipantClient({ clientId: 'T1', send: (raw) => guest.send(raw) });
-    try {
-      const offer = await hub.addPeer('T1');
-      assert.equal(offer.ok, true);
-      assert.match(offer.text, /^CA1Z?\./);
-      assert.equal(hub.links.get('T1').status, 'waiting_answer');
-      assert.equal((await hub.acceptAnswer('T1', offer.text)).code, 'WRONG_SIGNAL_TYPE', '제안을 응답 자리에 넣으면 거부');
-      const answer = await guest.acceptOffer(offer.text);
-      assert.equal(answer.ok, true);
-      assert.equal((await hub.acceptAnswer('T1', answer.text)).ok, true);
-      await waitUntil(() => guest.status === 'connected' && hub.links.get('T1').status === 'connected');
-      assert.deepEqual(statuses.slice(0, 3), ['gathering', 'connecting', 'connected']);
-      for (const pc of created) assert.deepEqual(pc.config, { iceServers: [] });
-      assert.equal(guest.noExternalRequests, true);
-      client.join(host.sessionId, host.joinCode, 'T1 선생님');
-      await waitUntil(() => host.clients.get('T1')?.status === 'pending');
-      host.approve('T1');
-      await waitUntil(() => client.view !== null && client.version === 0);
-      const rand = mulberry32(21);
-      for (let i = 0; i < 5; i++) doSwap(host, rand);
-      await waitUntil(() => client.version === host.version);
-      assertConverged(host, client);
-      host.end();
-      await waitUntil(() => client.status === 'ended');
-      assert.deepEqual(hub.statuses(), { T1: { status: 'connected', code: null } });
-    } finally {
-      hub.closeAll(); guest.close();
-    }
-    assert.equal(guest.status, 'closed');
-    assert.equal(guest.send('x').code, 'NOT_CONNECTED');
-  });
-  it('V3 WebRTC 실패 상태를 분명히: ICE 실패·연결 시간 초과·지원 안 함·잘못된 문자열·다른 협의회, "학교망 현장 시험 전" 표시와 임시 대안 안내', async () => {
-    assert.equal(WEBRTC_FIELD_STATUS.fieldTested, false);
-    assert.equal(WEBRTC_FIELD_STATUS.label, '학교망 현장 시험 전');
-    assert.ok(WEBRTC_FIELD_STATUS.fallbackAdvice.includes('전자칠판'));
-    const connectPair = async (mode, extra = {}) => {
-      const { FakePC } = fakeRtcFactory({ mode });
-      const events = [];
-      const h = new RtcPeerLink({ role: 'host', RTCPeerConnectionImpl: FakePC, onStatus: (s) => events.push(s), ...extra });
-      const g = new RtcPeerLink({ role: 'guest', RTCPeerConnectionImpl: FakePC, ...extra });
-      const o = await h.createOffer();
-      const a = await g.acceptOffer(o.text);
-      await h.acceptAnswer(a.text);
-      return { h, g, events };
-    };
-    const ice = await connectPair('ice-fail');
-    await waitUntil(() => ice.h.status === 'failed');
-    assert.equal(ice.h.errorCode, 'ICE_FAILED');
-    const last = ice.events.at(-1);
-    assert.equal(last.message, RTC_ERRORS.ICE_FAILED);
-    assert.equal(last.fallbackAdvice, WEBRTC_FIELD_STATUS.fallbackAdvice);
-    assert.equal(last.field.label, '학교망 현장 시험 전');
-    ice.g.close();
-    const silent = await connectPair('silent', { connectTimeoutMs: 20, answerWaitTimeoutMs: 40 });
-    await waitUntil(() => silent.h.status === 'failed' && silent.g.status === 'failed');
-    assert.equal(silent.h.errorCode, 'CONNECT_TIMEOUT');
-    assert.equal(silent.g.errorCode, 'ANSWER_WAIT_TIMEOUT');
-    // 사람이 응답 문자열을 옮기는 동안(호스트 연결 제한 시간보다 길어도) 참여자는 기다린다
-    {
-      const { FakePC } = fakeRtcFactory();
-      const h = new RtcPeerLink({ role: 'host', RTCPeerConnectionImpl: FakePC, connectTimeoutMs: 20 });
-      const g = new RtcPeerLink({ role: 'guest', RTCPeerConnectionImpl: FakePC, connectTimeoutMs: 20 });
-      const a = await g.acceptOffer((await h.createOffer()).text);
-      await new Promise((r) => setTimeout(r, 60));
-      assert.equal(g.status, 'connecting');
-      assert.equal((await h.acceptAnswer(a.text)).ok, true);
-      await waitUntil(() => h.status === 'connected' && g.status === 'connected');
-      h.close(); g.close();
-    }
-    // 브라우저 SDP 함수가 예외를 내면 멈추지 않고 failed + SIGNALING_FAILED
-    {
-      const { FakePC } = fakeRtcFactory();
-      class ThrowingPC extends FakePC { async createOffer() { throw new Error('boom'); } }
-      const h = new RtcPeerLink({ role: 'host', RTCPeerConnectionImpl: ThrowingPC });
-      assert.equal((await h.createOffer()).code, 'SIGNALING_FAILED');
-      assert.equal(h.status, 'failed');
-      h.close();
-    }
-    const none = new RtcPeerLink({ role: 'host', RTCPeerConnectionImpl: null });
-    assert.equal(none.status, 'failed');
-    assert.equal((await none.createOffer()).code, 'WEBRTC_UNSUPPORTED');
-    assert.equal((await decodeSignal('아무 글자')).code, 'BAD_SIGNAL');
-    assert.equal((await decodeSignal('CA1.@@@')).code, 'BAD_SIGNAL');
-    const plain = await encodeSignal({ t: 'offer', sdp: 'v=0\r\nx', sid: 'S1' }, { compress: false });
-    assert.match(plain, /^CA1\./);
-    assert.deepEqual(await decodeSignal(plain), { ok: true, signal: { t: 'offer', sdp: 'v=0\r\nx', sid: 'S1' } });
-    const z = await encodeSignal({ t: 'answer', sdp: `v=0\r\n${'a=candidate:1 1 udp 2122260223 192.168.0.10 50000 typ host\r\n'.repeat(5)}`, sid: null });
-    assert.equal((await decodeSignal(z)).signal.t, 'answer');
-    const { FakePC } = fakeRtcFactory();
-    const hx = new RtcPeerLink({ role: 'host', RTCPeerConnectionImpl: FakePC, sessionId: 'S1' });
-    const gx = new RtcPeerLink({ role: 'guest', RTCPeerConnectionImpl: FakePC, sessionId: 'S2' });
-    const o = await hx.createOffer();
-    assert.equal((await gx.acceptOffer(o.text)).code, 'SESSION_MISMATCH');
-    assert.equal(gx.status, 'idle', '잘못된 문자열은 상태를 바꾸지 않아 다시 넣을 수 있다');
-    assert.equal(hx.send('x').code, 'NOT_CONNECTED');
-    for (const l of [ice.h, silent.h, silent.g, none, hx, gx]) l.close();
   });
 });

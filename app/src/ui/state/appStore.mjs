@@ -20,18 +20,13 @@ import { createSelection, toggleStudent, confirmSwitch, cancelSwitch, selectionT
 import { buildSwap, buildMove, movesOf } from '../../core/editor/editOps.mjs';
 import { previewOp } from '../../core/editor/preview.mjs';
 import { createPlan, commitOp, undo, redo, canUndo, canRedo, clonePlan, confirmPlan } from '../../core/editor/history.mjs';
-import { HostSession, ParticipantClient } from '../../core/sync/sync_protocol.mjs';
 import { exportAssignment, exportChangeList } from '../../core/exporters/excel.mjs';
 import { exportTemplate } from '../../core/exporters/templates.mjs';
-import { BoardBroadcaster, makeBoardChannelName } from '../../transport/broadcast.mjs';
-import { RtcHostHub, RtcPeerLink, decodeSignal, RTC_ERRORS, RTC_STATUS } from '../../transport/webrtc.mjs';
 import { createDemoData } from './demoData.mjs';
 import { changeRowsOf, softTimeLimited, RUN_INPUT_CHANGED_TEXT, EXPORT_BLOCKED_TEXT, MEASURE_CHOICE_NEEDED_TEXT, START_OVER_DONE_TEXT, MODE_LOCKED_TEXT } from './teacherText.mjs';
 import { lookupsOf } from './lookups.mjs';
 
 export { MIN_PASSWORD_LENGTH };
-export const LOBBY_CHANNEL = 'classAssign.lobby';
-const UI_LABELS = 'UI_CLASS_LABELS';
 export const PRIORITY_LEVELS = Object.freeze({ low: 0.5, normal: 1, high: 2 });
 /** 균형 우선순위 묶음 → 엔진 가중치 이름 (05 §3.4 기본값에 배수를 곱한다) */
 const PRIORITY_GROUPS = Object.freeze({
@@ -47,7 +42,7 @@ const PRIORITY_GROUPS = Object.freeze({
 function blankState() {
   return {
     rev: 0,
-    role: null,            // 'coordinator' | 'homeroom' | 'participant' | 'board'
+    role: null,            // 'coordinator' | 'homeroom'
     screen: 'S0',
     notice: null,          // { kind:'info'|'ok'|'warn'|'error', text, at }
     busy: null,            // 오래 걸리는 일 안내 문장
@@ -62,12 +57,9 @@ function blankState() {
     generations: [], plans: {}, planOrder: [], planMeta: {}, activePlanId: null, cards: {}, settingsChanged: false,
     finalPlanId: null,     // [F4] 최종 출력 대상(마지막으로 확정한 안). S9 내보내기는 이 안 하나만 쓴다
     selection: createSelection(), moveTarget: null, lastChanged: null, changeLog: [],
-    council: null,
     finalCheck: null,
     // 담임
     homeroom: null,        // { pkg, draft, selectedId, dirty, savedNote }
-    // 협의회 참여 교사
-    participant: null,
     // 튜토리얼
     tutorial: null,        // { active:true, track }
     tourRequest: null,     // { kind, screen, at } — TourOverlay 가 읽는다
@@ -317,7 +309,6 @@ function labelsOf(project) {
 function historyFlags(s = state) {
   const c = ctxOf(s);
   if (!c) return { canUndo: false, canRedo: false };
-  if (s.council && s.council.planId === c.plan.planId) return { canUndo: s.council.host._undoStack.length > 0, canRedo: s.council.host._redoStack.length > 0 };
   return { canUndo: canUndo(c.plan), canRedo: canRedo(c.plan) };
 }
 
@@ -454,7 +445,7 @@ export const selectors = {
 // ---------------------------------------------------------------------------
 function go(screen) { set({ screen, notice: null, helpOpen: false }); }
 function setRole(role) {
-  const first = { coordinator: state.project ? (state.planOrder.length ? 'S4' : 'S3') : 'S1', homeroom: 'S2', participant: 'S7', board: 'S8' }[role] ?? 'S0';
+  const first = { coordinator: state.project ? (state.planOrder.length ? 'S4' : 'S3') : 'S1', homeroom: 'S2' }[role] ?? 'S0';
   set({ role, screen: first, notice: null, helpOpen: false });
 }
 function goHome() { set({ role: null, screen: 'S0', notice: null, helpOpen: false }); }
@@ -1140,7 +1131,7 @@ function acceptResult(result, snapshot, { mode, timeLimitMs, inputKey = null }) 
   };
   putPlans(created, {
     run, planMeta, cards, generations: [...state.generations, generation], planOrder: [...state.planOrder, ...created.map((p) => p.planId)],
-    activePlanId: state.council ? state.activePlanId : created[0].planId, settingsChanged: false, selection: createSelection(), moveTarget: null, finalCheck: null,
+    activePlanId: created[0].planId, settingsChanged: false, selection: createSelection(), moveTarget: null, finalCheck: null,
     screen: state.screen === 'S3' ? 'S4' : state.screen,
   });
 }
@@ -1235,7 +1226,7 @@ function acceptRepairResult(result, snapshot, { settings, baseHash, timeLimitMs,
     : { kind: 'ok', text: `${label}을 만들었습니다 — 학생 ${result.movedCount}명을 바꿨습니다.`, at: Date.now() };
   putPlans([plan], {
     run, planMeta: { ...state.planMeta, [plan.planId]: meta }, generations: [...state.generations, generation], planOrder: [...state.planOrder, plan.planId],
-    activePlanId: state.council ? state.activePlanId : plan.planId, settingsChanged: false, selection: createSelection(), moveTarget: null, finalCheck: null,
+    activePlanId: plan.planId, settingsChanged: false, selection: createSelection(), moveTarget: null, finalCheck: null,
     screen: state.screen === 'S3' ? 'S4' : state.screen, notice,
   });
 }
@@ -1253,7 +1244,6 @@ function resetRun() { set({ run: { status: 'idle' } }); }
 // ---------------------------------------------------------------------------
 function selectPlan(planId) {
   if (!state.plans[planId] || planId === state.activePlanId) return;
-  if (state.council) { say('warn', '협의회가 열려 있는 동안에는 편성안을 바꿀 수 없습니다. 협의회를 끝낸 뒤 바꿔 주세요.'); return; }
   set({ activePlanId: planId, selection: createSelection(), moveTarget: null, finalCheck: null });
 }
 const cardKey = (plan) => `${plan.planId}@${plan.version}`;
@@ -1315,20 +1305,11 @@ function setMoveTarget(classId) {
 function afterEdit(plan, changedIds, changedClassIds, entry) {
   const plans = { ...state.plans, [plan.planId]: plan };
   state.collector.registerPlan(plan);
-  const council = state.council;
-  if (council && council.planId === plan.planId) {
-    try { council.broadcaster.publish(council.host.state, { changedClassIds }); } catch { /* 누출 검사에 걸리면 보내지 않는다 */ }
-  }
   set({
     plans, selection: createSelection(), moveTarget: null, finalCheck: null,
     lastChanged: { planId: plan.planId, version: plan.version, studentIds: changedIds, classIds: changedClassIds, at: Date.now() },
     changeLog: entry ? [...state.changeLog, entry] : state.changeLog,
   });
-}
-
-/** 협의회가 열려 있으면 HostSession 이 편성안의 주인이다: 거기서 확정하고 그 결과를 그대로 옮겨 온다. */
-function mirrorFromHost(plan, host) {
-  return Object.freeze({ ...plan, version: host.version, assignment: Object.freeze({ ...host.state.plan.assignment }), undoStack: Object.freeze([]), redoStack: Object.freeze([]) });
 }
 
 function commitEdit() {
@@ -1339,13 +1320,6 @@ function commitEdit() {
   const moves = movesOf(pv.op);
   const ids = moves.map((m) => m.studentId);
   const classIds = [...new Set(moves.flatMap((m) => [m.fromClassId, m.toClassId]))];
-  const council = state.council;
-  if (council && council.planId === c.plan.planId) {
-    const r = council.host.applyEdit(pv.op);
-    if (!r.ok) { say('error', '필수 조건에 걸려 적용하지 않았습니다.'); return r; }
-    afterEdit(mirrorFromHost(c.plan, council.host), ids, classIds, r.entry);
-    return { ok: true };
-  }
   const r = commitOp(c.instance, c.plan, pv.op);
   if (!r.ok) { say('error', r.message ?? '필수 조건에 걸려 적용하지 않았습니다.'); return r; }
   afterEdit(r.plan, ids, classIds, r.plan.log[r.plan.log.length - 1]);
@@ -1355,13 +1329,6 @@ function commitEdit() {
 function stepHistory(kind) {
   const c = ctxOf();
   if (!c) return { ok: false };
-  const council = state.council;
-  if (council && council.planId === c.plan.planId) {
-    const r = kind === 'undo' ? council.host.undo() : council.host.redo();
-    if (!r.ok) { say('warn', kind === 'undo' ? '되돌릴 변경이 없습니다.' : '다시 할 변경이 없습니다.'); return r; }
-    afterEdit(mirrorFromHost(c.plan, council.host), r.entry.op.studentIds, [...new Set([...r.entry.op.fromClassIds, ...r.entry.op.toClassIds])], r.entry);
-    return { ok: true };
-  }
   const r = kind === 'undo' ? undo(c.instance, c.plan) : redo(c.instance, c.plan);
   if (!r.ok) { say('warn', r.message); return r; }
   const entry = r.plan.log[r.plan.log.length - 1];
@@ -1375,7 +1342,6 @@ function duplicatePlan() {
   const c = ctxOf();
   if (!c) return;
   if (c.incompatible) { say('warn', '예전 학급 구성으로 만든 안은 복제할 수 없습니다. 수합 화면에서 다시 만들어 주세요.'); return; }
-  if (state.council) { say('warn', '협의회가 열려 있는 동안에는 편성안을 복제할 수 없습니다.'); return; }
   const planId = `${c.plan.planId}-c${++seq}`;
   const plan = clonePlan(c.plan, planId);
   // 복제본은 원안의 기록(만들 때의 기초 배정안·보정 기준·설정 지문, 자동 보정 직후 배정 지문)을 그대로 물려받는다.
@@ -1385,190 +1351,6 @@ function duplicatePlan() {
     notice: { kind: 'ok', text: `${c.meta.label}을 복제했습니다. 지금부터 고치는 것은 복제한 안입니다.`, at: Date.now() },
   });
 }
-
-// ---------------------------------------------------------------------------
-// S6 · 협의회(호스트) / S8 전자칠판 방송
-// ---------------------------------------------------------------------------
-function openCouncil() {
-  const c = ctxOf();
-  if (!c || state.council) return { ok: false };
-  if (c.incompatible) { say('warn', '예전 학급 구성으로 만든 안으로는 협의회를 열 수 없습니다. 수합 화면에서 다시 만들어 주세요.'); return { ok: false, code: 'INCOMPATIBLE' }; }
-  const { instance } = c;
-  const project = state.collector.project;
-  const council = {
-    planId: c.plan.planId, boardLevel: 'aggregate', statsLevel: 'sizeGender', peers: [], openedAt: Date.now(), boardError: null,
-    labels: {
-      target: Object.fromEntries(instance.classes.map((x) => [x.classId, x.name || x.classId])),
-      current: Object.fromEntries((project.currentClasses ?? []).map((x) => [x.currentClassId, x.label || x.currentClassId])),
-    },
-  };
-  const host = new HostSession({
-    hostState: { project: state.collector.project, snapshot: c.snapshot, plan: { planId: c.plan.planId, version: c.plan.version, assignment: { ...c.plan.assignment } }, participantStatsLevel: 'sizeGender' },
-    send: (clientId, raw) => { council.hub?.sendTo(clientId, raw); },
-    canApply: (next) => { const h = validateHard(instance, next); return h.valid ? { ok: true } : { ok: false, code: 'HARD_VIOLATION', violations: h.violations }; },
-    summarizeConstraints: (assignment) => {
-      const h = validateHard(instance, assignment);
-      const soft = balanceReport(instance, assignment, { hard: h }).soft;
-      return { mustViolationCount: h.violations.length, preferSatisfiedCount: soft.preferSeparate.satisfied + soft.preferTogether.satisfied, preferTotalCount: soft.preferSeparate.total + soft.preferTogether.total };
-    },
-    onJoinRequest: () => touch(),
-  });
-  council.host = host;
-  council.hub = new RtcHostHub({
-    sessionId: host.sessionId,
-    onMessage: (id, raw) => { host.receive(id, raw); touch(); },
-    onStatus: (id, st) => { const p = council.peers.find((x) => x.clientId === id); if (p) { p.status = st.status; p.message = st.message; } if (state.council === council) touch(); },
-  });
-  try {
-    council.broadcaster = new BoardBroadcaster({ channelName: makeBoardChannelName(host.sessionId), level: 'aggregate' });
-    council.broadcaster.publish(host.state, null);
-    council.lobby = new BroadcastChannel(LOBBY_CHANNEL);
-    // 전자칠판 창에는 저장소가 없으므로 반 이름(개인정보 아님)만 함께 알려 준다.
-    const hello = { type: 'SESSION', sessionId: host.sessionId, classNames: council.labels.target };
-    council.lobby.onmessage = (ev) => { if (ev.data?.type === 'WHO' && host.status === 'open') council.lobby.postMessage(hello); };
-    council.lobby.postMessage(hello);
-  } catch (e) { council.boardError = errText(e); }
-  council.timer = setInterval(() => host.heartbeat(), 3000);
-  set({ council, notice: null });
-  return { ok: true };
-}
-function disposeCouncil(council) {
-  if (!council) return;
-  clearInterval(council.timer);
-  try { council.host.end(); } catch { /* 이미 끝남 */ }
-  try { council.broadcaster?.end(); } catch { /* 닫힘 */ }
-  try { council.lobby?.postMessage({ type: 'NONE' }); } catch { /* 닫힘 */ }
-  const { broadcaster, lobby, hub } = council;
-  setTimeout(() => { try { hub.closeAll(); } catch { /* */ } try { broadcaster?.close(); } catch { /* */ } try { lobby?.close(); } catch { /* */ } }, 400);
-}
-function endCouncil() {
-  const council = state.council;
-  if (!council) return;
-  disposeCouncil(council);
-  set({ council: null, notice: { kind: 'ok', text: '협의회를 끝냈습니다. 참여 코드는 더 쓸 수 없고, 참여 교사 화면과 전자칠판 창의 자료는 지워집니다.', at: Date.now() } });
-}
-function approveClient(clientId) {
-  const council = state.council;
-  if (!council) return;
-  const r = council.host.approve(clientId);
-  // 참여 화면이 반을 이름으로 보여 주도록 반 이름표(개인정보 아님)를 따로 보낸다. 동기화 규약 밖의 화면용 메시지.
-  if (r.ok) { try { council.hub.sendTo(clientId, JSON.stringify({ type: UI_LABELS, labels: council.labels })); } catch { /* 연결이 끊겼으면 번호로 보인다 */ } }
-  touch();
-}
-function denyClient(clientId) { state.council?.host.deny(clientId); touch(); }
-function rotateJoinCode() { state.council?.host.rotateJoinCode(); touch(); }
-function setBoardLevel(level) {
-  const council = state.council;
-  if (!council?.broadcaster) return;
-  try { council.broadcaster.setLevel(level); council.boardLevel = level; } catch (e) { say('error', errText(e)); }
-  touch();
-}
-function setStatsLevel(level) {
-  const council = state.council;
-  if (!council) return;
-  const r = council.host.setParticipantStatsLevel(level);
-  if (r.ok) council.statsLevel = level;
-  touch();
-}
-/** 전자칠판 창 열기(같은 PC 다른 창). 창에는 저장소가 없고 BroadcastChannel 로 받은 공개 자료만 보인다. */
-function openBoardWindow() {
-  if (typeof window === 'undefined') return null;
-  const url = `${window.location.pathname}${window.location.search}#board`;
-  return window.open(url, 'classAssignBoard', 'popup=yes,width=1280,height=800');
-}
-/** 다른 기기 참여자 1명 추가: 연결 문자열(제안)을 만든다. QR 그림은 만들지 않는다(복사·붙여넣기). */
-async function addPeer() {
-  const council = state.council;
-  if (!council) return null;
-  const clientId = `T${council.peers.length + 1}-${Math.floor(Math.random() * 1e4)}`;
-  const peer = { clientId, offer: null, status: RTC_STATUS.GATHERING, message: null };
-  council.peers.push(peer);
-  touch();
-  const r = await council.hub.addPeer(clientId);
-  if (r.ok) peer.offer = r.text; else { peer.status = RTC_STATUS.FAILED; peer.message = RTC_ERRORS[r.code] ?? '연결하지 못했습니다. 처음부터 다시 시도해 주세요.'; }
-  if (state.council === council) touch();
-  return peer;
-}
-async function acceptPeerAnswer(clientId, text) {
-  const council = state.council;
-  if (!council) return { ok: false };
-  const r = await council.hub.acceptAnswer(clientId, text);
-  const peer = council.peers.find((p) => p.clientId === clientId);
-  if (peer && !r.ok) peer.message = RTC_ERRORS[r.code] ?? '연결하지 못했습니다. 처음부터 다시 시도해 주세요.';
-  if (state.council === council) touch();
-  return r;
-}
-function removePeer(clientId) {
-  const council = state.council;
-  if (!council) return;
-  council.hub.removePeer(clientId);
-  council.host.deny(clientId);
-  council.peers = council.peers.filter((p) => p.clientId !== clientId);
-  touch();
-}
-
-// ---------------------------------------------------------------------------
-// S7 · 협의회 참여 교사(읽기 전용)
-// ---------------------------------------------------------------------------
-function refreshParticipant(p) {
-  if (state.participant !== p) return;
-  p.display = p.client.display();
-  touch();
-}
-/** 호스트가 준 연결 문자열(제안)을 넣으면 응답 문자열을 만들고, 연결되면 참여 코드로 참여를 요청한다. */
-async function participantConnect(offerText, joinCode, displayName) {
-  disposeParticipant(state.participant);
-  const d = await decodeSignal(offerText);
-  if (!d.ok) { say('error', RTC_ERRORS[d.code] ?? '연결 문자열을 읽지 못했습니다.'); return { ok: false }; }
-  const p = { sessionId: d.signal.sid, joinCode: String(joinCode ?? '').trim().toUpperCase(), displayName: String(displayName ?? '').trim(), answer: null, rtc: RTC_STATUS.IDLE, rtcMessage: null, display: null, ended: false };
-  p.link = new RtcPeerLink({
-    role: 'guest',
-    onMessage: (raw) => {
-      if (typeof raw === 'string' && raw.includes(UI_LABELS)) {
-        try { const m = JSON.parse(raw); if (m?.type === UI_LABELS) { p.labels = m.labels ?? null; refreshParticipant(p); return; } } catch { /* 규약 메시지로 넘긴다 */ }
-      }
-      p.client.receive(raw); refreshParticipant(p);
-    },
-    onStatus: (st) => {
-      p.rtc = st.status; p.rtcMessage = st.message;
-      if (st.status === RTC_STATUS.CONNECTED) { p.client.connected = true; if (p.client.status === 'idle') p.client.join(p.sessionId, p.joinCode, p.displayName); }
-      if (st.status === RTC_STATUS.FAILED || st.status === RTC_STATUS.CLOSED) p.client.disconnect();
-      refreshParticipant(p);
-    },
-  });
-  p.client = new ParticipantClient({ clientId: uid('p'), send: (raw) => { p.link.send(raw); }, onPurge: () => { p.ended = true; } });
-  p.display = p.client.display();
-  set({ participant: p, notice: null });
-  const r = await p.link.acceptOffer(offerText);
-  if (!r.ok) { p.rtcMessage = RTC_ERRORS[r.code] ?? '연결하지 못했습니다. 처음부터 다시 시도해 주세요.'; refreshParticipant(p); return { ok: false }; }
-  p.answer = r.text;
-  p.timer = setInterval(() => { p.client.tick(); refreshParticipant(p); }, 1000);
-  refreshParticipant(p);
-  return { ok: true, answer: r.text };
-}
-/** 참여 코드가 틀려 거절됐을 때 다시 요청. */
-function participantRejoin(joinCode, displayName) {
-  const p = state.participant;
-  if (!p || p.rtc !== RTC_STATUS.CONNECTED) return;
-  p.joinCode = String(joinCode ?? '').trim().toUpperCase();
-  p.displayName = String(displayName ?? '').trim();
-  p.client.lastError = null;
-  p.client.join(p.sessionId, p.joinCode, p.displayName);
-  refreshParticipant(p);
-}
-function disposeParticipant(p) {
-  if (!p) return;
-  clearInterval(p.timer);
-  try { p.client?.purge(); } catch { /* */ }
-  try { p.link?.close(); } catch { /* */ }
-}
-/** 참여 종료: 받은 자료를 메모리에서 지운다. */
-function participantLeave() {
-  const p = state.participant;
-  disposeParticipant(p);
-  set({ participant: p ? { ended: true, left: true } : null });
-}
-function participantReset() { set({ participant: null }); }
 
 // ---------------------------------------------------------------------------
 // S9 · 확정·내보내기·작업 파일
@@ -1702,7 +1484,6 @@ async function loadWorkspace(bytes, key) {
   const back = Collector.fromWorkspace(r.workspace);
   if (!back.ok) { set({ busy: null, notice: { kind: 'error', text: '작업 파일 내용을 다시 검사했더니 맞지 않아 열지 않았습니다.', at: Date.now() } }); return { ok: false, code: back.code }; }
   killEngine();
-  disposeCouncil(state.council);
   epoch += 1;
   const collector = back.collector;
   const plans = {}; const planOrder = []; const planMeta = {};
@@ -1738,7 +1519,6 @@ async function loadWorkspace(bytes, key) {
  */
 function startOver() {
   killEngine();
-  disposeCouncil(state.council);
   epoch += 1;
   const mode = modeOf(state);
   state = { ...blankState(), rev: state.rev + 1, role: 'coordinator', screen: 'S1', tutorial: state.tutorial, pendingMode: mode, notice: { kind: 'ok', text: START_OVER_DONE_TEXT, at: Date.now() } };
@@ -1749,8 +1529,6 @@ function startOver() {
 function wipeAll() {
   if (stash) { say('warn', PRACTICE_NO_WIPE_TEXT); return { ok: false, code: 'IN_PRACTICE' }; }
   killEngine();
-  disposeCouncil(state.council);
-  disposeParticipant(state.participant);
   epoch += 1;
   state = { ...blankState(), rev: state.rev + 1, notice: { kind: 'ok', text: '이 창의 자료를 모두 지웠습니다. 작업 파일을 저장해 두지 않았다면 이어서 할 수 없습니다.', at: Date.now() } };
   emit();
@@ -1808,8 +1586,6 @@ function enterTutorialSandbox(sandboxData) {
 function exitTutorialSandbox() {
   if (!stash) return { ok: false };
   killEngine();
-  disposeCouncil(state.council);
-  disposeParticipant(state.participant);
   epoch += 1;
   const back = stash;
   stash = null;
@@ -1920,8 +1696,6 @@ export const actions = {
   importSubmissionFiles, retryPendingFiles, dropPendingFile, clearImportReport, previewResolution, resolveConflict, withdrawResolution,
   generate, cancelRun, resetRun, selectPlan, requestCard, previewSuggestion,
   toggleSelect, clearSelect, confirmSwitchSel, cancelSwitchSel, setMoveTarget, commitEdit, undoEdit, redoEdit, duplicatePlan,
-  openCouncil, endCouncil, approveClient, denyClient, rotateJoinCode, setBoardLevel, setStatsLevel, openBoardWindow, addPeer, acceptPeerAnswer, removePeer,
-  participantConnect, participantRejoin, participantLeave, participantReset,
   runFinalCheck, confirmFinal, exportResult, exportChanges, downloadTemplate, saveWorkspace, loadWorkspace, wipeAll, startOver,
   enterTutorialSandbox, exitTutorialSandbox, tutorialEnsure, requestTour, clearTourRequest, setTutorialView,
 };

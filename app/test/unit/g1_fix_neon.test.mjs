@@ -20,8 +20,6 @@ import { toEngineInstance } from '../../src/core/adapter/toEngineInstance.mjs';
 import { preflight } from '../../src/core/engine/preflight.mjs';
 import { validateHard } from '../../src/core/validator/validator.mjs';
 import { exportAssignment, EXPORT_COLUMN_LABELS } from '../../src/core/exporters/excel.mjs';
-import { RTC_ERRORS } from '../../src/transport/webrtc.mjs';
-import { BoardBroadcaster, BoardDisplay } from '../../src/transport/broadcast.mjs';
 import { COACH_TRACKS, TOUR_CONTRACT_IDS } from '../../src/ui/tutorial/tourSteps.mjs';
 import { coachBarDock, tourSelector } from '../../src/ui/tutorial/tourLogic.mjs';
 
@@ -385,16 +383,8 @@ describe('neon-fix 2. 오류 문장은 쉬운 한국어와 학생·반 이름으
     assert.match(s1, /최소 인원\(\{rule\.perClass\[g\]\.min\}명\)이 최대 인원/, '남녀 수 칸 바로 아래에서도 알려 준다');
   });
 
-  it('다른 기기 연결 안내에 기술 이름이 나오지 않는다', () => {
-    for (const [code, text] of Object.entries(RTC_ERRORS)) assert.ok(!/WebRTC|ICE|SDP/i.test(text), `${code}: ${text}`);
-    // 전자칠판 창 연결·파일 암호화를 못 쓰는 브라우저 안내, 명단 읽기 안내에도 기술 이름을 쓰지 않는다
-    for (const Cls of [BoardBroadcaster, BoardDisplay]) {
-      assert.throws(() => new Cls({ channelName: 'x', BroadcastChannelImpl: null }), (e) => {
-        assert.equal(e.code, 'BROADCAST_UNSUPPORTED');
-        assert.ok(e.message.includes('전자칠판') && !/[A-Za-z]{2,}/.test(e.message), e.message);
-        return true;
-      });
-    }
+  it('안내 문장에 기술 이름이 나오지 않는다', () => {
+    // 파일 암호화를 못 쓰는 브라우저 안내, 명단 읽기 안내에 기술 이름을 쓰지 않는다
     assert.ok(!/WebCrypto 를|localhost/.test(src('core/crypto/crypto_pack.mjs')));
     assert.ok(!/내부 학생 ID/.test(src('core/importers/roster.mjs')));
   });
@@ -531,11 +521,6 @@ describe('neon-fix 5. 담임 가이드 5단계에서 찾은 학생을 누를 수
     assert.match(overlay, /coachBarDock\(/);
     const css = src('ui/tutorial/tutorial.css');
     assert.match(css, /\.tcoach\.is-left/);
-  });
-
-  it('담당자 가이드 10단계: 꺼져 보이는 [전자칠판 창 열기] 버튼의 이유를 알려 준다', () => {
-    const step = COACH_TRACKS.coordinator.steps.find((s) => s.id === 'coord-10-finish');
-    assert.ok(step.body.join(' ').includes('[협의회 열기]'));
   });
 
   it('슬라이더 줄의 등급 이름을 화면 낭독기가 두 번 읽지 않는다 · 새 성적표를 읽을 때 앞 과목 선택을 버린다', () => {

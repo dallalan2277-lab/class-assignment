@@ -378,59 +378,10 @@ async function RE() {
   saved = await download(p, () => button(p, '작업 파일 저장').click());
 }
 
-async function publicViews(p) {
-  await nav(p, '⑤ 협의회', 'S6');
-  await button(p, '협의회 열기').click();
-  const [board] = await Promise.all([p.context().waitForEvent('page'), tour(p, 's6-btn-open-whiteboard').click()]);
-  await p.locator('label.check', { hasText: '반별 학생 이름도 함께' }).locator('input').check();
-  await board.waitForFunction(n => document.querySelectorAll('.wb-names li').length === n, main.length);
-  const privateText = /기초|석차|등수|성적|순위/;
-  check(!privateText.test(await body(board)), '전자칠판에 이름을 켜도 기초 반·석차 미노출');
-  await button(p, '펼치기').click();
-  const errors = [];
-  const onError = e => errors.push(e.message === 'Illegal invocation' ? 'Illegal invocation' : e.name);
-  p.on('pageerror', onError);
-  await button(p, '연결 하나 추가').click();
-  const guest = await openPage();
-  try {
-    await guest.goto(server.origin);
-    await tour(guest, 's0-role-participant').click();
-    await guest.fill('#s7-name', '가상교사');
-    await guest.fill('#s7-code', await p.locator('.joincode').innerText());
-    const offer = p.locator('textarea[id^=offer-]');
-    await offer.waitFor();
-    await guest.fill('#s7-offer', await offer.inputValue());
-    await button(guest, '응답 문자열 만들기').click();
-    await p.locator('textarea[id^=answer-]').fill(await guest.inputValue('#s7-answer'));
-    await button(p, '연결하기').click();
-    await button(p, '승인').click();
-    const tabs = tour(guest, 's7-tabs').getByRole('tab');
-    await tabs.nth(3).waitFor();
-    for (let i = 0; i < 4; i++) {
-      await tabs.nth(i).click();
-      const view = tour(guest, 's7-table');
-      check(!privateText.test(await body(guest)) && (i !== 1 || (await view.innerText()).includes('가상')),
-        '참여자 화면에 기초 반·석차 미노출 (' + await tabs.nth(i).innerText() + ')');
-    }
-  } catch (e) {
-    await shot(p, '12-협의회연결', p.locator('section[aria-labelledby="s6-remote"]'));
-    if (errors.length) throw new Error('협의회 연결 중 브라우저 예외 ' + errors.join(', '));
-    throw e;
-  } finally {
-    p.off('pageerror', onError);
-    await audit(guest);
-    await audit(board);
-    await tour(p, 's6-btn-end').click();
-    await button(p.locator('.modal'), '협의회 끝내기').click();
-    await guest.context().close();
-  }
-}
 const sheetRows = (book, name = book.SheetNames[0]) => XLSX.utils.sheet_to_json(book.Sheets[name], { defval: '', raw: false });
 async function RF() {
   const p = current = page;
   if (!saved) throw new Error('RE에서 검증한 편성안이 필요합니다.');
-  let viewError;
-  try { await publicViews(p); } catch (e) { viewError = e; }
   await nav(p, '⑥ 최종 확정', 'S9');
   const validate = button(p, '독립 검증 실행');
   if (await validate.isVisible()) await validate.click();
@@ -464,7 +415,6 @@ async function RF() {
       '변경 내역 시트와 현황판 학생·반·근거 일치');
     }
   }
-  if (viewError) throw viewError;
 }
 async function RG() {
   if (!saved) throw new Error('RE에서 저장한 작업 파일이 필요합니다.');

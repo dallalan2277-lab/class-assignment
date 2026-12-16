@@ -14,7 +14,7 @@
 //   T1  ▶ 가이드(담당자 트랙) — 실제 작업이 있는 상태에서 시작 → 스포트라이트·코치 바·실제 요소 클릭 진행 → 종료 후 원래 작업 100% 복구 + ? 설명 보기
 //   T2  ▶ 가이드(담임 트랙) — 미검토 학생 → 세로 슬라이더 → 관계 검색 → 종료·복구
 //   SEL 화면별 data-tour 선택자 실제 렌더 확인
-//   E5  1:1 맞교환 · 듀엣 맞교환 · 필수 위반 교환 차단 · 되돌리기 · 미리보기=확정 수치 · 전자칠판(BroadcastChannel) 실시간 동기화·민감정보 0건
+//   E5  1:1 맞교환 · 듀엣 맞교환 · 필수 위반 교환 차단 · 되돌리기 · 미리보기=확정 수치 · 한쪽만 골라 옮기기
 //   E6  최종 확정 · 게시용/교사용 엑셀·CSV · 누출 0건 · 작업 파일 저장·다시 열기 · 세션 끝내기
 //   FX  1차 검수(Astra) 결함 재확인 — 잘못된 설정 중 제출 유지 · 반 수 축소 시 고정 보류 · 배포 중 가이드 보류
 //   FN  2차 검수(Neon) 결함 재확인(1280×720) — 파일 만드는 중 입력 잠금 · 오류 문장 쉬운 말 · 세기 다른 관계의 학생 이름 · 출력 열 안내=실제 파일 · 가이드에서 찾은 학생 누르기 · 코치 바 자리
@@ -50,31 +50,15 @@ const { check } = r;
 // ---------------------------------------------------------------------------
 // 작은 도우미
 // ---------------------------------------------------------------------------
-/** BroadcastChannel 로 받은 모든 메시지를 기록(전자칠판 개인정보 검사용). 앱 동작은 바꾸지 않는다. */
-const BC_SPY = () => {
-  if (typeof BroadcastChannel === 'undefined' || window.__bcSpy) return;
-  window.__bcSpy = true;
-  window.__bcLog = [];
-  const Native = BroadcastChannel;
-  class Spy extends Native {
-    constructor(name) {
-      super(name);
-      this.addEventListener('message', (ev) => { try { window.__bcLog.push({ channel: name, data: JSON.parse(JSON.stringify(ev.data)) }); } catch { window.__bcLog.push({ channel: name, data: String(ev.data) }); } });
-    }
-  }
-  window.BroadcastChannel = Spy;
-};
-
-async function newContext(browser, origin, { welcome = false, spy = false, viewport = VIEW } = {}) {
+async function newContext(browser, origin, { welcome = false, viewport = VIEW } = {}) {
   const ctx = await browser.newContext({ viewport, acceptDownloads: true, locale: 'ko-KR' });
   if (!welcome) await ctx.addInitScript(NO_WELCOME);
-  if (spy) await ctx.addInitScript(BC_SPY);
   const rec = recordContext(ctx, origin);
   ctx.__rec = rec;
   return ctx;
 }
 
-const screenOf = (page) => page.evaluate(() => document.querySelector('.app')?.dataset.screen ?? (document.querySelector('.wb') ? 'S8' : null));
+const screenOf = (page) => page.evaluate(() => document.querySelector('.app')?.dataset.screen ?? null);
 const textOf = async (loc) => ((await loc.count()) ? (await loc.first().innerText()).trim() : '');
 const containsName = (buf) => Buffer.from(buf).includes(Buffer.from(NAME_PREFIX, 'utf8'));
 
@@ -222,7 +206,7 @@ try {
   const scoresFile = writeScoresCsv(roster, path.join(WORK, '합성성적.csv'));
   const keys = [1, 2, 3, 4, 5].map(classKey);
 
-  const coordCtx = await newContext(browser, server.origin, { spy: true });
+  const coordCtx = await newContext(browser, server.origin);
   contexts.push(coordCtx);
   const page = await coordCtx.newPage();
   diagPage = page;
@@ -524,9 +508,7 @@ try {
     await page.waitForSelector('[data-tour="s5-preview-panel"] .verdict--blocked');
     check(await page.locator('[data-tour="s5-preview-panel"] button.btn--primary').isDisabled(), '일부러 위반: "교환 불가" + 확정 버튼 꺼짐');
     await page.waitForFunction(() => /맞아요/.test(document.querySelector('.tcoach-praise')?.textContent || document.querySelector('.tcoach')?.textContent || ''));
-    await next(); // ⑩ 협의회
-    await waitScreen(page, 'S6');
-    await next();
+    await next(); // ⑩ 확정·엑셀 출력
     await waitScreen(page, 'S9');
     await next();
     await page.getByRole('button', { name: '가이드 마치고 돌아가기', exact: true }).click();
@@ -608,7 +590,7 @@ try {
   });
 
   // -------------------------------------------------------------------------
-  await r.scenario('SEL. data-tour 선택자가 실제 화면에 렌더되는지(계약 20개 + 설명 보기 대상)', async () => {
+  await r.scenario('SEL. data-tour 선택자가 실제 화면에 렌더되는지(계약 19개 + 설명 보기 대상)', async () => {
     await ensureNoTour(page);
     const counts = async () => page.evaluate((ids) => Object.fromEntries(ids.map((id) => [id, document.querySelectorAll(`[data-tour="${id}"]`).length])), [...new Set([...TOUR_CONTRACT_IDS, ...TOUR_REPAIR_CONTRACT_IDS, ...Object.values(SCREEN_HELP_TOURS).flat().flatMap((h) => (h.targets || []).map((t) => (t.match(/data-tour="([^"]+)"/) || [])[1]).filter(Boolean))])]);
     const seen = {};
@@ -618,7 +600,7 @@ try {
     await visit('S1', () => page.getByRole('button', { name: '① 준비', exact: true }).click());
     await visit('S3', () => page.getByRole('button', { name: '② 수합·자동 편성', exact: true }).click());
     await visit('S5', () => page.getByRole('button', { name: '④ 직접 고치기', exact: true }).click());
-    await visit('S6', () => page.getByRole('button', { name: '⑤ 협의회', exact: true }).click());
+    await visit('S6', () => page.getByRole('button', { name: '⑤ 현황판', exact: true }).click());
     await visit('S9', () => page.getByRole('button', { name: '⑥ 최종 확정', exact: true }).click());
     // 담임 화면(S2)
     const hctx = await newContext(browser, server.origin);
@@ -650,15 +632,15 @@ try {
     } finally { await rp.close(); }
     const missingContract = TOUR_CONTRACT_IDS.filter((id) => !seen[id]);
     check(missingContract.length === 0, `계약 data-tour ${TOUR_CONTRACT_IDS.length}개 모두 실제 화면에 렌더`, missingContract.length ? missingContract : undefined);
-    const helpIds = [...new Set(Object.entries(SCREEN_HELP_TOURS).filter(([s]) => s !== 'S7').flatMap(([, list]) => list.flatMap((h) => (h.targets || []).map((t) => (t.match(/data-tour="([^"]+)"/) || [])[1]).filter(Boolean))))];
+    const helpIds = [...new Set(Object.entries(SCREEN_HELP_TOURS).flatMap(([, list]) => list.flatMap((h) => (h.targets || []).map((t) => (t.match(/data-tour="([^"]+)"/) || [])[1]).filter(Boolean))))];
     const missingHelp = helpIds.filter((id) => !seen[id]);
     state.helpMissing = missingHelp;
-    check(missingHelp.filter((id) => !['s6-join-code', 's6-pending-list', 's6-visibility', 's6-connection-banner', 's6-btn-end', 's3-status-banner', 's4-hard-summary'].includes(id)).length === 0, `설명 보기 대상(S0~S6·S9) ${helpIds.length}개 렌더 확인(협의회를 열어야 보이는 S6 항목 등은 E5 에서 확인)`, missingHelp);
+    check(missingHelp.filter((id) => !['s3-status-banner', 's4-hard-summary'].includes(id)).length === 0, `설명 보기 대상(S0~S5·S9) ${helpIds.length}개 렌더 확인`, missingHelp);
     state.seenTour = seen;
   });
 
   // -------------------------------------------------------------------------
-  await r.scenario('E5. 1:1 맞교환 · 듀엣 맞교환 · 필수 위반 차단 · 되돌리기 · 미리보기=확정 수치 · 전자칠판 실시간 동기화·민감정보 0건', async () => {
+  await r.scenario('E5. 1:1 맞교환 · 듀엣 맞교환 · 필수 위반 차단 · 되돌리기 · 미리보기=확정 수치 · 한쪽만 골라 옮기기', async () => {
     await ensureNoTour(page);
     if (!state.planReady) throw new Error('E4 결과가 없어 건너뜀');
     await page.getByRole('button', { name: '④ 직접 고치기', exact: true }).click();
@@ -735,26 +717,7 @@ try {
     await page.getByRole('button', { name: '선택 취소', exact: true }).click();
     check((await boardMap(page))[s503] === where[s503], '차단된 교환은 적용되지 않음');
 
-    // (5) 협의회 + 전자칠판(같은 PC 다른 창, BroadcastChannel)
-    await page.getByRole('button', { name: '⑤ 협의회', exact: true }).click();
-    await waitScreen(page, 'S6');
-    await page.getByRole('button', { name: '협의회 열기', exact: true }).click();
-    await page.waitForSelector('[data-tour="s6-join-code"]');
-    for (const id of ['s6-join-code', 's6-pending-list', 's6-visibility', 's6-btn-end']) if (await page.locator(`[data-tour="${id}"]`).count()) state.seenTour[id] = 1;
-    const [board] = await Promise.all([coordCtx.waitForEvent('page'), page.click('[data-tour="s6-btn-open-whiteboard"]')]);
-    await board.waitForSelector('.wb-class', { timeout: 15000 });
-    const boardView = async () => board.evaluate(() => [...document.querySelectorAll('.wb-class')].map((s) => ({ label: s.querySelector('h2').childNodes[0].textContent.trim(), total: Number(s.querySelector('.wb-count').childNodes[0].textContent), gender: s.querySelector('.wb-gender').textContent, names: [...s.querySelectorAll('.wb-names li')].map((li) => li.textContent), changed: s.classList.contains('is-changed') })));
-    let bv = await boardView();
-    check(bv.length === 5 && bv.reduce((x, c) => x + c.total, 0) === 136 && bv.every((c) => c.names.length === 0), '전자칠판: 반별 인원·남녀 수만(이름 없음 — 기본)', bv.map((c) => `${c.label} ${c.total}명 ${c.gender}`).join(' / '));
-    // 이름 공개로 바꾸기
-    await page.locator('label.check', { hasText: '반별 학생 이름도 함께' }).locator('input').check();
-    await board.waitForFunction(() => document.querySelectorAll('.wb-names li').length === 136, null, { timeout: 10000 });
-    check(true, '진행자가 켜면 전자칠판에 이름 목록(136명)');
-    await page.locator('label.check', { hasText: '반별 인원·남녀 수만' }).locator('input').check();
-    await board.waitForFunction(() => document.querySelectorAll('.wb-names li').length === 0, null, { timeout: 10000 });
-    // 협의회 중 이동 → 실시간 반영
-    await page.getByRole('button', { name: '직접 고치기로', exact: true }).click();
-    await waitScreen(page, 'S5');
+    // (5) 한쪽만 골라 다른 반으로 옮기기
     const sizesNow = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.board-col')].map((c) => [c.querySelector('.board-head h3 span').textContent.trim(), Number(c.querySelector('.board-head h3 .num').textContent.match(/\d+/)[0])])));
     const big = Object.keys(sizesNow).find((k) => sizesNow[k] === 28);
     const small = Object.keys(sizesNow).find((k) => sizesNow[k] === 27);
@@ -765,30 +728,9 @@ try {
     await page.waitForSelector('[data-tour="s5-preview-panel"] .verdict');
     const mv = await textOf(page.locator('[data-tour="s5-preview-panel"] .verdict'));
     check(/이동 가능|가능하지만/.test(mv), `한쪽만 골라 [여기로 옮기기] → 이동 미리보기(${mover}: ${big} → ${small}) ${mv}`);
-    const tMove = Date.now();
     await page.getByRole('button', { name: '이대로 이동 확정', exact: true }).click();
-    await board.waitForFunction(({ big, small }) => { const m = Object.fromEntries([...document.querySelectorAll('.wb-class')].map((s) => [s.querySelector('h2').childNodes[0].textContent.trim(), Number(s.querySelector('.wb-count').childNodes[0].textContent)])); return m[big] === 27 && m[small] === 28; }, { big, small }, { timeout: 10000 });
-    perf.boardSyncMs = Date.now() - tMove;
-    bv = await boardView();
-    check(bv.filter((c) => c.changed).map((c) => c.label).sort().join() === [big, small].sort().join(), `전자칠판 실시간 반영(${perf.boardSyncMs}ms 이내) + 바뀐 두 반 "방금 바뀜" 표시`, bv.filter((c) => c.changed).map((c) => c.label));
-    // 민감정보 0건: 전자칠판 창이 받은 모든 BroadcastChannel 메시지 + 화면 글자
-    const log = await board.evaluate(() => window.__bcLog || []);
-    const keysSeen = new Set();
-    const walk = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { keysSeen.add(k); walk(v); } };
-    log.forEach((m) => walk(m.data));
-    const bad = [...keysSeen].filter((k) => /grade|score|relation|reason|memo|studentId|academic|등급|성적|관계/i.test(k));
-    const flat = JSON.stringify(log);
-    check(log.length > 0 && bad.length === 0 && !flat.includes(MEMO_SECRET) && !/schoolLife|must_|prefer_/.test(flat), `전자칠판이 받은 메시지 ${log.length}건: 등급·성적·관계·메모 키/값 0건`, { keys: [...keysSeen].sort().join(',') });
-    const boardText = await board.evaluate(() => document.body.innerText);
-    check(!/[+−-][123]\b|등급|성적|분리|동반/.test(boardText.replace(/\d+번째 수정본/, '')), '전자칠판 화면 글자에 등급·성적·관계 0건');
-    // 협의회 끝내기 → 전자칠판 자료 지움
-    await page.getByRole('button', { name: '⑤ 협의회', exact: true }).click();
-    await waitScreen(page, 'S6');
-    await page.click('[data-tour="s6-btn-end"]');
-    await page.locator('.modal').getByRole('button', { name: '협의회 끝내기', exact: true }).click();
-    await board.waitForSelector('text=협의회가 끝났습니다', { timeout: 10000 });
-    check((await board.locator('.wb-class').count()) === 0, '협의회를 끝내면 전자칠판 창의 자료가 지워짐');
-    await board.close();
+    await page.waitForFunction(({ big, small }) => { const m = Object.fromEntries([...document.querySelectorAll('.board-col')].map((c) => [c.querySelector('.board-head h3 span').textContent.trim(), Number(c.querySelector('.board-head h3 .num').textContent.match(/\d+/)[0])])); return m[big] === 27 && m[small] === 28; }, { big, small }, { timeout: 10000 });
+    check(true, `이동 확정 → ${big} 27명 · ${small} 28명`);
     state.editedVersion = 3;
 
     function await0(w) { return w; }
@@ -1261,7 +1203,7 @@ try {
       if ((await screenOf(g)) !== 'S0') { await g.click('.brand'); await waitScreen(g, 'S0'); }
       check(!(await g.evaluate(() => document.body.innerText.includes('가상학생'))), '가이드를 끝내면 가상 학생·연습으로 등록한 관계가 남지 않음');
 
-      // 경미 ①·② 담당자 가이드(1280×720): 9단계 미리보기 패널 · 10단계 꺼진 버튼 안내
+      // 경미 ① 담당자 가이드(1280×720): 9단계 미리보기 패널
       await g.click('[data-tour="btn-start-coordinator-tour"]');
       await g.waitForSelector('.tcoach-bar');
       const jump = async (n) => { await g.locator('.tcoach-toc-toggle').first().click(); await g.locator('.tcoach-toc li').nth(n - 1).locator('button').click(); };
@@ -1274,12 +1216,6 @@ try {
       await sleep(700);
       const g9 = await geo('[data-tour="s5-preview-panel"]');
       check(!g9.overlap, `경미 ① 담당자 가이드 9단계(1280×720): 코치 바가 미리보기 패널을 가리지 않음(자리: ${g9.side})`, g9);
-      await jump(10);
-      await waitScreen(g, 'S6', 20000);
-      await titleHas('전자칠판');
-      const body10 = await textOf(g.locator('.tcoach-text'));
-      const wbDisabled = await g.locator('[data-tour="s6-btn-open-whiteboard"]').isDisabled();
-      check(body10.includes('먼저 [협의회 열기]를 누르면 이 버튼이 켜져요') && wbDisabled, '경미 ② 담당자 가이드 10단계: 꺼져 보이는 [전자칠판 창 열기] 버튼의 이유를 안내', flat(body10).slice(0, 90));
       await g.click('.tribbon-exit');
       await g.waitForSelector('.tcoach-bar', { state: 'detached' });
       await g.close();

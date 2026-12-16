@@ -30,7 +30,7 @@ export function createEngineHandler(post, env = {}) {
   const running = new Set();
   let earlyCancel; // 기존 전체 자동 편성은 시작 직전의 취소도 받는다.
   const loadHighs = env.loadHighs ?? (env.highsWasmUrl ? { locateFile: (f) => (f.endsWith('.wasm') ? env.highsWasmUrl : f) } : true);
-  const strip = (cand) => cand; // 결과는 호스트(담당자) 화면 전용 — 참여자·전자칠판 전송은 core/projections 를 거친다.
+  const strip = (cand) => cand; // 결과는 담당자 화면 전용 — 화면 밖으로 내보내는 자료는 core/projections 를 거친다.
 
   return async function handle(msg) {
     const { type, requestId } = msg || {};

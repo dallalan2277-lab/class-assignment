@@ -2,10 +2,11 @@
 import { useState } from 'preact/hooks';
 import { actions, selectors, readFileBytes } from '../state/appStore.mjs';
 import { FileButton, SecretField } from './common.jsx';
+import { useLiveShare } from '../state/useLiveShare.mjs';
 
-const ROLE_LABEL = { coordinator: '반편성 담당자', homeroom: '담임 선생님', participant: '협의회 참여 교사', board: '전자칠판' };
+const ROLE_LABEL = { coordinator: '반편성 담당자', homeroom: '담임 선생님' };
 const COORDINATOR_STEPS = [
-  ['S1', '① 준비'], ['S3', '② 수합·자동 편성'], ['S4', '③ 결과 보기'], ['S5', '④ 직접 고치기'], ['S6', '⑤ 협의회'], ['S9', '⑥ 최종 확정'],
+  ['S1', '① 준비'], ['S3', '② 수합·자동 편성'], ['S4', '③ 결과 보기'], ['S5', '④ 직접 고치기'], ['S6', '⑤ 현황판'], ['S9', '⑥ 최종 확정'],
 ];
 
 function WorkspacePanel({ state, onClose }) {
@@ -48,6 +49,7 @@ function WorkspacePanel({ state, onClose }) {
 export function HeaderNav({ state }) {
   const [wsOpen, setWsOpen] = useState(false);
   const { role, screen } = state;
+  const share = useLiveShare();
   const hasPlan = !!state.activePlanId;
   const enabled = { S1: true, S3: !!state.collector, S4: hasPlan, S5: hasPlan, S6: hasPlan, S9: hasPlan };
   const inTutorial = !!state.tutorial?.active;
@@ -83,7 +85,12 @@ export function HeaderNav({ state }) {
         </nav>
       ) : null}
       <div class="header-tools">
-        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서만 처리하고, 서버나 인터넷으로 보내지 않습니다.">학생 자료는 이 PC 안에서만 처리</span>
+        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서 처리합니다. 담당 선생님이 실시간 현황판 공유를 켰을 때만, 현황판 자료가 암호를 걸어 선생님 구글 계정의 저장소로 올라갑니다.">학생 자료는 이 PC에서 처리 · 현황판 공유 때만 올라감</span>
+        {share.on && role === 'coordinator' ? (
+          <button type="button" class="btn btn--ghost" title="지금 편성안이 담임 화면에 올라가고 있습니다. 누르면 현황판 화면으로 갑니다." onClick={() => actions.go('S6')}>
+            <span class="badge badge--ok">현황판 공유 중</span>
+          </button>
+        ) : null}
         {role === 'coordinator' ? (
           <button
             type="button" class="btn" aria-expanded={inTutorial ? undefined : wsOpen}

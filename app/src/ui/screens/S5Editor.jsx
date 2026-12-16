@@ -107,7 +107,7 @@ export function S5Editor({ state }) {
     <div class="page page--wide">
       <div class="page-head">
         <h1>직접 고치기 — {ctx.meta.label}{confirmedMark(ctx)}</h1>
-        <p>학생을 눌러 고르면 오른쪽에서 결과를 먼저 보여 줍니다. 필수 조건에 걸리는 변경은 적용되지 않습니다.{state.council ? ' 지금 협의회가 열려 있어, 확정한 변경은 참여 선생님 화면과 전자칠판에 바로 나타납니다.' : ''}</p>
+        <p>학생을 눌러 고르면 오른쪽에서 결과를 먼저 보여 줍니다. 필수 조건에 걸리는 변경은 적용되지 않습니다.</p>
       </div>
       <PlanTabs state={state} />
       <StaleBanner ctx={ctx} classLabel={L.current} onGoCollect={() => actions.go('S3')} />
@@ -135,7 +135,7 @@ export function S5Editor({ state }) {
         <div class="row row-end">
           <button type="button" class="btn" data-tour="s5-btn-undo" disabled={!hist.canUndo} onClick={actions.undoEdit}>되돌리기</button>
           <button type="button" class="btn" disabled={!hist.canRedo} onClick={actions.redoEdit}>다시 하기</button>
-          <button type="button" class="btn" data-tour="s5-btn-clone" disabled={!!state.council} onClick={actions.duplicatePlan}>복제해서 고치기</button>
+          <button type="button" class="btn" data-tour="s5-btn-clone" onClick={actions.duplicatePlan}>복제해서 고치기</button>
         </div>
       </div>
 
@@ -211,7 +211,7 @@ export function S5Editor({ state }) {
       <ChangeLog state={state} planId={ctx.plan.planId} L={L} />
       <div class="row">
         <button type="button" class="btn" onClick={() => actions.go('S4')}>결과 보기로</button>
-        <button type="button" class="btn" onClick={() => actions.go('S6')}>협의회 열기</button>
+        <button type="button" class="btn" onClick={() => actions.go('S6')}>실시간 현황판으로</button>
         <button type="button" class="btn" onClick={() => actions.go('S9')}>최종 확정으로</button>
       </div>
     </div>
