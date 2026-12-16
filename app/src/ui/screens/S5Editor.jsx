@@ -4,7 +4,7 @@ import { actions, selectors } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
 import { PreviewPanel } from '../components/PreviewPanel.jsx';
 import { StaleBanner, IncompatibleBanner } from '../components/StatusBanner.jsx';
-import { academicUnitOf } from '../state/teacherText.mjs';
+import { academicUnitOf, baseMovedHintText } from '../state/teacherText.mjs';
 import { Banner, GradeToken, MiniGradeBar, fmtTime, genderText } from '../components/common.jsx';
 import { PlanTabs, confirmedMark } from './S4Dashboard.jsx';
 
@@ -195,7 +195,7 @@ export function S5Editor({ state }) {
 
         <div class="split-side">
           {baseMove ? (
-            <p class="compare-line" role="status">기초 배정과 달라지는 학생 수 <strong>{baseMove.before}명 → {baseMove.after}명</strong></p>
+            <p class="compare-line" role="status">기초 배정과 달라지는 학생 수 <strong>{baseMove.before}명 → {baseMove.after}명</strong> <span class="small muted">{baseMovedHintText(baseMove.before, baseMove.after)}</span></p>
           ) : null}
           <PreviewPanel
             ctx={ctx} selection={sel} moveTarget={state.moveTarget} pv={pv}
@@ -203,6 +203,7 @@ export function S5Editor({ state }) {
             onCommit={actions.commitEdit} onCancel={actions.clearSelect}
             onConfirmSwitch={actions.confirmSwitchSel} onCancelSwitch={actions.cancelSwitchSel}
             lockedReason={lockedReason} unit={academicUnitOf(state.collector?.project ?? state.project)}
+            repair={selectors.repairPreview(state)}
           />
         </div>
       </div>

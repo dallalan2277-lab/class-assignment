@@ -58,6 +58,7 @@ function RosterSection({ state, title = '① 명단 가져오기', bare = false 
       <div class="stack" data-tour="s1-import-roster">
         <div class="row">
           <FileButton label="명단 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} primary={!state.project} />
+          <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 예시 줄은 지우고 쓰세요." onClick={() => actions.downloadTemplate('roster')}>명단 양식 내려받기</button>
           <span class="muted">{imp?.fileName ?? ''}</span>
         </div>
         <div class="field">
@@ -177,6 +178,7 @@ function ScoresSection({ state }) {
           <p class="muted">학번 또는 반·번호(또는 이름) 열과 과목별 점수 열이 있는 표를 고르거나 붙여 넣으세요.</p>
           <div class="row">
             <FileButton label="성적표 파일 고르기" accept={TABLE_ACCEPT} onFiles={async (files) => read(await readFileBytes(files[0]), files[0].name)} />
+            <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 과목 열은 학교에 맞게 바꾸고, 예시 줄은 지우고 쓰세요." onClick={() => actions.downloadTemplate('scores')}>성적표 양식 내려받기</button>
             <span class="muted">{imp?.fileName ?? ''}</span>
           </div>
           <div class="field">

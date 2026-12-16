@@ -3,7 +3,7 @@
 import { comparisonLine } from '../../core/editor/selection.mjs';
 import { MiniGradeBar, fmtGrade, fmt1 } from './common.jsx';
 import { warningText } from './MetricsTable.jsx';
-import { academicMeanLabel } from '../state/teacherText.mjs';
+import { academicMeanLabel, criteriaPreviewText, preferPreviewText, repairPreviewResolvedText } from '../state/teacherText.mjs';
 
 const ROWS = [
   ['size', '인원'], ['M', '남'], ['F', '여'], ['pos', '양(+) 학생 수'], ['neg', '음(−) 학생 수'],
@@ -31,13 +31,22 @@ function previewWarningText(w, preview, className) {
   return '합계는 비슷해 보여도 학생 수 분포가 한쪽으로 쏠립니다.';
 }
 
-export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studentName, onCommit, onCancel, onConfirmSwitch, onCancelSwitch, lockedReason = null, tour = 's5-preview-panel', unit = null }) {
+export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studentName, onCommit, onCancel, onConfirmSwitch, onCancelSwitch, lockedReason = null, tour = 's5-preview-panel', unit = null, repair = null }) {
   const hasSel = !!selection?.sideA;
   const preview = pv?.preview ?? null;
   const isMove = pv?.op?.command === 'MOVE';
   const word = isMove ? '이동' : '교환';
   const classIds = preview ? Object.keys(preview.deltas) : [];
   const acad = !!preview?.report?.academic?.enabled;
+  // [F6] 보정 방식(repair 가 넘어옴): 전체 자동용 균형 점수 대신 보정 기준·권장 조건·지도 부담으로 판정한다.
+  const rp = preview ? repair : null;
+  const verdict = !preview ? null : !rp ? preview.verdict : !preview.ok ? 'BLOCKED' : rp.check ? 'CHECK' : 'OK';
+  const names = { cls: className, student: studentName };
+  const wKey = (x) => `${x.code}|${x.classId ?? ''}|${x.grade ?? ''}|${x.key ?? ''}`;
+  const burdenKeys = new Set((rp?.burden.created ?? []).map(wKey));
+  // 보정 방식에서 판정에 쓰지 않는 그 밖의 쏠림 표시는 '참고'로만 보여 준다(균형표에는 그대로 뜨기 때문).
+  const otherWarnings = rp ? preview.warnings.filter((w) => w.code !== 'BALANCE_WORSE' && !String(w.code).startsWith('PREFER_') && !burdenKeys.has(wKey(w))) : [];
+  const resolvedLine = rp ? repairPreviewResolvedText(rp, word) : null;
   const line = ctx ? comparisonLine(selection, { assignment: ctx.plan.assignment, bundles: ctx.bundles, instance: ctx.instance }) : '';
 
   return (
@@ -74,9 +83,10 @@ export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studen
 
       {preview ? (
         <>
-          {preview.verdict === 'OK' ? <p class="verdict verdict--ok">{word} 가능 ✔</p> : null}
-          {preview.verdict === 'WORSE' ? <p class="verdict verdict--worse">가능하지만 균형 악화 ⚠</p> : null}
-          {preview.verdict === 'BLOCKED' ? <p class="verdict verdict--blocked" role="alert">{word} 불가 ✖</p> : null}
+          {verdict === 'OK' ? <p class="verdict verdict--ok">{word} 가능 ✔</p> : null}
+          {verdict === 'WORSE' ? <p class="verdict verdict--worse">가능하지만 균형 악화 ⚠</p> : null}
+          {verdict === 'CHECK' ? <p class="verdict verdict--worse">가능하지만 확인할 점이 있습니다 ⚠</p> : null}
+          {verdict === 'BLOCKED' ? <p class="verdict verdict--blocked" role="alert">{word} 불가 ✖</p> : null}
 
           {preview.blocking.length ? (
             <div class="stack">
@@ -99,7 +109,27 @@ export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studen
             </div>
           ) : null}
 
-          {preview.warnings.length ? (
+          {rp && rp.check ? (
+            <div class="banner banner--warn" role="status">
+              <p class="banner-title">적용은 할 수 있지만 확인해 주세요</p>
+              <ul>
+                {rp.criteria.created.map((v, i) => <li key={`c${i}`}>{criteriaPreviewText(v, names, rp.unit)}</li>)}
+                {rp.prefer.created.map((b, i) => <li key={`p${i}`}>권장 조건 충돌이 새로 생깁니다 — {preferPreviewText(b, names)}</li>)}
+                {rp.burden.created.map((w, i) => <li key={`b${i}`}>지도 부담이 한 반에 몰립니다 — {warningText(w, className)}</li>)}
+              </ul>
+            </div>
+          ) : null}
+          {resolvedLine ? <p class="small" role="status">{resolvedLine}</p> : null}
+          {otherWarnings.length ? (
+            <div class="banner banner--neutral" role="status">
+              <p class="banner-title">참고: 균형표에 새로 표시되는 쏠림</p>
+              <ul>
+                {otherWarnings.map((w, i) => <li key={i}>{previewWarningText(w, preview, className)}</li>)}
+              </ul>
+            </div>
+          ) : null}
+
+          {!rp && preview.warnings.length ? (
             <div class="banner banner--warn" role="status">
               <p class="banner-title">적용은 할 수 있지만 확인해 주세요</p>
               <ul>

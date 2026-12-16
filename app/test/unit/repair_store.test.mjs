@@ -16,6 +16,7 @@ import {
   genderToleranceNote, criteriaInvalidText, criteriaSummaryText, repairMinimalityLines, softTimeLimited, SOFT_TIME_LIMIT_TEXT,
   infeasibleView, INFEASIBLE_PARTIAL_TEXT, whatIfLineText, whatIfChangeText,
   repairPlanSummaryText, meanChangeCell, repairEditedNote, academicMeanLabel, EXPORT_BLOCKED_TEXT, RUN_INPUT_CHANGED_TEXT,
+  criteriaPreviewText, baseMovedHintText, repairPreviewResolvedText,
 } from '../../src/ui/state/teacherText.mjs';
 
 const S = () => store.get();
@@ -225,6 +226,7 @@ describe('G2A W3 · 기초 배정 파일로 시작 → 수합 → 진단 → 자
     actions.toggleSelect(b.studentId);
     const pv = selectors.baseMovedPreview(S());
     assert.deepEqual(pv, { before: firstCompare.moved, after: firstCompare.moved + 2 });
+    assert.deepEqual(selectors.repairPreview(S()).moved, pv, '[F6] 보정 미리보기의 변경 인원도 같은 값');
     assert.equal(actions.commitEdit().ok, true);
     const ctx2 = selectors.ctx(S());
     const cmp = selectors.baseCompare(S());
@@ -234,6 +236,37 @@ describe('G2A W3 · 기초 배정 파일로 시작 → 수합 → 진단 → 자
     const manual = cmp.changeRows.filter((r) => r.studentId === a.studentId || r.studentId === b.studentId);
     assert.equal(manual.length, 2);
     for (const r of manual) assert.match(r.reason, /직접 고친 변경/);
+  });
+
+  it('[F6] 보정 방식 미리보기는 균형 점수가 아니라 보정 기준·권장 조건·지도 부담으로 판정한다', () => {
+    const ctx = selectors.ctx(S());
+    const base = S().collector.project.baseAssignment.assignment;
+    const settings = selectors.repairSettings(S());
+    const one = ctx.instance.students.find((x) => !x.excluded && ctx.plan.assignment[x.studentId] === 'N1' && !ctx.bundles.isBundled(x.studentId));
+    actions.go('S5');
+    actions.toggleSelect(one.studentId);
+    actions.setMoveTarget('N2');
+    const pv = selectors.preview(S());
+    const rp = selectors.repairPreview(S());
+    assert.ok(pv?.preview && rp, '미리보기와 보정 미리보기가 함께 나온다');
+    const cur = selectors.baseCompare(S()).comparison;
+    const direct = compareToBase(ctx.instance, base, pv.preview.next, settings);
+    const k = (v) => `${v.code}|${v.classId}`;
+    const old = new Set(cur.criteriaCheck.violations.map(k));
+    assert.deepEqual(rp.criteria.created.map(k).sort(), direct.criteriaCheck.violations.map(k).filter((x) => !old.has(x)).sort());
+    assert.ok(rp.criteria.created.some((v) => v.code === 'SIZE_TOLERANCE'), '한 명만 옮기면 반 인원 허용 폭을 벗어난다');
+    assert.equal(rp.check, true);
+    assert.deepEqual(rp.moved, { before: cur.moved, after: direct.moved });
+    assert.equal(selectors.repairPreview(S()), rp, '캐시');
+    const names = { cls: (id) => id, student: (id) => id };
+    assert.match(criteriaPreviewText(rp.criteria.created[0], names, rp.unit), /벗어납니다|달라집니다/);
+    assert.equal(baseMovedHintText(3, 5), '기초 배정에서 2명 더 달라집니다.');
+    assert.equal(baseMovedHintText(5, 3), '기초 배정에 2명 더 가까워집니다.');
+    assert.equal(baseMovedHintText(4, 4), '기초 배정과 달라지는 학생 수는 그대로입니다.');
+    assert.equal(repairPreviewResolvedText({ criteria: { resolved: [] }, prefer: { resolved: [1] }, burden: { resolved: [] } }, '교환'), '이 교환으로 풀리는 것: 권장 조건 충돌 1건');
+    assert.equal(repairPreviewResolvedText(rp, '이동') === null || typeof repairPreviewResolvedText(rp, '이동') === 'string', true);
+    actions.clearSelect();
+    assert.equal(selectors.repairPreview(S()), null, '고른 것이 없으면 없음');
   });
 
   it('확정 → 교사용 엑셀이 편성안·기초 배정과 한 줄도 다르지 않다', async () => {

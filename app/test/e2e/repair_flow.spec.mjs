@@ -340,6 +340,17 @@ async function RE() {
   await preview.locator('.verdict--blocked').waitFor();
   check(await preview.locator('button.btn--primary').isDisabled() && same(autoBoard, await boardMap(p)), '필수 분리 위반 교환 차단');
   await button(p, '선택 취소').click();
+  // [F6] 한 명만 옮기는 미리보기: 전체 자동용 '균형 악화'가 아니라 보정 기준(반 인원 허용 폭)으로 알려 준다.
+  await card(p, free[0].name).click();
+  await p.locator('.board-col', { hasNot: card(p, free[0].name) }).first().getByRole('button', { name: '여기로 옮기기', exact: true }).click();
+  await preview.locator('.verdict').waitFor();
+  const moveText = (await preview.innerText()).replace(/\s+/g, ' ');
+  check(moveText.includes('가능하지만 확인할 점이 있습니다') && moveText.includes('인원이 기초 배정보다 1명 달라져, 정해 둔 허용 폭(±0명)을 벗어납니다') && !moveText.includes('균형 악화'),
+    '한 명 이동 미리보기는 보정 기준으로 판정', moveText.slice(0, 160));
+  const hint = (await p.locator('.compare-line', { hasText: '기초 배정과 달라지는 학생 수' }).innerText()).replace(/\s+/g, ' ');
+  check(hint.includes('기초 배정에서 1명 더 달라집니다.'), '기초 배정에서 몇 명 더 달라지는지 안내', hint);
+  await shot(p, '08-이동미리보기', preview);
+  await button(p, '선택 취소').click();
   const a = free[0];
   const b = free.find(s => s.target !== a.target && s.gender === a.gender);
   await card(p, a.name).click();

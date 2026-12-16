@@ -3,7 +3,15 @@ import { useState } from 'preact/hooks';
 import { actions, readFileBytes } from '../state/appStore.mjs';
 import { FileButton, SecretField } from '../components/common.jsx';
 
+// 가이드 없이 연습 자료로 자유롭게 살펴보기(S0 연습 구역): [단추 글자, 화면 읽기 이름, 트랙]
+const FREE_PRACTICE = [
+  ['보정 연습', '기존 반편성안 보정 연습 자료로 자유롭게 살펴보기', 'repair'],
+  ['전체 자동 연습', '전체 자동 반편성 연습 자료로 자유롭게 살펴보기', 'coordinator'],
+  ['담임 입력 연습', '담임 입력 연습 자료로 자유롭게 살펴보기', 'homeroom'],
+];
+
 export function S0Home({ state }) {
+  const practicing = !!state.tutorial?.active;
   const [file, setFile] = useState(null);
   const [key, setKey] = useState('');
   const load = async () => {
@@ -20,10 +28,10 @@ export function S0Home({ state }) {
 
       {state.project || state.homeroom ? (
         <div class="banner banner--info" role="status">
-          <p class="banner-title">이 창에 하던 작업이 남아 있습니다.</p>
+          <p class="banner-title">{practicing ? '연습 자료로 살펴보는 중입니다. 선생님 원래 자료는 연습을 끝내면 그대로 돌아옵니다.' : '이 창에 하던 작업이 남아 있습니다.'}</p>
           <div class="row">
-            {state.project ? <button type="button" class="btn btn--primary" onClick={() => actions.setRole('coordinator')}>담당자 작업으로 돌아가기</button> : null}
-            {state.homeroom ? <button type="button" class="btn btn--primary" onClick={() => actions.setRole('homeroom')}>담임 입력으로 돌아가기</button> : null}
+            {state.project ? <button type="button" class="btn btn--primary" onClick={() => actions.setRole('coordinator')}>{practicing ? '담당자 연습 화면으로 돌아가기' : '담당자 작업으로 돌아가기'}</button> : null}
+            {state.homeroom ? <button type="button" class="btn btn--primary" onClick={() => actions.setRole('homeroom')}>{practicing ? '담임 연습 화면으로 돌아가기' : '담임 입력으로 돌아가기'}</button> : null}
           </div>
         </div>
       ) : null}
@@ -61,6 +69,15 @@ export function S0Home({ state }) {
           <div class="row">
             <button type="button" class="btn" data-tour="btn-start-coordinator-tour" onClick={() => actions.requestTour('coordinator')}>전체 자동 반편성 연습</button>
             <button type="button" class="btn" data-tour="btn-start-homeroom-tour" onClick={() => actions.requestTour('homeroom')}>담임 입력 연습</button>
+          </div>
+          <div class="subblock">
+            <h3>가이드 없이 자유롭게 살펴보기</h3>
+            <p class="muted">노란 테두리 안내 없이, 연습 자료가 들어 있는 화면을 선생님이 직접 눌러 봅니다. 위쪽 띠의 [가이드 따라가기]로 언제든 가이드를 켤 수 있습니다.</p>
+            <div class="row">
+              {FREE_PRACTICE.map(([label, name, track]) => (
+                <button type="button" class="btn" key={track} data-free-track={track} aria-label={name} title={name} onClick={() => actions.requestTour(track, { view: 'free' })}>{label}</button>
+              ))}
+            </div>
           </div>
         </section>
 

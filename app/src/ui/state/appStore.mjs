@@ -22,6 +22,7 @@ import { previewOp } from '../../core/editor/preview.mjs';
 import { createPlan, commitOp, undo, redo, canUndo, canRedo, clonePlan, confirmPlan } from '../../core/editor/history.mjs';
 import { HostSession, ParticipantClient } from '../../core/sync/sync_protocol.mjs';
 import { exportAssignment, exportChangeList } from '../../core/exporters/excel.mjs';
+import { exportTemplate } from '../../core/exporters/templates.mjs';
 import { BoardBroadcaster, makeBoardChannelName } from '../../transport/broadcast.mjs';
 import { RtcHostHub, RtcPeerLink, decodeSignal, RTC_ERRORS, RTC_STATUS } from '../../transport/webrtc.mjs';
 import { createDemoData } from './demoData.mjs';
@@ -408,10 +409,42 @@ function baseMovedPreviewOf(s = state) {
   }
   return { before: cmp.comparison.moved, after };
 }
+/**
+ * [F6] 보정 방식의 직접 고치기 미리보기. 전체 자동용 균형 점수 대신 현황판과 같은 잣대(보정 기준·권장 조건·지도 부담)로
+ * "이 변경을 하면 새로 생기는 것 / 풀리는 것"을 검증기(compareToBase)로 다시 계산한다.
+ * → null(보정 방식이 아니거나 기초 배정안·미리보기 없음)
+ *   | { check, criteria:{created,resolved}, prefer:{created,resolved}, burden:{created,resolved}, moved:{before,after}, unit }
+ */
+const repairPreviewCache = new WeakMap(); // preview → { compare, value }
+function repairPreviewOf(s = state) {
+  const project = s.collector?.project;
+  if (!project || assignmentModeOf(project) !== 'repair') return null;
+  const pv = previewOf(s);
+  const cmp = baseCompareOf(s);
+  const c = ctxOf(s);
+  if (!pv?.preview || !cmp || !c || c.incompatible) return null;
+  const hit = repairPreviewCache.get(pv.preview);
+  if (hit && hit.compare === cmp) return hit.value;
+  const before = cmp.comparison;
+  const after = compareToBase(c.instance, cmp.base.assignment, pv.preview.next, repairSettingsOf(project));
+  const split = (was, now, key) => {
+    const old = new Set(was.map(key)), cur = new Set(now.map(key));
+    return { created: now.filter((v) => !old.has(key(v))), resolved: was.filter((v) => !cur.has(key(v))) };
+  };
+  const criteria = split(before.criteriaCheck.violations, after.criteriaCheck.violations, (v) => `${v.code}|${v.classId}`);
+  const prefer = split(before.prefer.after, after.prefer.after, (b) => JSON.stringify([b.type, b.relationId, b.studentIds]));
+  const burden = split(before.burden.after, after.burden.after, (w) => `${w.code}|${w.classId}|${w.grade ?? ''}|${w.key ?? ''}`);
+  const value = {
+    check: criteria.created.length + prefer.created.length + burden.created.length > 0,
+    criteria, prefer, burden, moved: { before: before.moved, after: after.moved }, unit: cmp.criteria.academicUnit ?? null,
+  };
+  repairPreviewCache.set(pv.preview, { compare: cmp, value });
+  return value;
+}
 
 export const selectors = {
   ctx: ctxOf, report: reportOf, preview: previewOf, labels: labelsOf, history: historyFlags,
-  mode: modeOf, repairSettings: (s = state) => repairSettingsOf(s.project), baseDiagnosis: baseDiagnosisOf, baseCompare: baseCompareOf, baseMovedPreview: baseMovedPreviewOf,
+  mode: modeOf, repairSettings: (s = state) => repairSettingsOf(s.project), baseDiagnosis: baseDiagnosisOf, baseCompare: baseCompareOf, baseMovedPreview: baseMovedPreviewOf, repairPreview: repairPreviewOf,
   // [F4]
   runFresh: runFreshOf, finalPlanId: finalPlanIdOf, exportReady: exportReadyOf,
 };
@@ -427,6 +460,17 @@ function setRole(role) {
 function goHome() { set({ role: null, screen: 'S0', notice: null, helpOpen: false }); }
 function clearNotice() { if (state.notice) set({ notice: null }); }
 function toggleHelp() { set({ helpOpen: !state.helpOpen }); }
+
+/** 가져오기용 엑셀 양식(머리글 + 예시 줄) 내려받기. kind: 'roster' | 'scores' | 'basePlan' */
+async function downloadTemplate(kind) {
+  try {
+    const r = exportTemplate(kind, { XLSX: await loadXlsx() });
+    if (!r.ok) { say('error', r.message); return r; }
+    downloadBytes(r.bytes, r.fileName, r.mimeType);
+    say('ok', `${r.fileName} 을(를) 내려받았습니다. 예시 줄은 지우고 실제 내용을 넣어 주세요.`);
+    return r;
+  } catch (e) { say('error', `양식을 만들지 못했습니다: ${errText(e)}`); return { ok: false }; }
+}
 
 /** 브라우저 내려받기(서버로 보내지 않음). */
 export function downloadBytes(bytes, fileName, mimeType = 'application/octet-stream') {
@@ -1593,7 +1637,9 @@ async function exportResult({ kind, format = 'xlsx', approvedSensitiveFields = [
     const hostState = { project: state.collector.project, snapshot: c.snapshot, plan: { planId: c.plan.planId, version: c.plan.version, assignment: c.plan.assignment } };
     // [G2A] 교사용: 기초 배정안이 있으면 '변경 내역' 근거 문장(현황판과 같은 문장)을 함께 넘긴다.
     const changeRows = kind === 'teacher' ? baseCompareOf(state, c.plan.planId)?.changeRows ?? null : null;
-    const r = exportAssignment(hostState, { kind, format, approvedSensitiveFields, XLSX, changeRows });
+    // 연습(가상 자료) 중에 내려받는 파일은 이름 앞에 '연습_'을 붙여 실제 결과 파일과 헷갈리지 않게 한다.
+    const fileBaseName = stash ? (kind === 'teacher' ? '연습_반편성_교사용' : '연습_반편성_게시용') : null;
+    const r = exportAssignment(hostState, { kind, format, approvedSensitiveFields, XLSX, changeRows, fileBaseName });
     if (!r.ok) { say('error', r.message); return r; }
     downloadBytes(r.bytes, r.fileName, r.mimeType);
     say('ok', `${r.fileName} 을(를) 내려받았습니다(${r.rowCount}명, 열: ${r.columns.join('·')}).`);
@@ -1610,7 +1656,7 @@ async function exportChanges({ format = 'csv' } = {}) {
     const XLSX = format === 'xlsx' ? await loadXlsx() : null;
     const hostState = { project: state.collector.project, snapshot: c.snapshot, plan: { planId: c.plan.planId, version: c.plan.version, assignment: c.plan.assignment } };
     const changeRows = baseCompareOf(state, c.plan.planId)?.changeRows ?? null;
-    const r = exportChangeList(hostState, { format, changeRows, XLSX });
+    const r = exportChangeList(hostState, { format, changeRows, XLSX, fileBaseName: stash ? '연습_반편성_변경내역' : null });
     if (!r.ok) { say('error', r.message ?? '변경 내역을 만들지 못했습니다.'); return r; }
     downloadBytes(r.bytes, r.fileName, r.mimeType);
     say('ok', `${r.fileName} 을(를) 내려받았습니다(변경 ${r.rowCount}명).`);
@@ -1620,6 +1666,7 @@ async function exportChanges({ format = 'csv' } = {}) {
 
 /** 담당자 작업 파일 저장(암호화). 비밀번호·토큰은 들어가지 않는다. */
 async function saveWorkspace(key) {
+  if (stash) { say('warn', PRACTICE_NO_WORKSPACE_TEXT); return { ok: false, code: 'IN_PRACTICE' }; }
   const { collector } = state;
   if (!collector) return { ok: false };
   if (!key || key.length < MIN_PASSWORD_LENGTH) { say('error', `비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`); return { ok: false, code: 'WEAK_PASSWORD' }; }
@@ -1642,6 +1689,7 @@ async function saveWorkspace(key) {
   }
 }
 async function loadWorkspace(bytes, key) {
+  if (stash) { say('warn', PRACTICE_NO_WORKSPACE_TEXT); return { ok: false, code: 'IN_PRACTICE' }; }
   const myEpoch = epoch;
   set({ busy: '작업 파일을 여는 중입니다…' });
   const r = await unpackWorkspace(bytes, key);
@@ -1699,6 +1747,7 @@ function startOver() {
 }
 /** 세션 끝내기: 이 탭 메모리의 모든 자료를 지운다. */
 function wipeAll() {
+  if (stash) { say('warn', PRACTICE_NO_WIPE_TEXT); return { ok: false, code: 'IN_PRACTICE' }; }
   killEngine();
   disposeCouncil(state.council);
   disposeParticipant(state.participant);
@@ -1714,7 +1763,8 @@ function sandboxState(data) {
   const d = data && typeof data === 'object' ? data : {};
   // 'repair'(기존 반편성안 보정 · 담당자) | 'coordinator'(전체 자동 반편성 · 담당자) | 'homeroom'(담임)
   const track = d.track === 'homeroom' || d.role === 'homeroom' ? 'homeroom' : d.track === 'repair' ? 'repair' : 'coordinator';
-  const base = { ...blankState(), tutorial: { active: true, track } };
+  // view: 'coach'(가이드를 따라가는 중) | 'free'(가이드 없이 연습 자료로 자유롭게 살펴보는 중)
+  const base = { ...blankState(), tutorial: { active: true, track, view: d.view === 'free' ? 'free' : 'coach' } };
   const demo = d.project || d.pkg || d.classPackage ? d : createDemoData(track);
   const project = demo.project ? deepClone(demo.project) : null;
   if (track === 'homeroom') {
@@ -1773,6 +1823,38 @@ function exitTutorialSandbox() {
 }
 const isTutorialActive = () => stash !== null;
 
+/** 연습 중 가이드 ↔ 자유롭게 살펴보기 전환을 적어 둔다(연습 자료는 그대로 둔다). */
+function setTutorialView(view) {
+  if (!stash || !state.tutorial) return { ok: false };
+  const v = view === 'free' ? 'free' : 'coach';
+  if (state.tutorial.view !== v) set({ tutorial: { ...state.tutorial, view: v } });
+  return { ok: true };
+}
+/**
+ * 지금 연습 자료의 상태 요약(가이드로 돌아올 때 멈췄던 장면을 이어 볼 수 있는지 판단: tourLogic.practiceFits).
+ * 학생 이름 등 자료 내용은 담지 않는다.
+ */
+function practiceFacts(s = state) {
+  const dash = s.collector ? s.collector.dashboard() : null;
+  return {
+    active: !!stash && !!s.tutorial?.active,
+    track: s.tutorial?.track ?? null,
+    view: s.tutorial?.view ?? null,
+    role: s.role,
+    hasHomeroom: !!s.homeroom,
+    hasCollector: !!s.collector,
+    mode: modeOf(s),
+    hasBase: !!s.collector?.project?.baseAssignment,
+    planCount: s.planOrder.length,
+    allSubmitted: !!dash && dash.notSubmittedClasses.length === 0,
+  };
+}
+/** 연습 중에 보관해 둔 선생님 자료에 아직 저장하지 않은 작업이 있는가(창 닫기 확인용). */
+const practiceHidesUnsaved = () => !!stash && (!!stash.homeroom?.dirty || !!stash.project);
+/** 연습 중에는 작업 파일 저장·불러오기·모두 지우기를 하지 않는다(연습 자료가 선생님 자료·작업 파일과 섞이지 않게). */
+const PRACTICE_NO_WORKSPACE_TEXT = '연습 중에는 작업 파일을 저장하거나 불러오지 않습니다. 연습 자료가 선생님 작업 파일과 섞이지 않게 하려는 것입니다. 연습을 끝내면 다시 쓸 수 있습니다.';
+const PRACTICE_NO_WIPE_TEXT = '연습 중에는 자료 지우기를 하지 않습니다. 연습을 끝내면 연습 자료는 모두 버려지고 선생님 원래 자료가 그대로 돌아옵니다.';
+
 /**
  * 가이드가 단계를 건너뛰어 왔을 때 필요한 준비를 대신 채운다(TourOverlay 의 onEnsure 에 그대로 연결).
  * 체험 중(가상 자료)일 때만 동작한다 — 실제 작업 자료의 충돌을 대신 정하거나 편성을 대신 돌리지 않는다.
@@ -1810,16 +1892,21 @@ function tutorialTrackOf(s = state) {
   if (s.role === 'homeroom') return 'homeroom';
   return modeOf(s) === 'repair' ? 'repair' : 'coordinator';
 }
-function requestTour(kind) {
+/**
+ * @param {'help'|'tutorial'|'repair'|'coordinator'|'homeroom'} kind
+ * @param {{ view?:'coach'|'free' }} [opts] view 'free' = 가이드 없이 연습 자료로 자유롭게 살펴보기(트랙을 고른 요청만)
+ */
+function requestTour(kind, opts = {}) {
   if (kind !== 'help' && tourBlockedBy()) { say('warn', TOUR_BUSY_TEXT(state.busy)); return; }
   const track = TOUR_TRACKS.includes(kind) ? kind : kind === 'tutorial' ? tutorialTrackOf() : null;
-  const req = { kind, track, screen: state.screen, role: state.role, at: Date.now() };
+  const view = track && opts?.view === 'free' ? 'free' : track ? 'coach' : null;
+  const req = { kind, track, view, screen: state.screen, role: state.role, at: Date.now() };
   set({ tourRequest: req });
   let handled = false;
   if (tourHandler) { try { handled = tourHandler(req) !== false; } catch { handled = false; } }
   if (handled) return;
   if (kind === 'help') toggleHelp();
-  else if (track) enterTutorialSandbox({ track });
+  else if (track) enterTutorialSandbox({ track, view });
 }
 function clearTourRequest() { if (state.tourRequest) set({ tourRequest: null }); }
 
@@ -1835,8 +1922,8 @@ export const actions = {
   toggleSelect, clearSelect, confirmSwitchSel, cancelSwitchSel, setMoveTarget, commitEdit, undoEdit, redoEdit, duplicatePlan,
   openCouncil, endCouncil, approveClient, denyClient, rotateJoinCode, setBoardLevel, setStatsLevel, openBoardWindow, addPeer, acceptPeerAnswer, removePeer,
   participantConnect, participantRejoin, participantLeave, participantReset,
-  runFinalCheck, confirmFinal, exportResult, exportChanges, saveWorkspace, loadWorkspace, wipeAll, startOver,
-  enterTutorialSandbox, exitTutorialSandbox, tutorialEnsure, requestTour, clearTourRequest,
+  runFinalCheck, confirmFinal, exportResult, exportChanges, downloadTemplate, saveWorkspace, loadWorkspace, wipeAll, startOver,
+  enterTutorialSandbox, exitTutorialSandbox, tutorialEnsure, requestTour, clearTourRequest, setTutorialView,
 };
 
 export const store = {
@@ -1845,6 +1932,10 @@ export const store = {
   actions,
   selectors,
   isTutorialActive,
+  /** 연습 자료 상태 요약(가이드로 돌아올 장면 판단용) */
+  practiceFacts: () => practiceFacts(),
+  /** 연습 중인데 보관해 둔 선생님 자료에 저장하지 않은 작업이 있는가 */
+  practiceHidesUnsaved,
   /** 지금 가이드(체험)를 시작할 수 없는 이유(진행 중인 일 안내 문장) 또는 null */
   tourBlockedBy,
   /** TourOverlay 연결용: (req:{kind,screen,role}) => false 를 돌려주면 내장 동작으로 넘어간다. */

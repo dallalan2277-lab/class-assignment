@@ -2,6 +2,8 @@
 //   CoachOverlay  : `▶ 가이드` 실습형 코치 — 가상 학생 샌드박스에서 직접 눌러 보며 배운다
 //   HelpSpotlight : `? 설명 보기` — 지금 화면의 버튼과 영역을 하나씩 짚어 준다(작업 자료는 건드리지 않음)
 //   WelcomeModal  : 첫 진입 환영 카드
+//   FreeExploreBar: 연습 자료로 자유롭게 살펴보기 — 하이라이트·가리개·누르기 막기 없이 위쪽 띠 하나만
+//   PracticeSession: 연습 한 번(가상 자료 넣기 ~ 되돌리기)을 맡고, 그 안에서 가이드 ↔ 자유롭게 살펴보기를 오간다
 //   TourOverlay   : 위 셋 가운데 하나를 mode 에 따라 그려 주는 꽂이(App 의 tourSlot 자리에 넣는다)
 //
 // 연결 규칙 (통합 담당자에게)
@@ -10,16 +12,17 @@
 // - 그림(아이콘 그림 포함)은 코드로 그리지 않는다. 문구 안의 👆·🌱·🎉 는 글자다.
 
 import { createPortal } from 'preact/compat';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import './tutorial.css';
 import {
   COACH_TRACKS, SCREEN_HELP_TOURS, SCREEN_HELP_TITLES, COACH_REQUIREMENT_IMPLIES,
   SOLID_NUDGE, OUTSIDE_NUDGE, COACH_RIBBON_TEXT, COACH_RIBBON_EXIT,
+  FREE_EXPLORE_BUTTON, FREE_BAR_TEXT, FREE_BAR_FOLLOW, FREE_BAR_END, FREE_TRACK_LABELS, FREE_RESUME_NOTE, FREE_RESTART_NOTE,
 } from './tourSteps.mjs';
 import { createTutorialSandbox } from './tourSandbox.mjs';
 import {
   isVisibleRect, unionRect, clampRect, holeClipPath, sameRect, placeTip, coachBarDock,
-  flattenTrack, progressOf, firstBeatOfStep, matchesAction, textMatches,
+  flattenTrack, progressOf, firstBeatOfStep, matchesAction, textMatches, resumePoint,
   hasSeenWelcome, markWelcomeSeen,
 } from './tourLogic.mjs';
 
@@ -195,17 +198,24 @@ function storages() {
  * @param {(reason:'finished'|'skip'|'ribbon'|'esc')=>void} [props.onExit]
  * @param {object} [props.sandbox]               직접 만든 샌드박스를 쓰고 싶을 때(없으면 createTutorialSandbox)
  * @param {object} [props.tracks]                시험용 트랙 교체
+ * @param {boolean} [props.managed]              가상 자료 넣기·되돌리기를 PracticeSession 이 맡을 때(이때는 직접 넣거나 되돌리지 않는다)
+ * @param {number} [props.startIndex]            이 장면부터 시작(자유롭게 살펴보다 돌아올 때)
+ * @param {string} [props.startNote]             시작할 때 바 맨 위에 한 번 보여 줄 한 줄 안내
+ * @param {boolean} [props.resetSandbox]         managed 일 때 시작하면서 가상 자료를 처음 상태로 다시 넣는다
+ * @param {(index:number)=>void} [props.onFree]  [가이드 끄고 자유롭게 살펴보기] — 없으면 단추를 보이지 않는다
  */
 export function CoachOverlay(props) {
   const tracks = props.tracks || COACH_TRACKS;
   const trackDef = tracks[props.track] || tracks.coordinator || Object.values(tracks)[0];
   const beats = useMemo(() => flattenTrack(trackDef), [trackDef]);
 
-  const [index, setIndex] = useState(0);
+  const start = Math.max(0, Math.min(beats.length - 1, Number.isInteger(props.startIndex) ? props.startIndex : 0));
+  const [index, setIndex] = useState(start);
   const [entry, setEntry] = useState(0);
   const [praise, setPraise] = useState(null);
+  const [startNote, setStartNote] = useState(props.startNote || null);
   const [nudge, setNudge] = useState(null);
-  const [status, setStatus] = useState(beats[0]?.spot ? 'waiting' : 'none');
+  const [status, setStatus] = useState(beats[start]?.spot ? 'waiting' : 'none');
   const [completed, setCompleted] = useState(false);
   const [alreadyDone, setAlreadyDone] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
@@ -215,7 +225,7 @@ export function CoachOverlay(props) {
   const live = useRef(props);
   live.current = props;
   const st = useRef({
-    index: 0, enteredAt: 0, enteredBy: 'start', navigated: false, scrolled: false, done: false, sampled: false,
+    index: start, enteredAt: 0, enteredBy: 'start', navigated: false, scrolled: false, done: false, sampled: false,
     pointerInside: false, timer: 0, nudgeTimer: 0, exited: false, sandbox: null, lastHole: undefined, paintedEntry: -1, scrolledAt: 0,
     status: 'none', side: 'bottom', sideWidth: '', escAt: -1e9, ribbonH: -1, ready: new Set(),
   }).current;
@@ -230,7 +240,11 @@ export function CoachOverlay(props) {
   const leaveSandbox = () => {
     if (st.exited) return;
     st.exited = true;
-    live.current.onExitSandbox?.();
+    if (!live.current.managed) live.current.onExitSandbox?.(); // managed: PracticeSession 이 연습을 끝낼 때 되돌린다
+  };
+  const toFree = () => {
+    clearTimeout(st.timer);
+    live.current.onFree?.(st.index);
   };
   const exit = (reason) => {
     leaveSandbox();
@@ -252,6 +266,7 @@ export function CoachOverlay(props) {
     setIndex(n);
     setEntry((v) => v + 1);
     setPraise(praiseText);
+    setStartNote(null);
     setNudge(null);
     setCompleted(false);
     setAlreadyDone(false);
@@ -279,10 +294,12 @@ export function CoachOverlay(props) {
   };
 
   // 가상 학생 자료 넣기 → 끝나면(어떤 길로 끝나든) 꼭 한 번 되돌리기
+  // managed: 이미 PracticeSession 이 넣어 두었다. resetSandbox 일 때만 처음 상태로 다시 넣는다(되돌리기는 PracticeSession 이 한다).
   useEffect(() => {
     st.enteredAt = performance.now();
+    const managed = !!live.current.managed;
     let sandbox = live.current.sandbox || null;
-    if (!sandbox) {
+    if (!sandbox && !managed) {
       try {
         sandbox = createTutorialSandbox(trackDef.id);
       } catch {
@@ -290,7 +307,7 @@ export function CoachOverlay(props) {
       }
     }
     st.sandbox = sandbox;
-    live.current.onEnterSandbox?.(sandbox);
+    if (!managed || live.current.resetSandbox) live.current.onEnterSandbox?.(sandbox);
     const html = document.documentElement;
     html.classList.add(ACTIVE_CLASS);
     return () => {
@@ -550,6 +567,7 @@ export function CoachOverlay(props) {
           {/* 목차를 펼친 동안에는 설명 글을 접어 둔다(좁은 바 안에서 둘이 겹쳐 잘리지 않게) */}
           {folded && !tocOpen ? <p class="tcoach-folded-title">{beat.title}</p> : null}
           <div class="tcoach-text" aria-live="polite" hidden={tocOpen || folded}>
+            {startNote && <p class="tcoach-note is-nudge tcoach-start-note">{startNote}</p>}
             {praise && <p class="tcoach-praise">{praise}</p>}
             <h2 class="tcoach-title">{beat.title}</h2>
             {(beat.body || []).map((line) => <p class="tcoach-body" key={line}>{line}</p>)}
@@ -570,12 +588,14 @@ export function CoachOverlay(props) {
             {beat.finish ? (
               <>
                 <button type="button" class="tbtn" onClick={() => go(0, 'jump')}>처음부터 다시 보기</button>
+                {props.onFree ? <button type="button" class="tbtn" data-free-explore="" onClick={toFree}>{FREE_EXPLORE_BUTTON}</button> : null}
                 <span class="tcoach-gap" />
                 <button type="button" class="tbtn is-primary" ref={primaryRef} onClick={() => exit('finished')}>가이드 마치고 돌아가기</button>
               </>
             ) : (
               <>
                 <button type="button" class="tbtn is-ghost" onClick={() => exit('skip')}>건너뛰기</button>
+                {props.onFree ? <button type="button" class="tbtn" data-free-explore="" onClick={toFree}>{FREE_EXPLORE_BUTTON}</button> : null}
                 <span class="tcoach-gap" />
                 <button type="button" class="tbtn" disabled={index === 0} onClick={() => go(index - 1, 'prev')}>◂ 이전</button>
                 <button
@@ -846,25 +866,156 @@ export function WelcomeModal(props) {
 }
 
 // ---------------------------------------------------------------------------
+// 연습 자료로 자유롭게 살펴보기 — 위쪽 띠 하나만 둔다
+//   하이라이트·어둡게 가리기·누르기 막기·단계 이동·Esc 가로채기가 없다(이벤트를 하나도 붙이지 않는다).
+//   띠는 앱 머리글 위에 붙고, 화면 전체를 띠 높이만큼 내려 머리글·본문을 가리지 않는다(가이드 위쪽 띠와 같은 방식).
+//   띠는 <body> 맨 앞에 넣어 키보드 Tab 으로 가장 먼저 닿게 한다.
+// ---------------------------------------------------------------------------
+
+/**
+ * @param {object} props
+ * @param {object} props.trackDef
+ * @param {()=>void} props.onFollow   [가이드 따라가기]
+ * @param {()=>void} props.onEnd      [연습 끝내기] — 가상 자료를 버리고 선생님 원래 자료로 돌아간다
+ */
+export function FreeExploreBar({ trackDef, onFollow, onEnd }) {
+  const [host] = useState(() => (typeof document === 'undefined' ? null : document.createElement('div')));
+  const barRef = useRef(null);
+  const st = useRef({ h: -1 }).current;
+
+  useLayoutEffect(() => {
+    if (!host) return undefined;
+    host.setAttribute(OVERLAY_ATTR, 'free');
+    document.body.prepend(host);
+    const html = document.documentElement;
+    html.classList.add(ACTIVE_CLASS);
+    return () => {
+      html.classList.remove(ACTIVE_CLASS);
+      html.style.removeProperty('--tour-ribbon-height');
+      host.remove();
+    };
+  }, []);
+
+  // 띠 높이(창 폭에 따라 달라질 수 있음)만큼 화면을 내린다
+  useFrameLoop(() => {
+    const h = Math.round(barRef.current?.offsetHeight || 0);
+    if (h !== st.h) {
+      st.h = h;
+      document.documentElement.style.setProperty('--tour-ribbon-height', `${h}px`);
+    }
+  });
+
+  if (!host) return null;
+  const label = FREE_TRACK_LABELS[trackDef?.id] || trackDef?.title || '연습';
+  return createPortal(
+    <div class="ribbon practice-bar" ref={barRef} role="region" aria-label={`${label} — 자유롭게 살펴보기`}>
+      <span class="role-tag">{label}</span>
+      <p class="practice-bar-text" role="status">{FREE_BAR_TEXT}</p>
+      <button type="button" class="btn btn--primary" data-free-follow="" title={`${trackDef?.title ?? '가이드'}를 다시 따라갑니다`} onClick={onFollow}>{FREE_BAR_FOLLOW}</button>
+      <button type="button" class="btn" data-free-end="" title="연습 자료를 버리고 선생님 원래 자료로 돌아갑니다" onClick={onEnd}>{FREE_BAR_END}</button>
+    </div>,
+    host,
+  );
+}
+
+/**
+ * 연습 한 번: 시작할 때 가상 자료를 넣고(지금 작업은 appStore 가 통째로 보관), 끝날 때 꼭 한 번 되돌린다.
+ * 그 사이에 가이드(view 'coach') ↔ 자유롭게 살펴보기(view 'free')를 오가도 연습 자료는 그대로 이어진다.
+ * 자유롭게 살펴보다 가이드로 돌아올 때: 멈췄던 장면이 지금 자료와 맞으면 그 장면부터, 아니면 자료를 처음 상태로 되돌리고 처음부터.
+ * @param {object} props
+ * @param {'coach'|'free'} props.view
+ * @param {()=>object} [props.getFacts]          지금 연습 자료 상태(appStore store.practiceFacts)
+ * @param {(view:'coach'|'free')=>void} [props.onSwitchView] 가이드 ↔ 자유롭게 살펴보기 전환 요청(없으면 전환 단추를 숨긴다)
+ * @param {(view:'coach'|'free')=>void} [props.onView]       전환된 뒤 알림(appStore setTutorialView)
+ * 그 밖의 props 는 CoachOverlay 와 같다.
+ */
+function PracticeSession(props) {
+  const { view, getFacts, onSwitchView, onView, ...rest } = props;
+  const tracks = props.tracks || COACH_TRACKS;
+  const trackDef = tracks[props.track] || tracks.coordinator || Object.values(tracks)[0];
+  const live = useRef(props);
+  live.current = props;
+  const [sandbox] = useState(() => {
+    if (props.sandbox) return props.sandbox;
+    try {
+      return createTutorialSandbox(trackDef.id);
+    } catch {
+      return null; // 시험용 트랙처럼 샌드박스가 없는 경우
+    }
+  });
+  const st = useRef({ exited: false, view: null, saved: null, coach: { key: 0, index: 0, note: null, reset: false } }).current;
+
+  // 가상 자료는 안쪽 가이드가 첫 장면을 준비하기(화면 이동·준비 요청) 전에 넣는다 → useLayoutEffect
+  useLayoutEffect(() => {
+    live.current.onEnterSandbox?.(sandbox);
+    return () => {
+      if (st.exited) return;
+      st.exited = true;
+      live.current.onExitSandbox?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    live.current.onView?.(view);
+  }, [view]);
+
+  if (view === 'coach' && st.view !== 'coach') {
+    if (st.view === null) {
+      st.coach = { key: st.coach.key + 1, index: 0, note: null, reset: false };
+    } else {
+      const point = resumePoint(flattenTrack(trackDef), trackDef.id, st.saved, getFacts?.() ?? null);
+      st.coach = { key: st.coach.key + 1, index: point.index, reset: point.restart, note: point.restart ? FREE_RESTART_NOTE : FREE_RESUME_NOTE };
+    }
+  }
+  st.view = view;
+
+  if (view === 'free') {
+    return <FreeExploreBar trackDef={trackDef} onFollow={() => onSwitchView?.('coach')} onEnd={() => props.onExit?.('free-end')} />;
+  }
+  return (
+    <CoachOverlay
+      key={`coach-${st.coach.key}`}
+      {...rest}
+      track={trackDef.id}
+      sandbox={sandbox}
+      managed
+      startIndex={st.coach.index}
+      startNote={st.coach.note}
+      resetSandbox={st.coach.reset}
+      onFree={onSwitchView ? (index) => { st.saved = index; onSwitchView('free'); } : undefined}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 꽂이: App 의 tourSlot 자리에 이것 하나만 넣으면 된다
 // ---------------------------------------------------------------------------
 
 /**
  * @param {object} props
- * @param {null|'welcome'|'coach'|'help'} props.mode
- * @param {'repair'|'coordinator'|'homeroom'} [props.track]   coach 일 때
+ * @param {null|'welcome'|'coach'|'free'|'help'} props.mode   'free' = 연습 자료로 자유롭게 살펴보기
+ * @param {'repair'|'coordinator'|'homeroom'} [props.track]   coach·free 일 때
+ * @param {number} [props.run]                       연습 번호: 바뀌면 새 연습(가상 자료를 처음부터 다시 넣는다)
+ * @param {boolean} [props.help]                     자유롭게 살펴보는 중에 설명 보기를 함께 열었는가
  * @param {string} [props.screen]                    현재 화면 코드
  * @param {(track:string)=>void} [props.onStartCoach] 환영 카드에서 가이드를 골랐을 때 → mode='coach', track 으로 바꿔 주세요
- * @param {(reason:string)=>void} [props.onClose]     어떤 모드든 닫힐 때 → mode=null 로 바꿔 주세요
- * 그 밖의 onNavigate / onEnterSandbox / onExitSandbox / onEnsure / onStep / sandbox 는 CoachOverlay 로 그대로 넘어간다.
+ * @param {(reason:string)=>void} [props.onClose]     어떤 모드든 닫힐 때 → mode=null 로 바꿔 주세요(연습이면 원래 자료로 돌아간다)
+ * @param {(view:'coach'|'free')=>void} [props.onSwitchView] 같은 연습 안에서 가이드 ↔ 자유롭게 살펴보기
+ * @param {()=>void} [props.onCloseHelp]             자유롭게 살펴보는 중에 연 설명 보기를 닫을 때
+ * 그 밖의 onNavigate / onEnterSandbox / onExitSandbox / onEnsure / onStep / sandbox / getFacts / onView 는 연습(PracticeSession)으로 넘어간다.
  */
 export function TourOverlay(props) {
-  const { mode, track = 'coordinator', screen, onStartCoach, onClose, ...coach } = props;
+  const { mode, track = 'coordinator', screen, run = 0, help = false, onStartCoach, onClose, onCloseHelp, ...coach } = props;
   if (mode === 'welcome') {
     return <WelcomeModal onStartCoach={onStartCoach} onStartNow={() => onClose?.('welcome')} />;
   }
-  if (mode === 'coach') {
-    return <CoachOverlay key={`coach-${track}`} {...coach} track={track} screen={screen} onExit={onClose} />;
+  if (mode === 'coach' || mode === 'free') {
+    return (
+      <>
+        <PracticeSession key={`practice-${track}-${run}`} {...coach} view={mode} track={track} screen={screen} onExit={onClose} />
+        {mode === 'free' && help ? <HelpSpotlight key={`help-${screen}`} screen={screen} onClose={() => onCloseHelp?.()} /> : null}
+      </>
+    );
   }
   if (mode === 'help') {
     return <HelpSpotlight key={`help-${screen}`} screen={screen} onClose={onClose} />;
@@ -882,19 +1033,37 @@ export function useTourState({ showWelcomeOnFirstVisit = true } = {}) {
   const [state, setState] = useState(() => ({
     mode: showWelcomeOnFirstVisit && !hasSeenWelcome(storages()) ? 'welcome' : null,
     track: 'coordinator',
+    run: 0,
+    help: false,
   }));
-  const startCoach = (track = 'coordinator') => setState({ mode: 'coach', track });
-  const openHelp = () => setState((s) => (s.mode === 'coach' ? s : { ...s, mode: 'help' }));
-  const openWelcome = () => setState((s) => ({ ...s, mode: 'welcome' }));
-  const close = () => setState((s) => ({ ...s, mode: null }));
+  const inPractice = (s) => s.mode === 'coach' || s.mode === 'free';
+  // 새 연습(가상 자료를 처음부터): 가이드와 함께 / 가이드 없이 자유롭게
+  const startCoach = (track = 'coordinator') => setState((s) => ({ mode: 'coach', track, run: s.run + 1, help: false }));
+  const startFree = (track = 'coordinator') => setState((s) => ({ mode: 'free', track, run: s.run + 1, help: false }));
+  // 같은 연습 안에서 바꾸기(연습 자료는 그대로)
+  const switchView = (view) => setState((s) => (inPractice(s) ? { ...s, mode: view === 'free' ? 'free' : 'coach', help: false } : s));
+  const followGuide = () => switchView('coach');
+  // 가이드 중에는 설명 보기를 겹쳐 열지 않는다. 자유롭게 살펴보는 중에는 연습을 그대로 두고 설명만 겹쳐 연다.
+  const openHelp = () => setState((s) => (s.mode === 'coach' ? s : s.mode === 'free' ? { ...s, help: true } : { ...s, mode: 'help' }));
+  const closeHelp = () => setState((s) => (s.mode === 'free' ? { ...s, help: false } : s.mode === 'help' ? { ...s, mode: null } : s));
+  const openWelcome = () => setState((s) => ({ ...s, mode: 'welcome', help: false }));
+  const close = () => setState((s) => ({ ...s, mode: null, help: false }));
   return {
     mode: state.mode,
     track: state.track,
+    help: state.help,
     startCoach,
+    startFree,
+    switchView,
+    followGuide,
     openHelp,
+    closeHelp,
     openWelcome,
     close,
-    overlayProps: { mode: state.mode, track: state.track, onStartCoach: startCoach, onClose: close },
+    overlayProps: {
+      mode: state.mode, track: state.track, run: state.run, help: state.help,
+      onStartCoach: startCoach, onClose: close, onSwitchView: switchView, onCloseHelp: closeHelp,
+    },
   };
 }
 

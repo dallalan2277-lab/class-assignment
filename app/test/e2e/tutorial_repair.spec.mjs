@@ -5,11 +5,16 @@
 //  - 장면마다 1280×720 화면을 test/e2e/.out/tour-repair/NN.png 로 저장한다(총괄 검수용).
 //  - 보정 방식 화면에서 TOUR_REPAIR_CONTRACT_IDS 가 모두 보이는지, 끝낸 뒤 실제 작업이 그대로 돌아오는지,
 //    외부 요청 0건·콘솔 오류 0건·미처리 예외 0건인지 확인한다.
+//  - [G2A F6] F1~F4: S0 에서 보정 연습을 "가이드 없이 자유롭게 살펴보기"로 시작 → 하이라이트·가리개 없음, 위쪽 띠(1024·1280 한 줄),
+//    메뉴 이동·[자동 보정] 직접 누르기·S4/S5/S9, [가이드 따라가기]·[가이드 끄고 자유롭게 살펴보기]·[▶ 가이드] 전환, [연습 끝내기] 뒤 원래 자료.
 // 자료는 모두 합성(가상학생NNN, 보관확인학생NN). 기존 helpers.mjs 를 import 만 한다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { serveDist, launchBrowser, recordContext, createRunner, sleep, APP_ROOT } from './helpers.mjs';
-import { TOUR_REPAIR_CONTRACT_IDS, COACH_RIBBON_TEXT, COACH_TRACKS } from '../../src/ui/tutorial/tourSteps.mjs';
+import {
+  TOUR_REPAIR_CONTRACT_IDS, COACH_RIBBON_TEXT, COACH_TRACKS,
+  FREE_BAR_TEXT, FREE_BAR_FOLLOW, FREE_BAR_END, FREE_EXPLORE_BUTTON, FREE_RESUME_NOTE, FREE_RESTART_NOTE,
+} from '../../src/ui/tutorial/tourSteps.mjs';
 import { flattenTrack } from '../../src/ui/tutorial/tourLogic.mjs';
 
 const OUT = path.join(APP_ROOT, 'test', 'e2e', '.out');
@@ -275,6 +280,128 @@ async function main() {
     const names = await page.evaluate(() => document.body.innerText);
     check(!names.includes('가상학생'), '가상 학생 0명(체험 자료가 남지 않음)');
     await shot('가이드 종료 후 실제 작업');
+  });
+
+  // ---------------------------------------------------------------- 연습 자료로 자유롭게 살펴보기(가이드 없이)
+  const freeBar = () => page.locator('.practice-bar');
+  const noCoachParts = () => page.evaluate(() => ['.tdim', '.tring', '.tshield', '.tcoach', '.tribbon'].filter((s) => document.querySelector(s)));
+  const headerStep = (re) => page.evaluate((src) => { const b = [...document.querySelectorAll('.app-header nav button')].find((x) => new RegExp(src).test(x.textContent)); if (b && !b.disabled) { b.click(); return true; } return false; }, re);
+
+  await r.scenario('F1. 처음 화면에서 보정 연습을 "자유롭게 살펴보기"로 시작 → 하이라이트·가리개 없음, 위쪽 띠(1024·1280 한 줄, 머리 줄을 가리지 않음, Tab 으로 닿음)', async () => {
+    if (!realBefore) throw new Error('R0 실패로 건너뜀');
+    await page.click('.brand');
+    await waitScreen('S0');
+    const freeBtns = await page.evaluate(() => [...document.querySelectorAll('[data-free-track]')].map((b) => b.dataset.freeTrack));
+    check(freeBtns.join(',') === 'repair,coordinator,homeroom', 'S0: 자유롭게 살펴보기 단추 3개(보정·전체 자동·담임)', freeBtns);
+    await page.click('[data-free-track="repair"]');
+    await freeBar().waitFor({ state: 'visible', timeout: 10000 });
+    await waitScreen('S1');
+    check((await noCoachParts()).length === 0, '하이라이트·어둡게 가리기·누르기 막기·코치 바 요소가 하나도 없음', await noCoachParts());
+    const barText = await textOf(freeBar());
+    check(barText.includes(FREE_BAR_TEXT) && barText.includes(FREE_BAR_FOLLOW) && barText.includes(FREE_BAR_END) && barText.includes('보정 연습'), '띠: 안내 문장 + [가이드 따라가기] + [연습 끝내기]', barText);
+    check(!(await page.evaluate((p) => document.body.innerText.includes(p), REAL_PREFIX)), '연습 화면에 선생님 실제 학생 0명');
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await sleep(250);
+      const m = await page.evaluate(() => {
+        const bar = document.querySelector('.practice-bar').getBoundingClientRect();
+        const head = document.querySelector('.app-header').getBoundingClientRect();
+        const btns = [...document.querySelectorAll('.practice-bar > *')].map((e) => e.getBoundingClientRect());
+        return { barH: bar.height, barBottom: bar.bottom, headTop: head.top, oneRow: btns.every((b) => Math.abs(b.top + b.height / 2 - (btns[0].top + btns[0].height / 2)) < 4), textLines: Math.round(document.querySelector('.practice-bar-text').getBoundingClientRect().height / parseFloat(getComputedStyle(document.querySelector('.practice-bar-text')).lineHeight)), sw: document.documentElement.scrollWidth };
+      });
+      check(m.oneRow && m.textLines === 1 && m.barH <= 56, `${width}px: 띠가 한 줄(높이 ${Math.round(m.barH)}px)`, m);
+      check(m.headTop >= m.barBottom - 1, `${width}px: 머리 줄이 띠 아래에 있어 가려지지 않음`, m);
+      check(m.sw <= width, `${width}px: 가로 넘침 없음`, m.sw);
+    }
+    await page.setViewportSize(VIEW);
+    // 문서 맨 앞에서 Tab 을 눌렀을 때(새로 고친 뒤처럼) 가장 먼저 띠의 단추에 닿는가
+    await page.evaluate(() => { window.scrollTo(0, 0); document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute('tabindex'); });
+    await page.keyboard.press('Tab');
+    check(await page.evaluate(() => !!document.activeElement?.closest('.practice-bar')), 'Tab 한 번에 띠의 단추에 닿음(키보드)', await page.evaluate(() => document.activeElement?.textContent));
+    await shot('자유롭게 살펴보기 — 시작(S1)');
+  });
+
+  await r.scenario('F2. 자유롭게 살펴보기: 메뉴 이동 → [자동 보정] 직접 누르기 → 결과·직접 고치기·최종 확정 화면, 작업 파일·처음 화면·설명 보기', async () => {
+    check(await headerStep('수합'), '머리 줄 ② 수합·자동 보정 눌림');
+    await waitScreen('S3');
+    const btn = page.locator('[data-tour="s3-btn-repair"]');
+    await btn.waitFor({ state: 'visible', timeout: 10000 });
+    check(!(await btn.isDisabled()), '연습 자료만으로 [자동 보정]이 켜져 있음(기초 배정안 + 담임 제출 5개 반)');
+    await btn.click();
+    await page.waitForFunction(() => !!document.querySelector('[data-tour="s4-repair-summary"]') || document.querySelector('.app')?.dataset.screen === 'S4', null, { timeout: 60000 });
+    if ((await screenOf()) !== 'S4') check(await headerStep('결과'), '③ 결과 보기 눌림');
+    await waitScreen('S4', 60000);
+    await page.locator('[data-tour="s4-repair-summary"]').waitFor({ state: 'visible', timeout: 60000 });
+    const sum = await textOf(page.locator('[data-tour="s4-repair-summary"]'));
+    check(/전체\s*136명 중/.test(sum), '직접 누른 [자동 보정] 결과 화면(S4) — 136명 요약', sum.slice(0, 80));
+    check((await noCoachParts()).length === 0, '결과 화면에서도 가이드 요소 없음(단계 강제 이동 없음)');
+    await shot('자유롭게 살펴보기 — 직접 누른 자동 보정 결과(S4)');
+    check(await headerStep('직접 고치기'), '④ 직접 고치기 눌림');
+    await waitScreen('S5');
+    check(await headerStep('최종 확정'), '⑥ 최종 확정 눌림');
+    await waitScreen('S9');
+    await page.locator('[data-tour="s9-export-panel"]').waitFor({ state: 'visible', timeout: 10000 });
+    check(true, '최종 확정 화면(S9)까지 직접 이동');
+    // 작업 파일 저장·불러오기는 연습 중에 쓰지 않는다(이유를 알림)
+    await page.getByRole('button', { name: '작업 파일 저장·불러오기', exact: true }).click();
+    await page.waitForFunction(() => /연습 중에는 작업 파일을/.test(document.querySelector('.notice-bar')?.textContent || ''), null, { timeout: 5000 });
+    check(!(await page.locator('.header-pop').count()), '작업 파일 창이 열리지 않고 이유를 알림');
+    // [? 설명 보기]는 연습을 그대로 두고 겹쳐 열림
+    await page.click('[data-tour="btn-open-help"]');
+    await page.waitForSelector('.tip', { timeout: 5000 });
+    check(await freeBar().isVisible(), '설명 보기를 열어도 연습(띠)은 그대로');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.tip', { state: 'detached', timeout: 5000 });
+    check(await freeBar().isVisible() && (await screenOf()) === 'S9', '설명 보기를 닫으면 같은 화면·같은 연습');
+    // [← 처음 화면] → 연습은 그대로, 연습 화면으로 돌아가기
+    await page.click('[data-tour="btn-go-home"]');
+    await waitScreen('S0');
+    check(await freeBar().isVisible(), '처음 화면으로 가도 연습(띠)이 이어짐');
+    check((await textOf(page.locator('.banner--info'))).includes('연습 자료로 살펴보는 중'), 'S0 안내가 "연습 자료로 살펴보는 중"');
+    await page.getByRole('button', { name: '담당자 연습 화면으로 돌아가기', exact: true }).click();
+    await page.waitForFunction(() => !['S0', undefined].includes(document.querySelector('.app')?.dataset.screen), null, { timeout: 10000 });
+    check(await headerStep('결과'), '연습 자료의 결과가 그대로 남아 ③ 결과 보기가 켜져 있음');
+    await waitScreen('S4');
+  });
+
+  await r.scenario('F3. [가이드 따라가기] → 가이드로(처음부터 · 자료 되돌림 알림) → [가이드 끄고 자유롭게 살펴보기] → [▶ 가이드]로 멈춘 단계부터', async () => {
+    await freeBar().getByRole('button', { name: FREE_BAR_FOLLOW, exact: true }).click();
+    await page.waitForSelector('.tcoach-bar', { timeout: 10000 });
+    check(!(await freeBar().count()), '띠가 사라지고 가이드로 바뀜');
+    check((await textOf(page.locator('.tcoach-start-note'))) === FREE_RESTART_NOTE, '처음부터일 때 한 줄 알림', await textOf(page.locator('.tcoach-start-note')));
+    check((await textOf(page.locator('.tcoach-count'))).includes('1 / 12'), '가이드 1 / 12 단계부터');
+    await waitTitle(beats[0].title);
+    check(await page.evaluate(() => [...document.querySelectorAll('.app-header nav button')].find((b) => /결과/.test(b.textContent))?.disabled === true), '연습 자료가 처음 상태로 되돌아감(편성 결과 없음)');
+    await next();
+    await waitTitle(beats[1].title);
+    await ringAround('s1-mode-chooser');
+    await page.getByRole('button', { name: FREE_EXPLORE_BUTTON, exact: true }).click();
+    await freeBar().waitFor({ state: 'visible', timeout: 5000 });
+    check((await noCoachParts()).length === 0, '가이드 도중 [가이드 끄고 자유롭게 살펴보기] → 가이드 요소가 모두 사라짐');
+    check((await screenOf()) === 'S1', '같은 화면(S1)에서 이어서 살펴봄');
+    await shot('가이드 도중 자유롭게 살펴보기로');
+    await page.click('[data-tour="btn-open-tutorial"]');
+    await page.waitForSelector('.tcoach-bar', { timeout: 10000 });
+    await waitTitle(beats[1].title);
+    check((await textOf(page.locator('.tcoach-start-note'))) === FREE_RESUME_NOTE, '[▶ 가이드] → 멈췄던 ② 단계부터 이어서(알림)', await textOf(page.locator('.tcoach-start-note')));
+    check((await textOf(page.locator('.tcoach-count'))).includes('2 / 12'), '진행: 2 / 12 단계');
+    await page.getByRole('button', { name: FREE_EXPLORE_BUTTON, exact: true }).click();
+    await freeBar().waitFor({ state: 'visible', timeout: 5000 });
+  });
+
+  await r.scenario('F4. [연습 끝내기] → 연습 자료를 버리고 선생님 원래 자료가 그대로', async () => {
+    await freeBar().getByRole('button', { name: FREE_BAR_END, exact: true }).click();
+    await freeBar().waitFor({ state: 'detached', timeout: 5000 });
+    const html = await page.evaluate(() => ({ cls: document.documentElement.classList.contains('tour-coach-active'), h: document.documentElement.style.getPropertyValue('--tour-ribbon-height') }));
+    check(!html.cls && !html.h, '<html> 의 띠 표시·높이 값 제거', html);
+    if ((await screenOf()) === 'S0') await page.getByRole('button', { name: '담당자 작업으로 돌아가기', exact: true }).click();
+    await page.evaluate(() => [...document.querySelectorAll('.app-header nav button')].find((b) => /준비/.test(b.textContent))?.click());
+    await waitScreen('S1');
+    const after = { roster: await textOf(page.locator('[data-tour="s1-roster-summary"]')), classTable: await textOf(page.locator('[data-tour="s1-class-settings"]')) };
+    check(after.roster === realBefore.roster && after.classTable === realBefore.classTable, '명단 요약·기초 배정 학급 표가 연습 전과 똑같음');
+    check(!(await page.evaluate(() => document.body.innerText.includes('가상학생'))), '가상 학생 0명');
+    check(await page.evaluate(() => [...document.querySelectorAll('.app-header nav button')].find((b) => /결과/.test(b.textContent))?.disabled === true), '연습에서 만든 편성 결과가 선생님 작업에 섞이지 않음');
+    await shot('연습 끝낸 뒤 실제 작업');
   });
 
   await r.scenario('R5. 보정 방식 화면의 data-tour 계약(TOUR_REPAIR_CONTRACT_IDS 12개)이 모두 보임', async () => {

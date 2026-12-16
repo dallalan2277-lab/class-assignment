@@ -113,6 +113,36 @@ export function coachBarDock({ hole, barHeight, viewportWidth, viewportHeight, t
 // ---------------------------------------------------------------------------
 
 /**
+ * 자유롭게 살펴보던 연습 자료로 그 장면을 이어서 안내할 수 있는가.
+ * facts: appStore 의 store.practiceFacts() — { active, track, role, hasHomeroom, hasCollector, mode, hasBase, planCount, allSubmitted }
+ * - 담임 트랙: 담임 화면(담임 자료가 열린 상태)이어야 한다.
+ * - 담당자 트랙: 담당자 화면 + 명단이 들어 있고, 편성 방식이 트랙과 같아야 한다(보정 트랙은 기초 배정안도).
+ * - 편성 결과가 필요한 장면(requires 'planReady'): 결과가 있거나, 모든 반이 제출해 가이드가 대신 만들 수 있어야 한다.
+ *   (충돌 정리 'conflictsResolved' 는 가이드가 연습 자료에서 대신 채우므로 따로 보지 않는다.)
+ */
+export function practiceFits(trackId, beat, facts) {
+  if (!beat || !facts || facts.active === false) return false;
+  if (facts.track && facts.track !== trackId) return false;
+  if (trackId === 'homeroom') return facts.role === 'homeroom' && !!facts.hasHomeroom;
+  if (facts.role !== 'coordinator' || !facts.hasCollector) return false;
+  if (trackId === 'repair' && (facts.mode !== 'repair' || !facts.hasBase)) return false;
+  if (trackId === 'coordinator' && facts.mode !== 'full') return false;
+  if ((beat.requires || []).includes('planReady') && !(facts.planCount > 0) && !facts.allSubmitted) return false;
+  return true;
+}
+
+/**
+ * [가이드 따라가기]로 돌아올 장면. 멈췄던 장면(savedIndex)이 지금 연습 자료와 맞으면 그 장면부터,
+ * 아니면(멈춘 장면이 없거나 첫 장면이거나 맞지 않으면) 처음부터 — 이때는 연습 자료도 처음 상태로 되돌린다(restart).
+ * @returns {{ index:number, restart:boolean }}
+ */
+export function resumePoint(beats, trackId, savedIndex, facts) {
+  const n = Number.isInteger(savedIndex) ? savedIndex : -1;
+  if (n > 0 && n < (beats || []).length && practiceFits(trackId, beats[n], facts)) return { index: n, restart: false };
+  return { index: 0, restart: true };
+}
+
+/**
  * 트랙의 단계(steps)를 화면이 한 번에 하나씩 보여 주는 "장면(beat)" 목록으로 편다.
  * 한 단계가 대상 둘을 차례로 짚을 때(예: ⑨ 듀엣 카드 → 미리보기 패널) step.then 에 뒤 장면을 적는다.
  */

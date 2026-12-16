@@ -285,6 +285,7 @@ export function BasePlanImport({ state, tour, names = null, idPrefix = 'bp', loc
     <div class="stack" data-tour={tour}>
       <div class="row">
         <FileButton label="기초 반편성 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} primary={!result} disabled={locked} />
+        <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 예시 줄은 지우고 쓰세요. 학교에서 쓰던 파일도 열 이름이 비슷하면 그대로 읽습니다." onClick={() => actions.downloadTemplate('basePlan')}>기초 반편성 양식 내려받기</button>
         <span class="muted">{result?.fileName ?? ''}</span>
       </div>
       <div class="field">

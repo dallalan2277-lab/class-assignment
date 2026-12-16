@@ -72,6 +72,21 @@ export const OUTSIDE_NUDGE = '노란 테두리 안쪽을 눌러 주세요.';
 export const COACH_RIBBON_TEXT = '가상 학생 136명으로 가이드 체험 중입니다 — 기존 작업 자료는 안전하게 보관됩니다';
 export const COACH_RIBBON_EXIT = '종료하고 돌아가기';
 
+// ---------------------------------------------------------------------------
+// 연습 자료로 자유롭게 살펴보기(가이드 없이): 하이라이트·가리개·누르기 막기·단계 이동이 없다.
+//   들어가는 길: S0 연습 구역의 [… 자유롭게 살펴보기] 단추, 가이드 바의 FREE_EXPLORE_BUTTON.
+//   위쪽 띠: FREE_BAR_TEXT + [FREE_BAR_FOLLOW] + [FREE_BAR_END]
+// ---------------------------------------------------------------------------
+export const FREE_EXPLORE_BUTTON = '가이드 끄고 자유롭게 살펴보기';
+export const FREE_BAR_TEXT = '연습 자료로 살펴보는 중입니다. 여기서 한 일은 선생님 자료에 남지 않습니다.';
+export const FREE_BAR_FOLLOW = '가이드 따라가기';
+export const FREE_BAR_END = '연습 끝내기';
+/** 띠 왼쪽의 짧은 연습 이름 */
+export const FREE_TRACK_LABELS = Object.freeze({ repair: '보정 연습', coordinator: '전체 자동 연습', homeroom: '담임 입력 연습' });
+/** [가이드 따라가기]로 돌아올 때 가이드 바 맨 위에 한 줄로 알린다 */
+export const FREE_RESUME_NOTE = '살펴보던 연습 자료 그대로, 멈췄던 단계부터 이어서 안내해요.';
+export const FREE_RESTART_NOTE = '연습 자료를 처음 상태로 되돌리고 가이드를 처음부터 안내해요.';
+
 const PLAN_WAIT_MS = 15000; // 자동 반편성(기본 5초 안팎)이 끝날 때까지 "보이지 않아요" 안내를 미룬다
 const WAIT_PLAN = '가상 학생 136명을 5개 반으로 나누고 있어요. 보통 몇 초면 끝나요.';
 const MISSING_PLAN = '편성 결과가 아직 없어서 이 부분이 보이지 않아요. [◂ 이전]으로 돌아가 [자동 반편성 생성]을 누르거나, [다음 ▸]으로 넘어가세요.';

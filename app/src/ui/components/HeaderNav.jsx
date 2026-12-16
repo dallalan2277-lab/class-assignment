@@ -51,6 +51,7 @@ export function HeaderNav({ state }) {
   const hasPlan = !!state.activePlanId;
   const enabled = { S1: true, S3: !!state.collector, S4: hasPlan, S5: hasPlan, S6: hasPlan, S9: hasPlan };
   const inTutorial = !!state.tutorial?.active;
+  const freeExplore = inTutorial && state.tutorial?.view === 'free';
   return (
     <header class="app-header">
       <button type="button" class="brand" onClick={() => actions.goHome()} title="처음 화면(역할 고르기)으로">반편성</button>
@@ -84,12 +85,16 @@ export function HeaderNav({ state }) {
       <div class="header-tools">
         <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서만 처리하고, 서버나 인터넷으로 보내지 않습니다.">학생 자료는 이 PC 안에서만 처리</span>
         {role === 'coordinator' ? (
-          <button type="button" class="btn" aria-expanded={wsOpen} disabled={inTutorial} title={inTutorial ? '체험 중에는 작업 파일을 쓰지 않습니다' : undefined} onClick={() => setWsOpen(!wsOpen)}>작업 파일 저장·불러오기</button>
+          <button
+            type="button" class="btn" aria-expanded={inTutorial ? undefined : wsOpen}
+            title={inTutorial ? '연습 중에는 작업 파일을 쓰지 않습니다' : undefined}
+            onClick={() => (inTutorial ? actions.say('warn', '연습 중에는 작업 파일을 저장하거나 불러오지 않습니다. 연습 자료가 선생님 작업 파일과 섞이지 않게 하려는 것입니다. 연습을 끝내면 다시 쓸 수 있습니다.') : setWsOpen(!wsOpen))}
+          >작업 파일 저장·불러오기</button>
         ) : null}
         <button type="button" class="btn" data-tour="btn-open-help" aria-pressed={state.helpOpen} onClick={() => actions.requestTour('help')}>? 설명 보기</button>
-        <button type="button" class="btn" data-tour="btn-open-tutorial" disabled={!!state.busy && !inTutorial} title={state.busy && !inTutorial ? '진행 중인 작업이 끝나면 가이드를 열 수 있습니다' : undefined} onClick={() => actions.requestTour('tutorial')}>▶ 가이드</button>
+        <button type="button" class="btn" data-tour="btn-open-tutorial" disabled={!!state.busy && !inTutorial} title={state.busy && !inTutorial ? '진행 중인 작업이 끝나면 가이드를 열 수 있습니다' : freeExplore ? '지금 연습 자료 그대로 가이드를 다시 따라갑니다' : undefined} onClick={() => actions.requestTour('tutorial')}>▶ 가이드</button>
       </div>
-      {wsOpen && role === 'coordinator' ? <WorkspacePanel state={state} onClose={() => setWsOpen(false)} /> : null}
+      {wsOpen && role === 'coordinator' && !inTutorial ? <WorkspacePanel state={state} onClose={() => setWsOpen(false)} /> : null}
     </header>
   );
 }

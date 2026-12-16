@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   COACH_TRACKS, SCREEN_HELP_TOURS, SCREEN_HELP_TITLES, SCREEN_CODES, TOUR_CONTRACT_IDS, TOUR_REPAIR_CONTRACT_IDS, TOUR_OPTIONAL_IDS,
   COACH_REQUIREMENTS, COACH_ACTION_TYPES, COACH_RIBBON_TEXT, COACH_RIBBON_EXIT, SOLID_NUDGE, OUTSIDE_NUDGE, collectTourIds,
+  FREE_EXPLORE_BUTTON, FREE_BAR_TEXT, FREE_BAR_FOLLOW, FREE_BAR_END, FREE_TRACK_LABELS, FREE_RESUME_NOTE, FREE_RESTART_NOTE,
 } from '../../src/ui/tutorial/tourSteps.mjs';
 import {
   createTutorialSandbox, TUTORIAL_TRACKS, SANDBOX_KIND, SANDBOX_TOTALS, isTutorialStudentId, isTutorialStudentName,
@@ -19,6 +20,7 @@ import {
 import {
   SPOT_COLOR, WELCOME_STORAGE_KEY, tourSelector, isVisibleRect, unionRect, clampRect, holeClipPath, sameRect, placeTip,
   coachBarSide, flattenTrack, progressOf, firstBeatOfStep, matchesAction, textMatches, hasSeenWelcome, markWelcomeSeen,
+  practiceFits, resumePoint,
 } from '../../src/ui/tutorial/tourLogic.mjs';
 
 import { validateProject, FORMAT_VERSION, defaultRepairSettings, baseAssignmentHash, REPAIR_CAPACITY_SLACK } from '../../src/core/schema/schema.mjs';
@@ -26,7 +28,8 @@ import { makeBaseAssignment } from '../../src/core/importers/basePlan.mjs';
 import { runRepair } from '../../src/core/engine/repair/index.mjs';
 import { diagnoseBase, resolveCriteria } from '../../src/core/validator/repairCheck.mjs';
 import { createDemoData } from '../../src/ui/state/demoData.mjs';
-import { store, actions, selectors } from '../../src/ui/state/appStore.mjs';
+import { store, actions, selectors, setEngineFactory } from '../../src/ui/state/appStore.mjs';
+import { createEngineHandler } from '../../src/worker/engine.worker.mjs';
 import { Collector, OTHER_CLASS_FIELDS } from '../../src/core/collect/collector.mjs';
 import { toEngineInstance } from '../../src/core/adapter/toEngineInstance.mjs';
 import { runAssignment } from '../../src/core/engine/index.mjs';
@@ -925,5 +928,213 @@ describe('S. 저장소 연결 — 보정 트랙 체험 들어가기·나오기(a
     store.setTourHandler(null);
     actions.chooseMode('repair');
     actions.goHome();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('F. 연습 자료로 자유롭게 살펴보기(가이드 없이) — G2A F6', () => {
+  const S = () => store.get();
+  const waitFor = async (pred, ms = 30000) => {
+    const t0 = Date.now();
+    while (!pred()) {
+      if (Date.now() - t0 > ms) throw new Error('기다리는 상태가 오지 않음');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  // Worker 대신 같은 프로세스의 엔진 처리기(HiGHS 없이)
+  const fakeEngine = () => {
+    const w = { onmessage: null, onerror: null, terminate() {} };
+    const post = (m) => setTimeout(() => w.onmessage?.({ data: m }), 0);
+    const handle = createEngineHandler(post, { loadHighs: false });
+    w.postMessage = (msg) => handle(msg.type === 'RUN_ASSIGNMENT' ? { ...msg, timeLimitMs: 800, explain: false } : msg);
+    setTimeout(() => w.onmessage?.({ data: { type: 'READY' } }), 0);
+    return w;
+  };
+  /** 선생님 원래 자료(합성): 담당자 · 전체 자동 방식을 고른 상태 · 준비 화면 */
+  const makeReal = () => {
+    if (store.isTutorialActive()) actions.exitTutorialSandbox();
+    actions.wipeAll();
+    actions.setRole('coordinator');
+    actions.chooseMode('full');
+    actions.go('S1');
+    return S();
+  };
+  const sameAsReal = (real) => {
+    const s = S();
+    assert.equal(store.isTutorialActive(), false);
+    assert.equal(s.tutorial, real.tutorial);
+    assert.equal(s.project, real.project);
+    assert.equal(s.collector, real.collector);
+    assert.equal(s.plans, real.plans);
+    assert.equal(s.role, real.role);
+    assert.equal(s.screen, real.screen);
+    assert.equal(s.pendingMode, real.pendingMode);
+  };
+  const repairBeats = allBeats('repair');
+  const idxOf = (beats, id) => beats.findIndex((b) => b.beatId === id);
+
+  before(() => { setEngineFactory(fakeEngine); store.setTourHandler(null); });
+  after(() => { if (store.isTutorialActive()) actions.exitTutorialSandbox(); store.setTourHandler(null); actions.wipeAll(); });
+
+  it('F1. 세 연습 모두 자유롭게 살펴보기로 들어갈 수 있고, 연습 자료가 화면을 열 만큼 채워져 있다', () => {
+    const real = makeReal();
+    // 보정 연습: 기초 배정안 + 담임 제출 5개 반 → [자동 보정]을 바로 누를 수 있다
+    actions.requestTour('repair', { view: 'free' });
+    assert.equal(S().tutorial.view, 'free');
+    assert.equal(S().tutorial.track, 'repair');
+    assert.equal(S().role, 'coordinator');
+    assert.equal(selectors.mode(S()), 'repair');
+    assert.ok(S().collector.project.baseAssignment);
+    assert.equal(S().collector.dashboard().readyForOneClick, true);
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    // 전체 자동 연습: 명단·제출이 들어 있다(충돌은 선생님이 직접 정해 볼 수 있다)
+    actions.requestTour('coordinator', { view: 'free' });
+    assert.deepEqual([S().tutorial.track, S().tutorial.view, S().role, selectors.mode(S())], ['coordinator', 'free', 'coordinator', 'full']);
+    assert.equal(S().collector.dashboard().notSubmittedClasses.length, 0);
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    // 담임 입력 연습: 우리 반 명단이 열린 담임 화면
+    actions.requestTour('homeroom', { view: 'free' });
+    assert.deepEqual([S().tutorial.track, S().tutorial.view, S().role, S().screen], ['homeroom', 'free', 'homeroom', 'S2']);
+    assert.ok(S().homeroom.pkg.ownStudents.length > 0);
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    // 가이드로 들어가면 view 는 coach, 다른 요청은 view 없음
+    const seen = [];
+    store.setTourHandler((req) => { seen.push(req); return true; });
+    actions.requestTour('repair');
+    actions.requestTour('homeroom', { view: 'free' });
+    actions.requestTour('help', { view: 'free' });
+    store.setTourHandler(null);
+    assert.deepEqual(seen.map((r) => [r.track, r.view]), [['repair', 'coach'], ['homeroom', 'free'], [null, null]]);
+  });
+
+  it('F2. 가이드 도중 자유롭게 살펴보기로 바꿔도 연습 자료(직접 만든 보정안 포함)가 그대로 이어지고, 다시 가이드로 돌아와도 그대로', async () => {
+    const real = makeReal();
+    actions.requestTour('repair');
+    assert.equal(S().tutorial.view, 'coach');
+    actions.go('S3');
+    actions.runRepair();
+    await waitFor(() => S().run.status !== 'running' && S().planOrder.length > 0);
+    const made = { collector: S().collector, plans: S().plans, planOrder: S().planOrder, screen: S().screen };
+    assert.equal(actions.setTutorialView('free').ok, true);
+    assert.equal(S().tutorial.view, 'free');
+    assert.equal(S().tutorial.track, 'repair');
+    assert.equal(S().collector, made.collector);
+    assert.equal(S().plans, made.plans);
+    assert.equal(S().screen, made.screen, '보던 화면 그대로');
+    actions.go('S5'); // 자유롭게 메뉴 이동
+    actions.setTutorialView('coach');
+    assert.equal(S().tutorial.view, 'coach');
+    assert.equal(S().plans, made.plans);
+    assert.equal(store.isTutorialActive(), true);
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    assert.equal(actions.setTutorialView('free').ok, false, '연습 밖에서는 아무것도 바꾸지 않는다');
+    assert.equal(S().tutorial, real.tutorial);
+  });
+
+  it('F3. [가이드 따라가기]: 멈춘 장면이 지금 연습 자료와 맞으면 그 장면부터, 아니면 처음부터(연습 자료를 처음 상태로)', async () => {
+    const real = makeReal();
+    const summary = idxOf(repairBeats, 'repair-08-summary');
+    const mode = idxOf(repairBeats, 'repair-02-mode');
+    assert.ok(summary > 0 && mode > 0);
+    actions.requestTour('repair', { view: 'free' });
+    let facts = store.practiceFacts();
+    assert.deepEqual([facts.active, facts.track, facts.view, facts.role, facts.mode, facts.hasBase, facts.planCount, facts.allSubmitted], [true, 'repair', 'free', 'coordinator', 'repair', true, 0, true]);
+    // 결과가 없어도 모든 반이 제출했으면 가이드가 대신 만들 수 있다 → 이어 보기
+    assert.deepEqual(resumePoint(repairBeats, 'repair', summary, facts), { index: summary, restart: false });
+    assert.deepEqual(resumePoint(repairBeats, 'repair', mode, facts), { index: mode, restart: false });
+    // 멈춘 장면이 없거나(처음 화면에서 바로 시작) 첫 장면 → 처음부터
+    assert.deepEqual(resumePoint(repairBeats, 'repair', null, facts), { index: 0, restart: true });
+    assert.deepEqual(resumePoint(repairBeats, 'repair', 0, facts), { index: 0, restart: true });
+    assert.deepEqual(resumePoint(repairBeats, 'repair', 999, facts), { index: 0, restart: true });
+    // [← 처음 화면]으로 역할을 내려놓았으면 맞지 않음 → 처음부터
+    actions.goHome();
+    assert.equal(S().role, null);
+    assert.equal(store.isTutorialActive(), true, '처음 화면으로 가도 연습은 이어진다');
+    assert.deepEqual(resumePoint(repairBeats, 'repair', summary, store.practiceFacts()), { index: 0, restart: true });
+    actions.setRole('coordinator');
+    // 연습 안에서 "처음부터 새로 시작"해 명단을 지웠으면 맞지 않음
+    actions.go('S3');
+    actions.runRepair();
+    await waitFor(() => S().run.status !== 'running' && S().planOrder.length > 0);
+    facts = store.practiceFacts();
+    assert.equal(facts.planCount > 0, true);
+    assert.equal(practiceFits('repair', repairBeats[summary], facts), true);
+    assert.equal(practiceFits('coordinator', repairBeats[summary], facts), false, '다른 트랙의 자료');
+    actions.startOver();
+    assert.equal(store.isTutorialActive(), true);
+    assert.equal(practiceFits('repair', repairBeats[summary], store.practiceFacts()), false);
+    // 처음부터일 때: 같은 가상 자료를 다시 넣으면 연습 자료만 처음 상태로, 선생님 자료는 그대로 보관
+    actions.enterTutorialSandbox(createTutorialSandbox('repair'));
+    assert.equal(S().planOrder.length, 0);
+    assert.equal(S().collector.dashboard().readyForOneClick, true);
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    // 담임 트랙: 담임 화면이어야 맞다
+    const homeBeats = allBeats('homeroom');
+    actions.requestTour('homeroom', { view: 'free' });
+    assert.deepEqual(resumePoint(homeBeats, 'homeroom', 3, store.practiceFacts()), { index: 3, restart: false });
+    actions.setRole('coordinator');
+    assert.deepEqual(resumePoint(homeBeats, 'homeroom', 3, store.practiceFacts()), { index: 0, restart: true });
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    assert.equal(practiceFits('repair', repairBeats[summary], null), false);
+  });
+
+  it('F4. 연습 중에는 작업 파일 저장·불러오기·모두 지우기를 하지 않고(이유를 알림), 끝내면 선생님 원래 자료가 그대로', async () => {
+    const real = makeReal();
+    actions.requestTour('repair', { view: 'free' });
+    const save = await actions.saveWorkspace('합성작업키-2026-시험');
+    assert.equal(save.code, 'IN_PRACTICE');
+    assert.equal(S().notice.kind, 'warn');
+    assert.match(S().notice.text, /연습 중에는 작업 파일을/);
+    const load = await actions.loadWorkspace(new Uint8Array([1, 2, 3]), '합성작업키-2026-시험');
+    assert.equal(load.code, 'IN_PRACTICE');
+    assert.equal(S().busy, null);
+    assert.equal(actions.wipeAll().code, 'IN_PRACTICE');
+    assert.equal(store.isTutorialActive(), true);
+    assert.equal(S().tutorial.active, true, '연습 표시가 지워지지 않는다');
+    assert.equal(store.practiceHidesUnsaved(), false, '보관한 자료에 프로젝트가 없으면 창 닫기 확인을 하지 않는다');
+    actions.exitTutorialSandbox();
+    sameAsReal(real);
+    assert.equal(store.practiceHidesUnsaved(), false);
+  });
+
+  it('F5. 자유롭게 살펴보기 화면에는 하이라이트·가리개·누르기 막기·단계 이동·키 가로채기가 없다(소스 검사)', () => {
+    const jsx = readSrc('TourOverlay.jsx');
+    const free = jsx.slice(jsx.indexOf('export function FreeExploreBar('), jsx.indexOf('function PracticeSession('));
+    assert.ok(free.length > 200);
+    assert.doesNotMatch(free, /tdim|tring|tshield|tcoach|holeClipPath|addEventListener|preventDefault|stopPropagation|onNavigate|onEnsure|scrollIntoView|trapTab/);
+    for (const name of ['FREE_BAR_TEXT', 'FREE_BAR_FOLLOW', 'FREE_BAR_END', 'FREE_TRACK_LABELS']) assert.match(free, new RegExp(`\\b${name}\\b`), name);
+    assert.match(free, /document\.body\.prepend\(host\)/, '띠가 Tab 순서 맨 앞');
+    assert.match(free, /--tour-ribbon-height/, '띠 높이만큼 화면을 내려 머리글을 가리지 않음');
+    const session = jsx.slice(jsx.indexOf('function PracticeSession('), jsx.indexOf('// 꽂이: App'));
+    assert.match(session, /resumePoint\(/);
+    assert.match(session, /FREE_RESTART_NOTE/);
+    assert.match(session, /FREE_RESUME_NOTE/);
+    assert.equal((session.match(/onExitSandbox\?\.\(\)/g) || []).length, 1, '연습을 끝낼 때 한 번만 되돌림');
+    const coach = jsx.slice(jsx.indexOf('export function CoachOverlay('), jsx.indexOf('export function HelpSpotlight('));
+    assert.equal((coach.match(/\{FREE_EXPLORE_BUTTON\}/g) || []).length, 2, '가이드 바(보통 장면·마침 장면)에 전환 단추');
+    assert.match(coach, /if \(!live\.current\.managed\) live\.current\.onExitSandbox/);
+    // 문구: 쉬운 한국어, 알고리즘 용어 없음
+    const texts = [FREE_EXPLORE_BUTTON, FREE_BAR_TEXT, FREE_BAR_FOLLOW, FREE_BAR_END, FREE_RESUME_NOTE, FREE_RESTART_NOTE, ...Object.values(FREE_TRACK_LABELS)];
+    for (const t of texts) {
+      assert.match(t, /[가-힣]/);
+      assert.doesNotMatch(t, /최적|알고리즘|샌드박스|sandbox|휴리스틱|솔버|HiGHS|모드/i, t);
+    }
+    assert.equal(FREE_BAR_TEXT, '연습 자료로 살펴보는 중입니다. 여기서 한 일은 선생님 자료에 남지 않습니다.');
+    assert.deepEqual(Object.keys(FREE_TRACK_LABELS), ['repair', 'coordinator', 'homeroom']);
+    // 기존 가이드 계약은 그대로
+    assert.equal(TOUR_REPAIR_CONTRACT_IDS.length, 12);
+    assert.equal(TOUR_CONTRACT_IDS.length, 20);
+    // S0 에 세 트랙 모두 자유롭게 살펴보기 단추
+    const s0 = readFileSync(fileURLToPath(new URL('../../src/ui/screens/S0Home.jsx', import.meta.url)), 'utf8');
+    for (const track of ['repair', 'coordinator', 'homeroom']) assert.match(s0, new RegExp(`'${track}'\\]`), track);
+    assert.match(s0, /requestTour\(track, \{ view: 'free' \}\)/);
+    const css = readFileSync(fileURLToPath(new URL('../../src/ui/styles/components.css', import.meta.url)), 'utf8');
+    assert.match(css, /\.practice-bar \{ position: fixed; top: 0;/);
   });
 });

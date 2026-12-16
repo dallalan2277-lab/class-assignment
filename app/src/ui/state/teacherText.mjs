@@ -433,6 +433,39 @@ export function criteriaViolationText(v, names, unit) {
   return `${cls}이(가) 보정 기준을 벗어났습니다.`;
 }
 
+/** [F6] 직접 고치기 미리보기(보정 방식): 이 변경을 하면 보정 기준을 벗어나게 되는 곳 한 건 → 문장 */
+export function criteriaPreviewText(v, names, unit) {
+  const cls = names.cls(v?.classId);
+  const by = isNum(v?.value) ? ` ${v.value}명` : '';
+  if (v?.code === 'SIZE_TOLERANCE') return `${cls} 인원이 기초 배정보다${by} 달라져, 정해 둔 허용 폭(±${v.limit}명)을 벗어납니다.`;
+  if (v?.code === 'MALE_TOLERANCE') return `${cls} 남학생 수가 기초 배정보다${by} 달라져, 정해 둔 허용 폭(±${v.limit}명)을 벗어납니다.`;
+  if (v?.code === 'FEMALE_TOLERANCE') return `${cls} 여학생 수가 기초 배정보다${by} 달라져, 정해 둔 허용 폭(±${v.limit}명)을 벗어납니다.`;
+  if (v?.code === 'ACADEMIC_TOLERANCE') return `${cls} 반 평균 ${academicSubject(unit)} 정해 둔 허용 폭(${fmtTol(v.limit, unit)})보다 많이 달라집니다.`;
+  return `${cls}이(가) 보정 기준을 벗어납니다.`;
+}
+/** [F6] 직접 고치기 미리보기(보정 방식): 이 변경으로 새로 깨지는 권장 조건 한 쌍 → 문장 */
+export function preferPreviewText(b, names) {
+  const who = listNames(b?.studentIds, names);
+  return b?.type === 'PREFER_SEPARATE'
+    ? `${who}: 되도록 떨어뜨려 달라고 했는데(분리 권장) 같은 반${b.classIds?.[0] ? `(${names.cls(b.classIds[0])})` : ''}이 됩니다.`
+    : `${who}: 되도록 함께 두어 달라고 했는데(동반 권장) 다른 반이 됩니다.`;
+}
+/** [F6] 이 변경으로 풀리는 것 한 줄(없으면 null). word: '교환' | '이동' */
+export function repairPreviewResolvedText(rp, word) {
+  const parts = [];
+  if (rp?.criteria?.resolved?.length) parts.push(`보정 기준을 벗어난 곳 ${rp.criteria.resolved.length}건`);
+  if (rp?.prefer?.resolved?.length) parts.push(`권장 조건 충돌 ${rp.prefer.resolved.length}건`);
+  if (rp?.burden?.resolved?.length) parts.push(`지도 부담이 몰린 반 ${rp.burden.resolved.length}건`);
+  return parts.length ? `이 ${word}으로 풀리는 것: ${parts.join(', ')}` : null;
+}
+/** [F6] 기초 배정과 달라지는 학생 수 a명 → b명 옆에 붙이는 안내 한 줄(경고가 아니라 안내) */
+export function baseMovedHintText(before, after) {
+  if (!isNum(before) || !isNum(after)) return '';
+  if (after > before) return `기초 배정에서 ${after - before}명 더 달라집니다.`;
+  if (after < before) return `기초 배정에 ${before - after}명 더 가까워집니다.`;
+  return '기초 배정과 달라지는 학생 수는 그대로입니다.';
+}
+
 /** 깨진 권장 조건 한 쌍 → 문장 */
 export function preferBrokenText(b, names) {
   const who = listNames(b?.studentIds, names);
