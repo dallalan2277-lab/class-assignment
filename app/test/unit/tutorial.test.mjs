@@ -3,14 +3,14 @@
 // - 화면 컴포넌트(TourOverlay.jsx)는 Node 가 직접 읽을 수 없으므로, 여기서는
 //   자료(tourSteps) · 가상 샌드박스(tourSandbox) · 계산(tourLogic)을 직접 불러 시험하고
 //   .jsx / .css 는 글 내용(필수 문구·금지 사항)을 검사한다. 실제 브라우저 동작 확인은 보고서에 따로 적는다.
-import { describe, it, before } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  COACH_TRACKS, SCREEN_HELP_TOURS, SCREEN_HELP_TITLES, SCREEN_CODES, TOUR_CONTRACT_IDS, TOUR_OPTIONAL_IDS,
+  COACH_TRACKS, SCREEN_HELP_TOURS, SCREEN_HELP_TITLES, SCREEN_CODES, TOUR_CONTRACT_IDS, TOUR_REPAIR_CONTRACT_IDS, TOUR_OPTIONAL_IDS,
   COACH_REQUIREMENTS, COACH_ACTION_TYPES, COACH_RIBBON_TEXT, COACH_RIBBON_EXIT, SOLID_NUDGE, OUTSIDE_NUDGE, collectTourIds,
 } from '../../src/ui/tutorial/tourSteps.mjs';
 import {
@@ -21,7 +21,12 @@ import {
   coachBarSide, flattenTrack, progressOf, firstBeatOfStep, matchesAction, textMatches, hasSeenWelcome, markWelcomeSeen,
 } from '../../src/ui/tutorial/tourLogic.mjs';
 
-import { validateProject, FORMAT_VERSION } from '../../src/core/schema/schema.mjs';
+import { validateProject, FORMAT_VERSION, defaultRepairSettings, baseAssignmentHash, REPAIR_CAPACITY_SLACK } from '../../src/core/schema/schema.mjs';
+import { makeBaseAssignment } from '../../src/core/importers/basePlan.mjs';
+import { runRepair } from '../../src/core/engine/repair/index.mjs';
+import { diagnoseBase, resolveCriteria } from '../../src/core/validator/repairCheck.mjs';
+import { createDemoData } from '../../src/ui/state/demoData.mjs';
+import { store, actions, selectors } from '../../src/ui/state/appStore.mjs';
 import { Collector, OTHER_CLASS_FIELDS } from '../../src/core/collect/collector.mjs';
 import { toEngineInstance } from '../../src/core/adapter/toEngineInstance.mjs';
 import { runAssignment } from '../../src/core/engine/index.mjs';
@@ -54,6 +59,8 @@ describe('A. 가상 샌드박스 — 담당자 트랙', () => {
     assert.equal(targetClasses.length, 5);
     assert.ok(targetClasses.reduce((n, c) => n + c.maxSize, 0) >= 136, '정원 합계가 학생 수보다 작으면 안 된다');
     assert.ok(targetClasses.reduce((n, c) => n + c.minSize, 0) <= 136);
+    assert.equal(sb.project.assignmentMode, 'full', '담당자(전체 자동) 가이드 자료는 전체 자동 방식임을 분명히 한다');
+    assert.equal('baseAssignment' in sb.project, false);
   });
 
   it('A2. 모든 학생이 가상 이름·가상 ID 이고 중복이 없다(실제 학생 정보 0건)', () => {
@@ -87,8 +94,8 @@ describe('A. 가상 샌드박스 — 담당자 트랙', () => {
     assert.equal(createTutorialSandbox('coordinator').project.students[0].name, sb.project.students[0].name, '한 번 받은 자료를 고쳐도 다음 자료에 영향이 없어야 한다');
   });
 
-  it('A5. 모르는 트랙은 거절하고, 인자를 비우면 담당자 트랙', () => {
-    assert.deepEqual([...TUTORIAL_TRACKS], ['coordinator', 'homeroom']);
+  it('A5. 모르는 트랙은 거절하고, 인자를 비우면 담당자(전체 자동) 트랙', () => {
+    assert.deepEqual([...TUTORIAL_TRACKS], ['repair', 'coordinator', 'homeroom']);
     assert.throws(() => createTutorialSandbox('admin'));
     assert.equal(createTutorialSandbox().track, 'coordinator');
   });
@@ -227,13 +234,20 @@ describe('C. 가상 샌드박스 — 담임 트랙', () => {
 
 // ---------------------------------------------------------------------------
 describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
-  it('D1. 담당자 10단계 · 담임 6단계, 단계 ID 는 겹치지 않는다', () => {
-    assert.deepEqual(Object.keys(COACH_TRACKS), ['coordinator', 'homeroom']);
+  it('D1. 보정 12단계(추천·첫 번째) · 전체 자동 10단계 · 담임 6단계, 단계 ID 는 겹치지 않는다', () => {
+    assert.deepEqual(Object.keys(COACH_TRACKS), ['repair', 'coordinator', 'homeroom']);
+    assert.deepEqual(Object.keys(COACH_TRACKS), [...TUTORIAL_TRACKS]);
+    assert.equal(COACH_TRACKS.repair.steps.length, 12);
+    assert.equal(COACH_TRACKS.repair.recommended, true);
+    assert.ok(!COACH_TRACKS.coordinator.recommended && !COACH_TRACKS.homeroom.recommended);
     assert.equal(COACH_TRACKS.coordinator.steps.length, 10);
     assert.equal(COACH_TRACKS.homeroom.steps.length, 6);
+    assert.equal(COACH_TRACKS.repair.startScreen, 'S1');
     assert.equal(COACH_TRACKS.coordinator.startScreen, 'S1');
     assert.equal(COACH_TRACKS.homeroom.startScreen, 'S2');
-    const ids = [...COACH_TRACKS.coordinator.steps, ...COACH_TRACKS.homeroom.steps].map((s) => s.id);
+    assert.match(COACH_TRACKS.coordinator.title, /전체 자동/);
+    assert.match(COACH_TRACKS.repair.title, /보정/);
+    const ids = Object.values(COACH_TRACKS).flatMap((t) => t.steps).map((s) => s.id);
     assert.equal(new Set(ids).size, ids.length);
     for (const t of Object.values(COACH_TRACKS)) {
       assert.ok(t.title && t.summary);
@@ -270,7 +284,8 @@ describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
     }
   });
 
-  it('D4. 두 트랙 모두 직접 해 보는 실습이 들어 있다(담당자 5개 이상 · 담임 3개)', () => {
+  it('D4. 세 트랙 모두 직접 해 보는 실습이 들어 있다(보정 3개 이상 · 전체 자동 5개 이상 · 담임 3개)', () => {
+    assert.ok(allBeats('repair').filter((b) => b.action).length >= 3);
     assert.ok(allBeats('coordinator').filter((b) => b.action).length >= 5);
     assert.equal(allBeats('homeroom').filter((b) => b.action).length, 3);
     const adjust = allBeats('homeroom').find((b) => b.action?.type === 'adjust');
@@ -298,6 +313,9 @@ describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
     for (const b of allBeats('coordinator')) if (order[order.length - 1] !== b.screen) order.push(b.screen);
     assert.deepEqual(order, ['S1', 'S3', 'S4', 'S5', 'S6', 'S9']);
     assert.ok(allBeats('homeroom').every((b) => b.screen === 'S2'));
+    const repairOrder = [];
+    for (const b of allBeats('repair')) if (repairOrder[repairOrder.length - 1] !== b.screen) repairOrder.push(b.screen);
+    assert.deepEqual(repairOrder, ['S1', 'S3', 'S4', 'S5', 'S9']);
   });
 
   it('D7. 각 트랙은 시작 안내로 열고 마침 장면(되짚기)으로 닫는다', () => {
@@ -313,8 +331,7 @@ describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
   });
 
   it('D8. 가이드 문구에 나오는 학생 이름은 샌드박스의 가상 학생뿐이다', () => {
-    const sb = createTutorialSandbox('coordinator');
-    const known = new Set(sb.project.students.map((s) => s.name));
+    const known = new Set(['coordinator', 'repair'].flatMap((t) => createTutorialSandbox(t).project.students.map((s) => s.name)));
     const text = JSON.stringify(COACH_TRACKS) + JSON.stringify(SCREEN_HELP_TOURS);
     const mentioned = text.match(/가상학생\d+/g) || [];
     assert.ok(mentioned.length >= 2);
@@ -326,6 +343,42 @@ describe('D. ▶ 가이드 단계 정의(COACH_TRACKS)', () => {
     assert.equal(COACH_RIBBON_EXIT, '종료하고 돌아가기');
     assert.equal(SOLID_NUDGE, '이 단계는 설명이에요. 아래 [다음 ▸]을 눌러 주세요.');
     assert.ok(OUTSIDE_NUDGE.length > 0);
+  });
+
+  it('D10. 보정 트랙: 명세 3-1의 순서대로 화면 요소를 짚는다', () => {
+    const spots = allBeats('repair').map((b) => (b.spot || []).map((x) => x.replace(/^\[data-tour="|"\]$/g, '')).join('+') || null);
+    assert.deepEqual(spots, [
+      null, 's1-mode-chooser', 's1-import-baseplan+s1-class-settings', 's3-collect-table', 's3-base-diagnosis', 's3-repair-criteria', 's3-btn-repair',
+      's4-repair-summary', 's4-repair-exchanges', 's4-repair-verify', 's4-repair-class-table', 's5-student-card-duet', 's5-preview-panel', 's9-export-panel', null,
+    ]);
+  });
+
+  it('D11. 보정 트랙 준비: [자동 보정] 실습이 planReady 를 채우고, 결과 화면부터는 planReady 가 필요하다', () => {
+    const beats = allBeats('repair');
+    const run = beats.find((b) => b.stepId === 'repair-07-run');
+    assert.deepEqual(run.action, { type: 'click' });
+    assert.deepEqual(run.provides, ['planReady']);
+    for (const b of beats) {
+      if (['S4', 'S5', 'S9'].includes(b.screen) && !b.finish) assert.deepEqual(b.requires, ['planReady'], b.beatId);
+      if (['S1', 'S3'].includes(b.screen)) assert.equal(b.requires, undefined, b.beatId);
+    }
+    assert.ok(run.missingText && beats.find((b) => b.stepId === 'repair-08-summary').graceMs >= 5000);
+  });
+
+  it('D12. 보정 트랙 문구 규칙: 쉬운 말 · "최적"·"가장 좋은 배정" 단정 금지 · 화면 문장 가리키기 · 교육적 판단은 선생님', () => {
+    const text = JSON.stringify(COACH_TRACKS.repair) + JSON.stringify(SCREEN_HELP_TOURS);
+    assert.doesNotMatch(text, /최적|가장 좋은 배정|가장 좋은 편성|알고리즘|정수\s*계획|휴리스틱|솔버|HiGHS|사전식|목적\s*함수|가중치|탐색/);
+    const repairText = JSON.stringify(COACH_TRACKS.repair);
+    assert.match(repairText, /최대한 그대로/);
+    assert.match(repairText, /화면의 문장을 그대로 확인/);
+    assert.match(repairText, /교육적으로 알맞은지는 선생님이 판단/);
+    assert.match(repairText, /스스로 넓히지 않/);
+    assert.match(repairText, /필수 조건은 어떤 경우에도 풀지 않/);
+    // 방식 카드 이름은 화면(ModeChooser)에 적힌 그대로 가리킨다
+    assert.match(repairText, /기존 반편성안 보정 \(추천\)/);
+    assert.match(repairText, /\\"전체 자동 반편성\\"/);
+    // 담임 트랙: 두 방식 모두 담임 입력은 같다는 한 문장
+    assert.match(JSON.stringify(COACH_TRACKS.homeroom.steps[0].body), /어느 편성 방식.*담임 입력은 똑같아요/);
   });
 });
 
@@ -349,6 +402,16 @@ describe('E. ? 설명 보기 정의(SCREEN_HELP_TOURS)', () => {
     }
   });
 
+  it('E2b. 보정 방식 설명: S1 두 방식 카드(두 방식 모두에서) · S3·S4 보정 요소 · S5·S9 보정 문장', () => {
+    const ids = (screen) => SCREEN_HELP_TOURS[screen].flatMap((s) => s.targets || []);
+    for (const id of ['s1-mode-chooser', 's1-mode-repair', 's1-mode-full', 's1-import-baseplan']) assert.ok(ids('S1').includes(tourSelector(id)), id);
+    for (const id of ['s3-base-diagnosis', 's3-repair-criteria', 's3-btn-repair', 's3-btn-oneclick']) assert.ok(ids('S3').includes(tourSelector(id)), id);
+    for (const id of ['s4-repair-summary', 's4-repair-exchanges', 's4-repair-verify', 's4-repair-class-table', 's4-grade-chart']) assert.ok(ids('S4').includes(tourSelector(id)), id);
+    assert.match(JSON.stringify(SCREEN_HELP_TOURS.S5), /기초 ○반/);
+    assert.match(JSON.stringify(SCREEN_HELP_TOURS.S9), /변경 내역/);
+    assert.ok(ids('S0').includes(tourSelector('btn-start-repair-tour')));
+  });
+
   it('E3. 여러 요소를 한 덩어리로 묶는 항목이 있다(선택자 배열)', () => {
     const multi = Object.values(SCREEN_HELP_TOURS).flat().filter((s) => s.targets && s.targets.length > 1);
     assert.ok(multi.length >= 1);
@@ -357,24 +420,41 @@ describe('E. ? 설명 보기 정의(SCREEN_HELP_TOURS)', () => {
 
 // ---------------------------------------------------------------------------
 describe('F. data-tour 계약(W3 명세 §4)', () => {
-  it('F1. 계약 ID 20개가 모두 쓰이고, 그 밖의 ID 는 선택 목록에 적혀 있다', () => {
+  it('F1. 계약 ID 20개 + 보정 계약 ID 12개가 모두 쓰이고, 그 밖의 ID 는 선택 목록에 적혀 있다', () => {
     assert.equal(TOUR_CONTRACT_IDS.length, 20);
     assert.equal(new Set(TOUR_CONTRACT_IDS).size, 20);
+    assert.equal(TOUR_REPAIR_CONTRACT_IDS.length, 12);
+    assert.equal(new Set(TOUR_REPAIR_CONTRACT_IDS).size, 12);
+    assert.deepEqual([...TOUR_REPAIR_CONTRACT_IDS].sort(), [
+      'btn-start-repair-tour', 's1-import-baseplan', 's1-mode-chooser', 's1-mode-full', 's1-mode-repair', 's3-base-diagnosis',
+      's3-btn-repair', 's3-repair-criteria', 's4-repair-class-table', 's4-repair-exchanges', 's4-repair-summary', 's4-repair-verify',
+    ]);
     const used = collectTourIds();
-    for (const id of TOUR_CONTRACT_IDS) assert.ok(used.includes(id), `계약 ID 미사용: ${id}`);
-    const known = new Set([...TOUR_CONTRACT_IDS, ...TOUR_OPTIONAL_IDS]);
+    for (const id of [...TOUR_CONTRACT_IDS, ...TOUR_REPAIR_CONTRACT_IDS]) assert.ok(used.includes(id), `계약 ID 미사용: ${id}`);
+    const known = new Set([...TOUR_CONTRACT_IDS, ...TOUR_REPAIR_CONTRACT_IDS, ...TOUR_OPTIONAL_IDS]);
     for (const id of used) assert.ok(known.has(id), `목록에 없는 data-tour: ${id}`);
-    for (const id of TOUR_OPTIONAL_IDS) assert.ok(!TOUR_CONTRACT_IDS.includes(id), `계약·선택 목록 중복: ${id}`);
+    for (const id of TOUR_REPAIR_CONTRACT_IDS) assert.ok(!TOUR_CONTRACT_IDS.includes(id), `두 계약 목록 중복: ${id}`);
+    for (const id of TOUR_OPTIONAL_IDS) assert.ok(!TOUR_CONTRACT_IDS.includes(id) && !TOUR_REPAIR_CONTRACT_IDS.includes(id), `계약·선택 목록 중복: ${id}`);
     for (const id of TOUR_OPTIONAL_IDS) assert.ok(used.includes(id), `쓰지 않는 선택 ID: ${id}`);
   });
 
-  it('F2. ▶ 가이드(코치)는 계약 ID 만 쓴다 — 선택 ID 는 설명 보기에서만(없으면 자동 건너뜀)', () => {
-    const contract = new Set(TOUR_CONTRACT_IDS.map(tourSelector));
+  it('F2. ▶ 가이드(코치)는 계약 ID 만 짚는다 — 선택 ID 는 계약 ID 옆의 보조 대상으로만(없으면 자동 건너뜀)', () => {
+    const contract = new Set([...TOUR_CONTRACT_IDS, ...TOUR_REPAIR_CONTRACT_IDS].map(tourSelector));
+    const optional = new Set(TOUR_OPTIONAL_IDS.map(tourSelector));
+    const extras = [];
     for (const track of TUTORIAL_TRACKS) {
       for (const b of allBeats(track)) {
-        for (const s of [...(b.spot || []), ...(b.action?.target || [])]) assert.ok(contract.has(s), `${b.beatId}: ${s}`);
+        const all = [...(b.spot || []), ...(b.action?.target || [])];
+        if (all.length) assert.ok(contract.has(all[0]), `${b.beatId}: 첫 대상은 계약 ID 여야 한다 (${all[0]})`);
+        for (const s of all) {
+          assert.ok(contract.has(s) || optional.has(s), `${b.beatId}: ${s}`);
+          if (!contract.has(s)) extras.push(`${b.beatId}:${s}`);
+        }
       }
+      if (track !== 'repair') for (const b of allBeats(track)) for (const s of b.spot || []) assert.ok(TOUR_CONTRACT_IDS.map(tourSelector).includes(s), `${b.beatId}: ${s}`);
     }
+    // 보조 대상은 기초 배정안이 이미 있어 가져오기 칸이 접혀 있을 때 짚는 학급 표 하나뿐
+    assert.deepEqual(extras, ['repair-03-baseplan:[data-tour="s1-class-settings"]']);
   });
 });
 
@@ -440,6 +520,8 @@ describe('G. 화면 계산(tourLogic)', () => {
     const beats = allBeats('coordinator');
     assert.equal(beats.length, 14, '10단계 + ⑨의 이어지는 장면 2개 + ⑩의 이어지는 장면 2개');
     assert.equal(allBeats('homeroom').length, 7);
+    assert.equal(allBeats('repair').length, 15, '12단계 + ⑩·⑪·⑫의 이어지는 장면 1개씩');
+    assert.deepEqual(progressOf(allBeats('repair'), 0), { stepNo: 1, stepCount: 12, percent: 7 });
     assert.equal(new Set(beats.map((b) => b.beatId)).size, beats.length);
     assert.deepEqual(progressOf(beats, 0), { stepNo: 1, stepCount: 10, percent: 7 });
     assert.deepEqual(progressOf(beats, beats.length - 1), { stepNo: 10, stepCount: 10, percent: 100 });
@@ -672,5 +754,176 @@ describe('J. 스타일(tutorial.css) — 명세 고정 값 · 움직임 줄이�
     const sizes = [...css.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1]));
     assert.ok(Math.min(...sizes) >= 14, `가장 작은 글자 ${Math.min(...sizes)}px`);
     assert.match(css, /:focus-visible/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('R. 가상 샌드박스 — 기존 반편성안 보정 트랙(G2A)', () => {
+  const sb = createTutorialSandbox('repair');
+  const base = sb.project.baseAssignment;
+  let instance;
+  const repairResults = {};
+
+  before(async () => {
+    const collector = new Collector(sb.project);
+    assert.deepEqual(collector.ingestMany(sb.submissions).map((r) => r.accepted), [true, true, true, true, true]);
+    const snap = collector.createSnapshot({ createdAt: '2026-12-16T09:00:00.000Z' });
+    assert.equal(snap.ok, true);
+    const ei = toEngineInstance(sb.project, snap.snapshot);
+    assert.equal(ei.ok, true);
+    instance = ei.instance;
+    for (const loadHighs of [false, true]) {
+      repairResults[loadHighs] = await runRepair({ instance, baseAssignment: base.assignment, criteria: sb.project.repairSettings, loadHighs, timeLimitMs: 10000 });
+    }
+  });
+
+  it('R1. 가상 학생 136명(남 67·여 69) · 가상 이름·ID만 · 보정 방식 프로젝트', () => {
+    assert.equal(sb.kind, SANDBOX_KIND);
+    assert.equal(sb.track, 'repair');
+    assert.equal(sb.synthetic, true);
+    assert.equal(sb.screen, 'S1');
+    assert.equal(sb.submissions.length, 5);
+    const { students } = sb.project;
+    assert.equal(students.length, 136);
+    assert.equal(students.filter((s) => s.gender === 'M').length, 67);
+    for (const s of students) {
+      assert.ok(isTutorialStudentId(s.studentId) && isTutorialStudentName(s.name), s.name);
+      assert.deepEqual(Object.keys(s.scores), ['석차']);
+    }
+    assert.equal(sb.project.assignmentMode, 'repair');
+    assert.deepEqual(sb.project.academicSettings, { enabled: true, subjects: ['석차'], direction: 'lower_better', aggregate: 'mean_of_available', minSubjects: 1 });
+    assert.deepEqual(sb.project.repairSettings, defaultRepairSettings());
+  });
+
+  it('R2. 가상 석차는 1~136등이 한 번씩, 기초 배정은 석차 순으로 5개 반에 고르게', () => {
+    const ranks = sb.project.students.map((s) => s.scores['석차']).sort((a, b) => a - b);
+    assert.deepEqual(ranks, Array.from({ length: 136 }, (_, i) => i + 1));
+    const rankOf = new Map(sb.project.students.map((s) => [s.studentId, s.scores['석차']]));
+    const byClass = new Map();
+    for (const [id, cid] of Object.entries(base.assignment)) byClass.set(cid, [...(byClass.get(cid) ?? []), rankOf.get(id)]);
+    assert.deepEqual([...byClass.keys()].sort(), ['N1', 'N2', 'N3', 'N4', 'N5']);
+    const sizes = [...byClass.values()].map((l) => l.length);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `반 인원 ${sizes}`);
+    const means = [...byClass.values()].map((l) => l.reduce((a, b) => a + b, 0) / l.length);
+    assert.ok(Math.max(...means) - Math.min(...means) <= 3, `반 평균 석차 ${means}`);
+  });
+
+  it('R3. 기초 배정안은 core 정식 함수로 만들고 validateProject 를 통과한다(정원 = 기초 인원 ± 2)', () => {
+    assert.deepEqual(validateProject(sb.project), []);
+    assert.equal(base.kind, 'BaseAssignment');
+    assert.equal(base.contentHash, baseAssignmentHash(base.assignment));
+    assert.equal(JSON.stringify(makeBaseAssignment(base.assignment, { sourceLabel: base.sourceLabel, importedAt: base.importedAt })), JSON.stringify(base));
+    assert.equal(Object.keys(base.assignment).length, 136);
+    for (const c of sb.project.targetClassSettings.classes) {
+      const n = Object.values(base.assignment).filter((x) => x === c.classId).length;
+      assert.equal(c.minSize, n - REPAIR_CAPACITY_SLACK);
+      assert.equal(c.maxSize, n + REPAIR_CAPACITY_SLACK);
+      assert.match(c.name, /^\d반$/);
+    }
+    assert.doesNotMatch(base.sourceLabel, /[\\/]/, '파일 이름만(경로 없음)');
+  });
+
+  it('R4. 부를 때마다 같은 자료(시드 고정)이고, 받은 자료를 고쳐도 다음 자료에 영향이 없다', () => {
+    assert.equal(JSON.stringify(createTutorialSandbox('repair')), JSON.stringify(sb));
+    const demo = createDemoData('repair');
+    assert.equal(demo.track, 'repair');
+    assert.equal(demo.role, 'coordinator');
+    assert.equal(JSON.stringify(demo.project), JSON.stringify(sb.project), 'demoData 의 보정 체험 자료 = 가이드 샌드박스 자료');
+  });
+
+  it('R5. 담임 입력으로 드러나는 문제는 조금만: 필수 분리 2쌍 · 갈라진 필수 동반 1쌍 · 되도록 떨어뜨리기 1쌍, 열린 충돌 0건', () => {
+    const p = sb.hints.problems;
+    assert.equal(p.mustSeparate.length, 2);
+    assert.equal(p.mustTogether.length, 1);
+    assert.equal(p.preferSeparate.length, 1);
+    for (const pair of [...p.mustSeparate, ...p.preferSeparate]) assert.equal(base.assignment[pair.studentIds[0]], base.assignment[pair.studentIds[1]]);
+    for (const pair of p.mustTogether) assert.notEqual(base.assignment[pair.studentIds[0]], base.assignment[pair.studentIds[1]]);
+    const criteria = resolveCriteria(instance, sb.project.repairSettings);
+    const d = diagnoseBase(instance, base.assignment, criteria);
+    assert.equal(d.counts.hard, 3, '필수 위반 3건(필수 분리 2 + 필수 동반 1)');
+    assert.equal(d.counts.prefer, 1);
+    assert.ok(d.counts.burden <= 2, `지도 부담 ${d.counts.burden}건`);
+    const c = new Collector(sb.project);
+    c.ingestMany(sb.submissions);
+    assert.equal(c.dashboard().conflicts.length, 0);
+    assert.deepEqual(c.dashboard().blockers, []);
+  });
+
+  it('R6. 자동 보정 결과: REPAIRED · 바뀐 학생 10명 이하 · 필수 위반 0 · 독립 검증 통과', () => {
+    const r = repairResults[false];
+    assert.equal(r.status, 'REPAIRED');
+    assert.ok(r.movedCount >= 2 && r.movedCount <= 10, `이동 ${r.movedCount}명`);
+    assert.deepEqual(r.verification, { valid: true, criteriaOk: true, movedCountMatches: true });
+    assert.deepEqual(r.comparison.hard.after, []);
+    assert.equal(r.comparison.hard.resolved.length, 3);
+    assert.equal(r.comparison.moved, r.movedCount);
+    assert.ok(r.comparison.exchanges.length >= 1);
+    for (const ex of r.comparison.exchanges) assert.ok(ex.reasons.length >= 1, '교환 묶음마다 근거가 있다');
+    const p = sb.hints.problems;
+    for (const pair of p.mustSeparate) assert.notEqual(r.assignment[pair.studentIds[0]], r.assignment[pair.studentIds[1]]);
+    for (const pair of p.mustTogether) assert.equal(r.assignment[pair.studentIds[0]], r.assignment[pair.studentIds[1]]);
+  });
+
+  it('R7. HiGHS 없이(loadHighs:false)와 함께(loadHighs:true) 같은 상태·같은 이동 수', () => {
+    const [a, b] = [repairResults[false], repairResults[true]];
+    assert.equal(b.status, a.status);
+    assert.equal(b.movedCount, a.movedCount);
+    assert.deepEqual(b.verification, a.verification);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('S. 저장소 연결 — 보정 트랙 체험 들어가기·나오기(appStore)', () => {
+  before(() => { actions.wipeAll(); store.setTourHandler(null); });
+  after(() => { if (store.isTutorialActive()) actions.exitTutorialSandbox(); store.setTourHandler(null); actions.wipeAll(); });
+
+  it('S1. requestTour(\'repair\') → 보정 방식 가상 자료, 수합 완료 · 기초 배정 진단 준비, 끝내면 원래 상태', () => {
+    const before = store.get();
+    actions.requestTour('repair');
+    const s = store.get();
+    assert.equal(store.isTutorialActive(), true);
+    assert.equal(s.tutorial.track, 'repair');
+    assert.equal(s.role, 'coordinator');
+    assert.equal(s.screen, 'S1');
+    assert.equal(selectors.mode(s), 'repair');
+    assert.equal(s.project.students.length, 136);
+    assert.deepEqual(s.projectErrors, []);
+    assert.equal(s.collector.dashboard().readyForOneClick, true);
+    const diag = selectors.baseDiagnosis(s);
+    assert.equal(diag.ready, true);
+    assert.equal(diag.diagnosis.counts.hard, 3);
+    actions.exitTutorialSandbox();
+    assert.equal(store.isTutorialActive(), false);
+    assert.equal(store.get().project, before.project);
+  });
+
+  it('S2. 전체 자동 트랙 자료는 전체 자동 방식임이 분명하다(방식 선택 화면이 생겨도 기존 단계 대상이 보임)', () => {
+    actions.requestTour('coordinator');
+    assert.equal(store.get().tutorial.track, 'coordinator');
+    assert.equal(selectors.mode(store.get()), 'full');
+    actions.exitTutorialSandbox();
+  });
+
+  it('S3. [▶ 가이드]는 지금 방식에 맞는 트랙을 고른다(없으면 추천인 보정, 담임이면 담임)', () => {
+    const seen = [];
+    store.setTourHandler((req) => { seen.push(req); return true; });
+    actions.goHome();
+    actions.requestTour('tutorial');
+    assert.equal(seen.at(-1).track, 'repair', '프로젝트도 고른 방식도 없으면 추천인 보정');
+    actions.chooseMode('full');
+    actions.requestTour('tutorial');
+    assert.equal(seen.at(-1).track, 'coordinator', '전체 자동을 골랐으면 전체 자동 트랙');
+    actions.setRole('homeroom');
+    actions.requestTour('tutorial');
+    assert.equal(seen.at(-1).track, 'homeroom');
+    for (const k of ['repair', 'coordinator', 'homeroom']) {
+      actions.requestTour(k);
+      assert.equal(seen.at(-1).track, k);
+    }
+    actions.requestTour('help');
+    assert.equal(seen.at(-1).track, null);
+    store.setTourHandler(null);
+    actions.chooseMode('repair');
+    actions.goHome();
   });
 });

@@ -1,10 +1,14 @@
-// S1 — 담당자 준비: ① 명단 ② 성적 ③ 새 학급 설정·학급 고정 ④ 학급별 배포 파일
+// S1 — 담당자 준비: 편성 방식 고르기 →
+//   전체 자동: ① 명단 ② 성적 ③ 새 학급 설정·학급 고정 ④ 학급별 배포 파일
+//   보정(G2A): ① 기초 반편성 엑셀(또는 명단만 먼저) ② 새 학급(기초 배정안에서, 읽기 전용)·학급 고정 ③ 학급별 배포 파일
 import { useMemo, useState } from 'preact/hooks';
-import { actions, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
+import { actions, selectors, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
-import { projectErrorLines } from '../state/teacherText.mjs';
+import { projectErrorLines, START_OVER_CONFIRM_TEXT, RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
 import { ROSTER_FIELDS, ROSTER_REQUIRED_FIELDS, ROSTER_FIELD_LABELS } from '../../core/importers/roster.mjs';
-import { Banner, ConfirmModal, FileButton, SecretField } from '../components/common.jsx';
+import { Banner, ConfirmModal, FileButton, SecretField, fmtDateTime } from '../components/common.jsx';
+import { ModeChooser } from '../components/ModeChooser.jsx';
+import { BasePlanImport } from '../components/BasePlanImport.jsx';
 
 const TABLE_ACCEPT = '.xlsx,.xls,.csv,.tsv,.txt';
 const PRIORITY_ROWS = [
@@ -33,7 +37,7 @@ function IssueList({ issues, max = 12 }) {
   );
 }
 
-function RosterSection({ state }) {
+function RosterSection({ state, title = '① 명단 가져오기', bare = false }) {
   const [paste, setPaste] = useState('');
   const [map, setMap] = useState(null);
   const [confirm, setConfirm] = useState(false);
@@ -44,11 +48,12 @@ function RosterSection({ state }) {
   const mapping = map ?? result?.mapping ?? {};
   const hasWork = !!state.collector && (state.collector.dashboard().submittedCount > 0 || state.planOrder.length > 0 || state.packs.length > 0);
   const onFile = async (files) => { setMap(null); await actions.importRosterInput(await readFileBytes(files[0]), { fileName: files[0].name }); };
-  const apply = () => { setConfirm(false); actions.applyRoster(); };
+  const apply = () => { setConfirm(false); actions.applyRoster({ mode: selectors.mode(state) }); };
+  const Wrap = bare ? 'div' : 'section';
 
   return (
-    <section class="panel" aria-labelledby="s1-roster">
-      <h2 id="s1-roster">① 명단 가져오기</h2>
+    <Wrap class={bare ? 'stack' : 'panel'} aria-labelledby={bare ? undefined : 's1-roster'}>
+      {bare ? null : <h2 id="s1-roster">{title}</h2>}
       <p class="muted">학년 전체 명단(엑셀 또는 CSV)을 고르거나, 엑셀에서 복사해 아래 칸에 붙여 넣으세요. 이름·성별·반·번호 열이 있어야 합니다. 전출 학생은 '제외' 열에 표시하면 편성에서 빠집니다.</p>
       <div class="stack" data-tour="s1-import-roster">
         <div class="row">
@@ -106,7 +111,7 @@ function RosterSection({ state }) {
           <p>되돌릴 수 없습니다. 필요하면 먼저 작업 파일을 저장해 주세요.</p>
         </ConfirmModal>
       ) : null}
-    </section>
+    </Wrap>
   );
 }
 
@@ -256,24 +261,100 @@ function FixedLostPanel({ pending, project, onDone }) {
   );
 }
 
+/**
+ * [F4] 남녀 수 조건(두 방식이 함께 쓰는 부품). 전체 자동 방식의 '새 학급 설정'과 보정 방식의 준비 화면이 같은 부품을 쓴다.
+ * 필수(범위를 꼭 지키기)로 두면 자동 보정도 이 범위를 어기지 않는다.
+ */
+function GenderRuleSettings({ project, disabled = false }) {
+  const ts = project.targetClassSettings;
+  const active = project.students.filter((s) => !s.excluded);
+  const n = active.length;
+  const males = active.filter((s) => s.gender === 'M').length;
+  const k = Math.max(1, ts.classIds.length);
+  const rule = ts.genderRule;
+  const defaultRule = () => ({ mode: 'hard', perClass: {
+    M: { min: Math.max(0, Math.floor(males / k) - 1), max: Math.ceil(males / k) + 1 },
+    F: { min: Math.max(0, Math.floor((n - males) / k) - 1), max: Math.ceil((n - males) / k) + 1 },
+  } });
+  const setRule = (g, key, v) => actions.setGenderRule({ ...rule, perClass: { ...rule.perClass, [g]: { ...rule.perClass[g], [key]: v } } });
+  return (
+    <>
+      <div class="seg" role="group" aria-label="남녀 수 조건">
+        <button type="button" class="seg-btn" aria-pressed={!rule} disabled={disabled} onClick={() => actions.setGenderRule(null)}>되도록 비슷하게(권장)</button>
+        <button type="button" class="seg-btn" aria-pressed={!!rule} disabled={disabled} onClick={() => { if (!rule) actions.setGenderRule(defaultRule()); }}>범위를 꼭 지키기(필수)</button>
+      </div>
+      {rule ? (
+        <div class="row">
+          <span>반마다 남학생</span>
+          <NumberCell value={rule.perClass.M.min} label="남학생 최소" disabled={disabled} onCommit={(v) => setRule('M', 'min', v)} /> <span>~</span>
+          <NumberCell value={rule.perClass.M.max} label="남학생 최대" disabled={disabled} onCommit={(v) => setRule('M', 'max', v)} /> <span>명, 여학생</span>
+          <NumberCell value={rule.perClass.F.min} label="여학생 최소" disabled={disabled} onCommit={(v) => setRule('F', 'min', v)} /> <span>~</span>
+          <NumberCell value={rule.perClass.F.max} label="여학생 최대" disabled={disabled} onCommit={(v) => setRule('F', 'max', v)} /> <span>명</span>
+        </div>
+      ) : <p class="small muted">남 {males}명 · 여 {n - males}명을 반마다 비슷하게 나눕니다.</p>}
+      {rule ? ['M', 'F'].filter((g) => rule.perClass[g].min > rule.perClass[g].max).map((g) => (
+        <p class="field-error" role="alert" key={g}>{g === 'M' ? '남학생' : '여학생'} 최소 인원({rule.perClass[g].min}명)이 최대 인원({rule.perClass[g].max}명)보다 많습니다. 최소가 최대보다 크지 않게 고쳐 주세요.</p>
+      )) : null}
+    </>
+  );
+}
+
+/** [F4] 보정 방식의 남녀 수 조건: 접어 두되, 필수 규칙이 있으면 펼쳐서 보여 준다. */
+function RepairGenderRule({ state }) {
+  const { project } = state;
+  const rule = project.targetClassSettings.genderRule;
+  const hard = rule?.mode === 'hard';
+  const running = state.run.status === 'running';
+  return (
+    <details class="panel panel--muted" open={hard} data-testid="repair-gender-rule">
+      <summary><strong>남녀 수 조건{hard ? ' — 범위를 꼭 지키기(필수)' : ''}</strong></summary>
+      <div class="stack">
+        <p class="small muted">필수로 두면 자동 보정과 직접 고치기 모두 이 범위를 어기지 않습니다. 반별 남녀 수를 얼마나 바꿔도 되는지는 수합 화면의 '보정 기준'에서 정합니다.</p>
+        <GenderRuleSettings project={project} disabled={running} />
+        {running ? <p class="small" role="note">{RUNNING_LOCK_TEXT}</p> : null}
+      </div>
+    </details>
+  );
+}
+
+/**
+ * [F4] 처음부터 새로 시작(두 방식이 함께 쓰는 부품). 접어 두고, 누르면 한 번 더 묻는다.
+ * 이 화면(브라우저)의 명단·제출·편성안을 지운다. 저장해 둔 작업 파일은 그대로다.
+ */
+function StartOverSection({ state }) {
+  const [asking, setAsking] = useState(false);
+  const running = state.run.status === 'running';
+  if (!state.project && !state.planOrder.length) return null;
+  return (
+    <details class="panel panel--muted" data-testid="start-over">
+      <summary><strong>처음부터 새로 시작</strong></summary>
+      <div class="stack">
+        <p class="small muted">다른 편성 방식으로 하거나 명단부터 다시 가져오려면 처음부터 새로 시작합니다. 지우기 전에 위쪽 메뉴에서 작업 파일로 저장해 두면 나중에 다시 열 수 있습니다.</p>
+        <div class="row">
+          <button type="button" class="btn btn--danger" disabled={running} onClick={() => setAsking(true)}>처음부터 새로 시작</button>
+          {running ? <span class="small muted">{RUNNING_LOCK_TEXT}</span> : null}
+        </div>
+      </div>
+      {asking ? (
+        <ConfirmModal title="처음부터 새로 시작할까요?" confirmLabel="지우고 새로 시작" danger onConfirm={() => { setAsking(false); actions.startOver(); }} onCancel={() => setAsking(false)}>
+          <p>{START_OVER_CONFIRM_TEXT}</p>
+        </ConfirmModal>
+      ) : null}
+    </details>
+  );
+}
+
 function ClassSettings({ state }) {
   const { project } = state;
   const [fixedLost, setFixedLost] = useState(null);
   const ts = project.targetClassSettings;
   const active = project.students.filter((s) => !s.excluded);
   const n = active.length;
-  const males = active.filter((s) => s.gender === 'M').length;
   const k = ts.classIds.length;
   const sumMin = ts.classes.reduce((a, c) => a + c.minSize, 0);
   const sumMax = ts.classes.reduce((a, c) => a + c.maxSize, 0);
-  const rule = ts.genderRule;
   const pr = project.balanceSettings?.priorities ?? {};
   const acad = project.academicSettings?.enabled === true;
-  const defaultRule = () => ({ mode: 'hard', perClass: {
-    M: { min: Math.max(0, Math.floor(males / k) - 1), max: Math.ceil(males / k) + 1 },
-    F: { min: Math.max(0, Math.floor((n - males) / k) - 1), max: Math.ceil((n - males) / k) + 1 },
-  } });
-  const setRule = (g, key, v) => actions.setGenderRule({ ...rule, perClass: { ...rule.perClass, [g]: { ...rule.perClass[g], [key]: v } } });
 
   return (
     <section class="panel" aria-labelledby="s1-classes" data-tour="s1-class-settings">
@@ -311,22 +392,7 @@ function ClassSettings({ state }) {
 
       <div class="subblock">
         <h3>남녀 수</h3>
-        <div class="seg" role="group" aria-label="남녀 수 조건">
-          <button type="button" class="seg-btn" aria-pressed={!rule} onClick={() => actions.setGenderRule(null)}>되도록 비슷하게(권장)</button>
-          <button type="button" class="seg-btn" aria-pressed={!!rule} onClick={() => { if (!rule) actions.setGenderRule(defaultRule()); }}>범위를 꼭 지키기(필수)</button>
-        </div>
-        {rule ? (
-          <div class="row">
-            <span>반마다 남학생</span>
-            <NumberCell value={rule.perClass.M.min} label="남학생 최소" onCommit={(v) => setRule('M', 'min', v)} /> <span>~</span>
-            <NumberCell value={rule.perClass.M.max} label="남학생 최대" onCommit={(v) => setRule('M', 'max', v)} /> <span>명, 여학생</span>
-            <NumberCell value={rule.perClass.F.min} label="여학생 최소" onCommit={(v) => setRule('F', 'min', v)} /> <span>~</span>
-            <NumberCell value={rule.perClass.F.max} label="여학생 최대" onCommit={(v) => setRule('F', 'max', v)} /> <span>명</span>
-          </div>
-        ) : <p class="small muted">남 {males}명 · 여 {n - males}명을 반마다 비슷하게 나눕니다.</p>}
-        {rule ? ['M', 'F'].filter((g) => rule.perClass[g].min > rule.perClass[g].max).map((g) => (
-          <p class="field-error" role="alert" key={g}>{g === 'M' ? '남학생' : '여학생'} 최소 인원({rule.perClass[g].min}명)이 최대 인원({rule.perClass[g].max}명)보다 많습니다. 최소가 최대보다 크지 않게 고쳐 주세요.</p>
-        )) : null}
+        <GenderRuleSettings project={project} />
       </div>
 
       <div class="subblock">
@@ -393,13 +459,13 @@ function FixedSection({ state }) {
   );
 }
 
-function DistributeSection({ state }) {
+function DistributeSection({ state, no = '④' }) {
   const { project, keyMode, classKeys, commonKey, packs } = state;
   const blocked = state.projectErrors.length > 0;
   const keysOk = keyMode === 'common' ? commonKey.length >= MIN_PASSWORD_LENGTH : project.currentClasses.every((c) => (classKeys[c.currentClassId] ?? '').length >= MIN_PASSWORD_LENGTH);
   return (
     <section class="panel" aria-labelledby="s1-dist">
-      <h2 id="s1-dist">④ 학급별 배포 파일 만들기</h2>
+      <h2 id="s1-dist">{no} 학급별 배포 파일 만들기</h2>
       <p class="muted">담임 선생님마다 자기 반 파일 하나를 드립니다. 파일은 비밀번호로 잠기고, 다른 반 학생은 이름·반·번호만 들어 있습니다. 비밀번호는 파일과 다른 길(전화·메신저)로 알려 주세요.</p>
       <div class="seg" role="group" aria-label="비밀번호 방식">
         <button type="button" class="seg-btn" aria-pressed={keyMode === 'perClass'} onClick={() => actions.setKeyMode('perClass')}>반마다 다른 비밀번호(권장)</button>
@@ -435,14 +501,114 @@ function DistributeSection({ state }) {
   );
 }
 
+/** [G2A] 보정 방식: 새 학급은 기초 배정안의 반 이름·인원을 그대로 쓴다(읽기 전용). 필수 정원 = 기초 인원 ± 2명. */
+function RepairClassTable({ project }) {
+  const info = useMemo(() => {
+    const base = project.baseAssignment?.assignment ?? {};
+    const byId = new Map(project.students.map((s) => [s.studentId, s]));
+    return project.targetClassSettings.classes.map((c) => {
+      const ids = Object.keys(base).filter((id) => base[id] === c.classId);
+      const m = ids.filter((id) => byId.get(id)?.gender === 'M').length;
+      return { ...c, n: ids.length, m, f: ids.length - m };
+    });
+  }, [project]);
+  return (
+    <div class="stack" data-tour="s1-class-settings">
+      <h3>새 학급(기초 배정안에서)</h3>
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">기초 배정안의 새 학급별 인원과 정원</caption>
+          <thead><tr><th scope="col">새 반</th><th scope="col" class="num">기초 인원</th><th scope="col" class="num">남</th><th scope="col" class="num">여</th><th scope="col" class="num">꼭 지킬 정원</th></tr></thead>
+          <tbody>{info.map((c) => <tr key={c.classId}><th scope="row">{c.name}</th><td class="num">{c.n}명</td><td class="num">{c.m}</td><td class="num">{c.f}</td><td class="num">{c.minSize}~{c.maxSize}명</td></tr>)}</tbody>
+        </table>
+      </div>
+      <p class="small muted">반 이름과 인원은 기초 반편성안 그대로입니다. 직접 고칠 때도 반마다 기초 인원 ±2명 안에서만 바꿀 수 있습니다(꼭 지킬 정원). 자동 보정이 지킬 인원 기준은 수합 화면의 '보정 기준'에서 정합니다.</p>
+    </div>
+  );
+}
+
+/** [G2A] 보정 방식의 ① 기초 반편성안 */
+function BasePlanSection({ state }) {
+  const { project } = state;
+  const base = project?.baseAssignment;
+  const L = lookupsOf(project);
+  return (
+    <section class="panel" aria-labelledby="s1-base">
+      <h2 id="s1-base">① 기초 반편성 엑셀 가져오기</h2>
+      {base ? (
+        <>
+          <p>기초 배정안: <strong>{base.sourceLabel || '이름 없는 파일'}</strong> · {fmtDateTime(base.importedAt)}에 가져옴. 이 원본은 자동 보정·직접 고치기·확정으로 바뀌지 않습니다.</p>
+          <RepairClassTable project={project} />
+          <details class="panel panel--muted">
+            <summary><strong>기초 배정안 다시 가져오기</strong></summary>
+            <BasePlanImport state={state} tour="s1-import-baseplan" names={L.studentFull} idPrefix="s1-bp" />
+          </details>
+        </>
+      ) : project ? (
+        <>
+          <p class="muted">명단을 먼저 가져왔습니다. 기초 반편성 엑셀은 지금 결합해도 되고, 배포·수합을 먼저 한 뒤 수합 화면에서 결합해도 됩니다. 결합해도 명단과 이미 받은 제출은 바뀌지 않습니다.</p>
+          <BasePlanImport state={state} tour="s1-import-baseplan" names={L.studentFull} idPrefix="s1-bp" />
+        </>
+      ) : (
+        <>
+          <p class="muted">평가 담당자가 만든 기초 반편성 엑셀(이름·성별·현재 반·번호·석차 또는 성적·배정 반)을 고르거나 붙여 넣으세요. 한 시트에 '배정 반' 열이 있는 양식과 배정 반마다 시트가 있는 양식 모두 읽습니다. 이 파일 하나로 명단과 새 학급, 기초 배정안이 함께 만들어집니다.</p>
+          <BasePlanImport state={state} tour="s1-import-baseplan" idPrefix="s1-bp" />
+          <details class="panel panel--muted">
+            <summary><strong>기초 반편성안이 아직 없어요 — 명단만 먼저 가져오기</strong></summary>
+            <p class="small muted">명단으로 먼저 배포·수합을 진행하고, 기초 반편성안은 나중에(준비 화면 또는 수합 화면에서) 결합합니다. 이미 받은 제출은 그대로 쓸 수 있습니다.</p>
+            <RosterSection state={state} bare />
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+function RepairSetup({ state }) {
+  const { project } = state;
+  return (
+    <>
+      {project ? <RosterSummary project={project} /> : (
+        <div class="empty" data-tour="s1-roster-summary">
+          <strong>아직 명단이 없습니다.</strong>
+          <span>아래 ①에서 기초 반편성 엑셀을 가져오면, 여기에 현재 반별 인원과 남녀 수가 정리됩니다.</span>
+        </div>
+      )}
+      <BasePlanSection state={state} />
+      {project ? (
+        <>
+          <RepairGenderRule state={state} />
+          {project.baseAssignment ? <FixedSection state={state} /> : null}
+          <DistributeSection state={state} no={project.baseAssignment ? '③' : '②'} />
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function S1Setup({ state }) {
   const { project } = state;
+  const mode = selectors.mode(state);
+  if (mode === 'repair') {
+    return (
+      <div class="page">
+        <div class="page-head">
+          <h1>준비</h1>
+          <p>기초 반편성 엑셀을 가져와 명단과 새 학급을 만들고, 담임 선생님께 드릴 반별 파일을 만듭니다.</p>
+        </div>
+        <ModeChooser state={state} />
+        <RepairSetup state={state} />
+        <StartOverSection state={state} />
+      </div>
+    );
+  }
   return (
     <div class="page">
       <div class="page-head">
         <h1>준비</h1>
         <p>명단을 불러오고, 새 학급 수와 정원을 정한 뒤, 담임 선생님께 드릴 반별 파일을 만듭니다.</p>
       </div>
+      <ModeChooser state={state} />
       {project ? <RosterSummary project={project} /> : (
         <div class="empty" data-tour="s1-roster-summary">
           <strong>아직 명단이 없습니다.</strong>
@@ -460,6 +626,7 @@ export function S1Setup({ state }) {
           <DistributeSection state={state} />
         </>
       ) : null}
+      <StartOverSection state={state} />
     </div>
   );
 }

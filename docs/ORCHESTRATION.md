@@ -112,3 +112,33 @@
   - `GPT-6.3 Astra Medium` 1·2차 검수(결함 3건 수정 + 1건 이관) 및 `Gemini 4 Neon High` 1·2차 교차 검수(결함 5건·경미 4건 `Fable 5.2` 수정 + 2라운드 신규 결함 1건 `preview.mjs` `relationKey(|)` 파싱 수정 및 회귀 테스트 추가).
   - 총괄 최종 직접 실행 확인: 단위 테스트 **216/216 통과**, `vite build` **통과**, 실제 Chrome Playwright E2E **14/14 시나리오 · 확인 208개 통과** (외부 요청 0건 · 콘솔 오류 0건 · 미처리 예외 0건).
   - 미검증(현장 시험 필요): 실제 학교 교내망(와이파이·업무망)에서 교사 노트북 2~6대 간 WebRTC 수동/QR 연결 시험(S6 화면에 전자칠판 임시 대안 배너 정직 표시 유지).
+
+---
+
+## 6. Gate 2A — 이원화 편성 모드 (기존 반편성안 보정 + 전체 자동 반편성) · 2026-12-16 시작
+
+- **총괄**: Claude Fable 5.2 (이 PC의 저장소 경로는 `C:\Users\JWK\projects\class-assignment`. 위 절들의 `C:\Users\USER\...`는 다른 PC 경로)
+- **워커(교사 지정)**: `Claude Opus 5.5 High`(`claudeAgent / claude-opus-5-5`, `effort: high`), `GPT-6.3 Astra High`(`codex / gpt-6.3-astra`, `reasoningEffort: high`)
+- **단일 기준 설계**: `docs/gate2a/00_design_dual_mode.md` · 작업 브랜치 `feat/repair-mode`(커밋·푸시는 교사 요청 시에만)
+- **실행 방식**: T3 `delegate_task`(단계마다 총괄이 직접 재실행·검수). `universal-orchestrator` 워크플로우를 쓰지 않은 이유: 이 PC에는 이 저장소가 T3 프로젝트로 등록돼 있지 않고(등록은 교사 설정 변경이라 임의로 하지 않음), 뒤 단계 명세가 앞 단계 실제 산출물 확인에 달려 있어 단계 사이 총괄 검수가 필요함.
+
+| 단계 | 워커 | 명세 | 보고 | 상태 |
+|---|---|---|---|---|
+| 1-가 보정 엔진·독립 비교 검증기 | Astra 6.3 High | `docs/specs/gate2a-w1-repair-engine.md` | `docs/reports/g2a-w1-repair-engine.md` | 구현 → R1 검수(중요 6·경미 2) → F1 수정 완료(총괄 재실행 통과) |
+| 1-나 기초 배정 가져오기·스키마·내보내기 | Opus 5.5 High | `docs/specs/gate2a-w2-baseplan-io.md` | `docs/reports/g2a-w2-baseplan-io.md` | 구현 → R2 검수(치명 2·중요 5·경미 2) → F2 수정 완료(총괄 재실행 통과) |
+| 2 화면·상태 통합(S1·S3·S4·S5·S9) | Opus 5.5 High | `docs/specs/gate2a-w3-ui-store.md`, `gate2a-f3-ui-followup.md` | `docs/reports/g2a-w3-ui-store.md`, `g2a-f3-ui-followup.md` | 구현 → F3 보완 완료(총괄 재실행 통과) |
+| 3 튜토리얼·E2E | 튜토리얼=Opus, E2E=Astra | `docs/specs/gate2a-w4-tutorial.md`, `gate2a-w4-e2e.md` | `docs/reports/g2a-w4-tutorial.md`, `g2a-w4-e2e.md` | 완료(단위 355건, E2E `full_flow` 14/14·`repair_flow` 전부·`tutorial_repair` 7/7, 총괄 재실행) |
+| 4 교차 검수 + 수정 | R1 엔진=Opus, R2 가져오기=Astra, R3 엔진 재검증=Opus, R4 화면·상태=Astra, R5 전체 교차=제미나이 네온 / F4 화면·상태 수정=Opus, F5 엔진 수정=총괄 | `docs/specs/gate2a-r*.md`, `gate2a-f4-final-fix.md` | `docs/reports/g2a-review-*.md`, `g2a-f4-final-fix.md` | 완료. R3(중요 1·경미 1)·R5 경미 1 → 총괄이 직접 수정(F5), R4(치명 1·중요 6·경미 1)·R5(중요 5·경미 4) → F4 수정. 총괄 최종 재실행: 단위 372/372, 빌드, E2E `full_flow` 14/14·`repair_flow` 8/8·`tutorial_repair` 7/7 |
+
+### Gate 2A 결정 로그
+- **D-010 (2026-12-16)**: 편성 방식을 `assignmentMode: 'repair' | 'full'` 한 필드로 나누고, 담임 입력·수합·편집·협의회·확정·출력은 한 코드로 쓴다. 옛 자료(필드 없음)는 `'full'`.
+- **D-011**: 기초 배정안은 `project.baseAssignment`(내용 지문 포함, 불변)로 보존한다. 보정안은 기존 `PlanVersion`으로 만든다. 현황판은 언제나 `compareToBase(기초, 현재 편성안)`을 독립 검증기로 다시 계산해 그린다.
+- **D-012**: 보정 모드는 가중치 합산 점수를 쓰지 않는다. 사전식 목적(달라진 학생 수 → 새 문제 → 균형 변화)과 교사가 보는 보정 기준(인원·남녀 수·반 평균 허용 폭, 추가 이동 한도)만 쓴다. 상태는 `NO_CHANGE_NEEDED / REPAIRED / INFEASIBLE / BLOCKED_BY_CRITERIA / UNKNOWN / NOT_READY`.
+- **D-013**: 보정 모드에서는 학급 번호 대칭 처리를 쓰지 않는다(달라진 학생 수는 학급 번호를 그대로 두고 센다).
+- **D-014**: 최소 이동은 HiGHS 최적 증명 또는 전수 탐색이 있을 때만 "증명됨"으로 표시한다.
+- **D-015 (설계 개정 1)**: 반 정원(필수)은 기초 인원 ± 2명으로 고정하고(`REPAIR_CAPACITY_SLACK`), 교사가 고르는 "반 인원 허용 폭"은 보정 기준으로만 쓴다. 반 평균 제한을 끄는 것은 `limitAcademic: false`로만 표현한다(`academicTolerance: null`은 "자동 값"이라는 뜻 하나만 가진다).
+- **D-016 (설계 개정 2)**: 실제 남녀 수 허용 폭 = `max(genderTolerance, sizeTolerance)`. 성적 변화량은 "기초 반 평균에서 벗어난 양"으로 잰다. R1(엔진, 중요 6·경미 2)·R2(가져오기, 치명 2·중요 5·경미 2) 결함은 F1(Astra)·F2(Opus) 수정 라운드로 보냈다(`docs/specs/gate2a-f1-engine-fix.md`, `gate2a-f2-baseplan-fix.md`).
+- **D-017**: 보정 방식의 "지도 부담 집중"은 고르게 나눴을 때보다 많은 반만 센다(W3 워커가 찾은 core 결함을 총괄이 직접 고침: `repairCheck.mjs`, `repair/model.mjs`, `repair/highs.mjs`, 시험 기대값 1곳).
+- **D-018**: 머리글에 "← 처음 화면" 단추(`btn-go-home`)를 둔다(교사 요청, 역할을 고른 뒤에만 보이고 입력은 지워지지 않는다). 다른 창에서 하다 만 작업(`refs/backup/home-button-wip-20261216`)은 쓰지 않고 총괄이 다시 넣었다.
+- **D-019 (최종 검수 반영)**: 편성안마다 만들 때의 입력 지문(기초 배정안 `baseHash`, 보정 기준 `settingsHash`)을 남기고, 지금 자료와 다르면 그 안은 검증·확정·내보내기를 모두 막는다(화면과 파일 생성 양쪽). 계산 중에는 방식·기초 배정안·보정 기준을 바꿀 수 없고, 늦게 온 결과는 입력이 달라졌으면 버린다. 워커 공통 규칙에 "git stash·브랜치 전환·checkout 금지, 빌드는 자기 출력 폴더"를 넣었다.
+- **D-020 (F5, 총괄 직접 수정)**: HiGHS 풀이는 세 단계 모두 돌려받은 배정으로 목적값을 다시 계산해 보고값과 같을 때만 최적으로 받아들인다(동률 단계가 시작 해를 그대로 돌려주며 "최적"이라 하던 거짓 `tieBreakProven` 방지, 어긋나면 시작 해 없이 다시 풀기). 2단계의 해소 건수·순위는 켜 둔 종류의 문제만 세고, `stages.soft.skipped`는 모두 `{ code }` 꼴(`TIME_LIMIT`·`BUDGET`·`NO_SAFE_EXCHANGE`·`DISABLED`). 회귀 시험 2건(`repair_engine.test.mjs`), R3 독립 대조 스크립트 재실행에서 거짓 증명 0건.

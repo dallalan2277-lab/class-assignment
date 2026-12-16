@@ -3,7 +3,7 @@
 // 순수 ESM: 브라우저·Node 공통.
 // Gate 0 PoC 이관 + [G1 추가] participantStatsLevel('sizeGender' 기본 | 'full'), 성적 미사용(academicSettings.enabled=false) 시
 // 성적 집계 완전 제외, 제외 학생 미출력, 금지 키 deviationCard·optionalRuleSlots 추가, 새 번호 동명이인 정렬 고정.
-import { summarizeGrades, RELATION_TYPES, isAcademicEnabled, activeStudents, PARTICIPANT_STATS_LEVELS, DEFAULT_PARTICIPANT_STATS_LEVEL } from '../schema/schema.mjs';
+import { summarizeGrades, RELATION_TYPES, isAcademicEnabled, activeStudents, PARTICIPANT_STATS_LEVELS, DEFAULT_PARTICIPANT_STATS_LEVEL, baseAssignmentHash } from '../schema/schema.mjs';
 
 /**
  * hostState = { project, snapshot, plan:{ planId, version, assignment:{studentId:newClassId} } }
@@ -169,19 +169,57 @@ export function publicExcelRows(hostState) {
 
 export const TEACHER_EXCEL_SENSITIVE_OPTIONS = Object.freeze(['schoolLifeGrade', 'score']);
 
-/** 교사용 엑셀: 기본은 민감정보 없음. 학교가 승인한 항목만 approvedSensitiveFields 로 추가. */
+/**
+ * [G2A] 기초 배정안(바뀌지 않는 원본)이 있으면 돌려준다(없으면 null). 내용 지문이 맞지 않으면 내보내지 않도록 던진다.
+ */
+export function baseAssignmentOf(hostState) {
+  const ba = hostState?.project?.baseAssignment;
+  if (!ba) return null;
+  if (!ba.assignment || ba.contentHash !== baseAssignmentHash(ba.assignment)) {
+    const e = new Error('기초 배정안 원본이 바뀌었습니다(내용 지문이 맞지 않음). 기초 반편성 엑셀을 다시 가져와 주세요.'); e.code = 'BASE_ASSIGNMENT_TAMPERED'; throw e;
+  }
+  return ba;
+}
+
+/** 교사용 엑셀: 기본은 민감정보 없음. 학교가 승인한 항목만 approvedSensitiveFields 로 추가.
+ *  [G2A] 기초 배정안이 있을 때만 baseClassId(기초 배정 반)·changed(기초 배정과 다르면 true) 열을 더한다. */
 export function teacherExcelRows(hostState, { approvedSensitiveFields = [] } = {}) {
   for (const f of approvedSensitiveFields) if (!TEACHER_EXCEL_SENSITIVE_OPTIONS.includes(f)) throw new Error(`승인 목록에 없는 항목: ${f}`);
   if (approvedSensitiveFields.includes('score') && !isAcademicEnabled(hostState.project)) {
     const e = new Error('성적을 쓰지 않는 편성이라 성적 열을 넣을 수 없습니다.'); e.code = 'ACADEMIC_DISABLED'; throw e;
   }
   const grades = gradeMap(hostState.snapshot);
+  const base = baseAssignmentOf(hostState);
   return numbered(hostState).map(({ s, newClassId, newNumber }) => {
     const row = { newClassId, newNumber, name: s.name, gender: s.gender, currentClassId: s.currentClassId, currentNumber: s.currentNumber };
+    if (base) {
+      row.baseClassId = base.assignment[s.studentId] ?? null;
+      row.changed = row.baseClassId !== newClassId;
+    }
     if (approvedSensitiveFields.includes('schoolLifeGrade')) row.schoolLifeGrade = grades.get(s.studentId);
     if (approvedSensitiveFields.includes('score')) row.score = s.score;
     return row;
   });
+}
+
+/**
+ * [G2A] '변경 내역' 줄: 기초 배정과 최종 반이 다른 학생만(교사용 줄 순서 = 최종 반·새 번호 순).
+ * 반·번호·이름·기초 배정 반·최종 반은 편성안과 원본에서 다시 계산하고, 근거 문장만 호출하는 쪽이 넘긴다
+ * (changeRows: [{studentId, reason}] 또는 {studentId: reason}; 없으면 빈 칸).
+ */
+export function changeListRows(hostState, { changeRows = null } = {}) {
+  const base = baseAssignmentOf(hostState);
+  if (!base) { const e = new Error('기초 배정안이 없어 변경 내역을 만들 수 없습니다.'); e.code = 'NO_BASE_ASSIGNMENT'; throw e; }
+  const reasons = new Map();
+  if (Array.isArray(changeRows)) for (const r of changeRows) { if (r?.studentId) reasons.set(r.studentId, r.reason ?? ''); }
+  else if (changeRows && typeof changeRows === 'object') for (const [id, v] of Object.entries(changeRows)) reasons.set(id, typeof v === 'string' ? v : (v?.reason ?? ''));
+  const out = [];
+  for (const { s, newClassId } of numbered(hostState)) {
+    const baseClassId = base.assignment[s.studentId] ?? null;
+    if (baseClassId === newClassId) continue;
+    out.push({ currentClassId: s.currentClassId, currentNumber: s.currentNumber, name: s.name, baseClassId, newClassId, reason: String(reasons.get(s.studentId) ?? '') });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +236,9 @@ export const SENSITIVE_KEYS = Object.freeze([
 /** 학급 단위라도 공개 화면(전자칠판·게시용)에는 내지 않는 등급·성적 집계 항목. */
 export const AGGREGATE_SENSITIVE_KEYS = Object.freeze(['gradeCounts', 'positiveCount', 'negativeCount', 'P', 'N', 'scoreAvg', 'scoreValidCount', 'scoreMissing', 'constraintSummary']);
 
+/** [G2A] 기초 배정안과 그 비교 열: 교사용 내보내기(teacherExcel·teacherChangeList) 말고는 어디에도 나오면 안 된다. */
+export const BASE_PLAN_KEYS = Object.freeze(['baseAssignment', 'baseClassId', 'changed', 'repairSettings', 'contentHash']);
+
 const STUDENT_KEYS = ['studentId', 'name', 'gender', 'currentClassId', 'currentNumber'];
 const STATS_KEYS = ['total', 'male', 'female', 'gradeCounts', 'positiveCount', 'negativeCount', 'P', 'N', 'scoreAvg', 'scoreValidCount', 'scoreMissing'];
 
@@ -205,22 +246,28 @@ export const LEAK_PROFILES = Object.freeze({
   participant: {
     allowedKeys: ['kind', 'planId', 'planVersion', 'classIds', 'students', 'assignment', 'classStats', 'constraintSummary', 'mustViolationCount', 'preferSatisfiedCount', 'preferTotalCount', ...STUDENT_KEYS, ...STATS_KEYS],
     dynamicContainers: ['assignment', 'classStats', 'gradeCounts'],
-    forbiddenKeys: SENSITIVE_KEYS,
+    forbiddenKeys: [...SENSITIVE_KEYS, ...BASE_PLAN_KEYS],
   },
   board: {
     allowedKeys: ['kind', 'level', 'planVersion', 'classes', 'classId', 'total', 'male', 'female', 'students', 'name', 'lastChange', 'changedClassIds'],
     dynamicContainers: [],
-    forbiddenKeys: [...SENSITIVE_KEYS, ...AGGREGATE_SENSITIVE_KEYS],
+    forbiddenKeys: [...SENSITIVE_KEYS, ...AGGREGATE_SENSITIVE_KEYS, ...BASE_PLAN_KEYS],
   },
   publicExcel: {
     allowedKeys: ['newClassId', 'newNumber', 'name'],
     dynamicContainers: [],
-    forbiddenKeys: [...SENSITIVE_KEYS, ...AGGREGATE_SENSITIVE_KEYS, 'gender', 'currentClassId', 'currentNumber', 'studentId'],
+    forbiddenKeys: [...SENSITIVE_KEYS, ...AGGREGATE_SENSITIVE_KEYS, ...BASE_PLAN_KEYS, 'gender', 'currentClassId', 'currentNumber', 'studentId'],
   },
   teacherExcel: {
-    allowedKeys: ['newClassId', 'newNumber', 'name', 'gender', 'currentClassId', 'currentNumber'],
+    allowedKeys: ['newClassId', 'newNumber', 'name', 'gender', 'currentClassId', 'currentNumber', 'baseClassId', 'changed'],
     dynamicContainers: [],
-    forbiddenKeys: [...SENSITIVE_KEYS, ...AGGREGATE_SENSITIVE_KEYS],
+    forbiddenKeys: [...SENSITIVE_KEYS, ...AGGREGATE_SENSITIVE_KEYS, 'baseAssignment', 'repairSettings', 'contentHash'],
+  },
+  // [G2A] '변경 내역'(교사용 둘째 시트·별도 CSV). 근거 문장(reason)은 호출하는 쪽이 검증기 결과로 만든 글이다.
+  teacherChangeList: {
+    allowedKeys: ['currentClassId', 'currentNumber', 'name', 'baseClassId', 'newClassId', 'reason'],
+    dynamicContainers: [],
+    forbiddenKeys: [...SENSITIVE_KEYS.filter((k) => k !== 'reason'), ...AGGREGATE_SENSITIVE_KEYS, 'baseAssignment', 'repairSettings', 'contentHash', 'studentId'],
   },
 });
 

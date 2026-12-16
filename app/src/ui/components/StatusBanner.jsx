@@ -5,13 +5,13 @@
 //   FallbackBanner : 다른 기기 실시간 열람이 아직 안 되는 학교망에서의 정직한 안내
 // 오류 문장은 계산 쪽의 message 를 그대로 쓰지 않고 teacherText.mjs 가 학생·반 이름으로 새로 만든다(내부 키·ID 노출 금지).
 import { fmtTime } from './common.jsx';
-import { preflightIssueLines, blockedRunText, solverConflictText, GENERIC_RUN_ERROR_TEXT } from '../state/teacherText.mjs';
+import { preflightIssueLines, blockedRunText, solverConflictText, GENERIC_RUN_ERROR_TEXT, RUN_INPUT_CHANGED_TEXT, RUN_RESULT_OUTDATED_TEXT, incompatiblePlanText } from '../state/teacherText.mjs';
 
 function Sentence({ kind, children, extra }) {
   return <div class={`banner banner--${kind}`} role="status" data-tour="s3-status-banner"><p class="banner-title">{children}</p>{extra}</div>;
 }
 
-export function OneClickStatus({ dash, run, classLabel, studentName, targetName, onRetryLonger }) {
+export function OneClickStatus({ dash, run, classLabel, studentName, targetName, onRetryLonger, readyText }) {
   const names = { student: studentName, cls: targetName ?? ((id) => id) };
   const blockers = dash?.blockers ?? [];
   const out = [];
@@ -39,6 +39,9 @@ export function OneClickStatus({ dash, run, classLabel, studentName, targetName,
   }
   if (st === 'error') return <Sentence kind="error">{GENERIC_RUN_ERROR_TEXT}</Sentence>;
   if (st === 'cancelled') return <Sentence kind="neutral">편성을 취소했습니다. 만들어 둔 안은 그대로입니다.</Sentence>;
+  // [F4] 계산하는 동안 자료가 바뀌어 결과를 버렸거나, 끝난 결과가 지금 자료와 맞지 않을 때
+  if (st === 'discarded') return <Sentence kind="warn">{RUN_INPUT_CHANGED_TEXT.full}</Sentence>;
+  if (st === 'outdated') return <Sentence kind="warn">{RUN_RESULT_OUTDATED_TEXT.full}</Sentence>;
   if (st === 'done') {
     const d = run.diagnosis ?? {};
     if (run.resultStatus === 'NOT_READY') {
@@ -78,7 +81,10 @@ export function OneClickStatus({ dash, run, classLabel, studentName, targetName,
     if (run.resultStatus === 'OPTIMAL') return <Sentence kind="ok">조건을 모두 지키면서 더 균형 잡힌 안이 없음이 확인되었습니다.</Sentence>;
     if (run.resultStatus === 'FEASIBLE') return <Sentence kind="ok">조건을 모두 지킨 초안을 만들었습니다(가장 좋은 안이라는 증명은 아닙니다).</Sentence>;
   }
-  if (dash?.readyForOneClick) return <Sentence kind="info">모든 반이 제출했고 충돌도 정리되었습니다. 아래 [자동 반편성 생성]을 누르면 됩니다.</Sentence>;
+  if (dash?.readyForOneClick) {
+    if (readyText === false) return null; // [G2A] 보정 방식은 자기 문장을 따로 보여 준다
+    return <Sentence kind="info">{readyText ?? '모든 반이 제출했고 충돌도 정리되었습니다. 아래 [자동 반편성 생성]을 누르면 됩니다.'}</Sentence>;
+  }
   return null;
 }
 
@@ -91,13 +97,30 @@ export function StaleBanner({ ctx, classLabel, onGoCollect }) {
     else if (r.code === 'CONFLICT_RESOLUTION_CHANGED') reasons.push('관계 충돌 결정이 이 안을 만든 뒤 바뀌었습니다.');
     else reasons.push('입력 자료가 이 안을 만든 뒤 바뀌었습니다.');
   }
-  if (ctx.settingsChanged) reasons.push('학급 수·정원·성비·우선순위 같은 설정이 이 안을 만든 뒤 바뀌었습니다.');
+  if (ctx.incompatible) reasons.push('새 학급 구성이 이 안을 만든 뒤 바뀌었습니다. 이 안은 예전 학급 구성으로 만든 안입니다.');
+  if (ctx.baseStale) reasons.push('기초 배정안을 이 안을 만든 뒤 다시 가져왔습니다. 이 안은 예전 기초 배정안으로 만든 안입니다.');
+  if (ctx.settingsStale && !ctx.baseStale) reasons.push('보정 기준이 이 안을 만든 뒤 바뀌었습니다. 기준을 원래대로 되돌리거나 다시 보정해 주세요.');
+  else if (ctx.settingsChanged) reasons.push(ctx.baseStale ? '기초 배정안과 함께 새 학급 설정도 바뀌었습니다.' : '학급 수·정원·성비·우선순위·보정 기준 같은 설정이 이 안을 만든 뒤 바뀌었습니다.');
   return (
     <div class="banner banner--warn" role="alert">
-      <p class="banner-title">다시 검토가 필요합니다 — 이 편성안은 예전 자료로 만든 것입니다.</p>
+      <p class="banner-title">다시 검토가 필요합니다 — 이 편성안은 예전 자료로 만든 것입니다.{ctx.plan?.status === 'confirmed' ? ' 확정한 안이지만 다시 확인이 필요합니다.' : ''}</p>
       <ul>{reasons.map((t, i) => <li key={i}>{t}</li>)}</ul>
-      <p>이 안으로는 최종 확정할 수 없습니다. 수합 화면에서 다시 자동 편성해 주세요.</p>
+      <p>이 안으로는 최종 확정할 수 없습니다. 수합 화면에서 {ctx.meta?.mode === 'repair' ? '다시 보정해' : '다시 자동 편성해'} 주세요.</p>
       {onGoCollect ? <button type="button" class="btn" onClick={onGoCollect}>수합 화면으로 가기</button> : null}
+    </div>
+  );
+}
+
+/**
+ * [F4] 예전 학급 구성으로 만든 안: 내용을 그리지 않고(학생이 화면에서 조용히 빠지지 않게) 수합 화면으로만 안내한다.
+ * S4·S5·S6·S9 가 함께 쓴다.
+ */
+export function IncompatibleBanner({ ctx, onGoCollect }) {
+  if (!ctx?.incompatible) return null;
+  return (
+    <div class="banner banner--warn" role="alert" data-testid="plan-incompatible">
+      <p class="banner-title">{incompatiblePlanText(ctx.meta?.mode)}</p>
+      {onGoCollect ? <div class="row"><button type="button" class="btn btn--primary" onClick={onGoCollect}>수합 화면으로 가기</button></div> : null}
     </div>
   );
 }

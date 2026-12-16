@@ -15,10 +15,18 @@
 //     · 현재 1반 28명 중 26명 검토 완료 + 2명 미검토, 다른 반 108명은 4항목(ID·반·번호·이름)만.
 //     · 담임 PC 에는 프로젝트 원본이 없으므로 project 를 넣지 않는다(실제 흐름과 같게).
 
-import { FORMAT_VERSION, memberKey, relationKey } from '../../core/schema/schema.mjs';
-import { buildClassPackage, createDraftSubmission, addRelation, markSubmitted } from '../../core/collect/collector.mjs';
+//   보정(repair): { kind, track, synthetic:true, startScreen:'S1', project(assignmentMode:'repair' + baseAssignment), submissions[5], hints }
+//     · 가상 석차 1~136등 + 석차 순으로 5개 반에 고르게 나눈 가상의 기초 반편성안(평가 담당자가 만든 엑셀을 가져온 상태)
+//     · 5개 반 제출 완료, 관계 충돌 없음. 담임 입력으로 드러나는 문제는 조금만:
+//         필수 분리 2쌍이 같은 기초 반 · 필수 동반 1쌍이 다른 기초 반 · 되도록 떨어뜨리기 1쌍이 같은 기초 반
 
-export const TUTORIAL_TRACKS = Object.freeze(['coordinator', 'homeroom']);
+import {
+  FORMAT_VERSION, memberKey, relationKey, defaultRepairSettings, REPAIR_CAPACITY_SLACK,
+} from '../../core/schema/schema.mjs';
+import { buildClassPackage, createDraftSubmission, addRelation, markSubmitted } from '../../core/collect/collector.mjs';
+import { makeBaseAssignment, academicSettingsFor, RANK_SUBJECT } from '../../core/importers/basePlan.mjs';
+
+export const TUTORIAL_TRACKS = Object.freeze(['repair', 'coordinator', 'homeroom']);
 export const SANDBOX_KIND = 'TutorialSandbox';
 export const SANDBOX_STUDENT_ID_PREFIX = 'TUT-S';
 export const SANDBOX_NAME_PREFIX = '가상학생';
@@ -142,6 +150,8 @@ function buildProject(students) {
     optionalRuleSlots: [],
     academicSettings: { enabled: true, subjects: [...SUBJECTS], direction: 'higher_better', aggregate: 'mean_of_available', minSubjects: 3 },
     numberingRule: 'name_ko',
+    // 담당자(전체 자동) 가이드는 "전체 자동 반편성" 방식이다. 방식 선택 화면이 생겨도 기존 단계의 대상이 모두 보이게 분명히 적어 둔다.
+    assignmentMode: 'full',
   };
 }
 
@@ -245,6 +255,138 @@ function createCoordinatorSandbox() {
   };
 }
 
+// ---------------------------------------------------------------------------
+// 보정 트랙: 가상 석차 + 가상의 기초 반편성안
+// ---------------------------------------------------------------------------
+
+const REPAIR_SEED = 20261217;
+const BASE_SOURCE_LABEL = '가상_기초반편성안.xlsx';
+/** 기초 배정 반 이름(평가 담당자 엑셀에 적힌 이름이라고 가정). 내부 ID 는 N1..N5. */
+const BASE_CLASS_NAMES = Object.freeze(['1반', '2반', '3반', '4반', '5반']);
+
+/** 석차 r(1등부터) → 기초 반 번호(0부터). 1→1반 … 5→5반, 6→5반 … 10→1반 순서로 오가며 고르게 나눈다. */
+function serpentineClassIndex(rank, k) {
+  const pos = (rank - 1) % (2 * k);
+  return pos < k ? pos : 2 * k - 1 - pos;
+}
+
+/**
+ * 보정 트랙의 문제 설계. 기초 반 안에서 석차 순서로 몇 번째 학생인지(0부터)로 고른다 — 석차가 바뀌어도 같은 모양이 나온다.
+ * - 필수 분리 2쌍: 같은 기초 반(2반, 4반)에 함께 들어 있음 → 꼭 고쳐야 할 문제
+ * - 필수 동반 1쌍: 1반과 3반으로 갈라져 있음 → 꼭 고쳐야 할 문제
+ * - 되도록 떨어뜨리기 1쌍: 같은 기초 반(5반) → 되도록 풀 요청
+ * - 이미 지켜진 관계 몇 건: 담임 입력이 모두 문제는 아니라는 것을 보여 주기 위해
+ */
+const REPAIR_PLAN = Object.freeze({
+  mustSeparate: [
+    { members: [['N2', 3], ['N2', 17]] },
+    { members: [['N4', 6], ['N4', 21]] },
+  ],
+  mustTogether: [{ members: [['N1', 9], ['N3', 11]] }],
+  preferSeparate: [{ members: [['N5', 4], ['N5', 14]] }],
+  satisfied: [
+    { relationType: 'must_separate', members: [['N1', 2], ['N3', 5]] },
+    { relationType: 'prefer_together', members: [['N2', 8], ['N2', 20]] },
+    { relationType: 'prefer_separate', members: [['N4', 12], ['N5', 12]] },
+  ],
+});
+
+function createRepairSandbox() {
+  const { students, grades } = buildRoster();
+  const rng = makeRng(REPAIR_SEED);
+  const k = SANDBOX_TOTALS.targetClasses;
+  const classIds = Array.from({ length: k }, (_, i) => `N${i + 1}`);
+
+  // 가상 석차(1~136등, 겹침 없음). 학생마다 석차 하나만 성적 자리에 넣는다(설계 §3: subjects ['석차'], lower_better).
+  const ranks = rng.shuffle(students.map((_, i) => i + 1));
+  const rankOf = new Map();
+  students.forEach((s, i) => {
+    rankOf.set(s.studentId, ranks[i]);
+    s.scores = { [RANK_SUBJECT]: ranks[i] };
+  });
+
+  // 기초 반편성안: 석차 순으로 반을 오가며 고르게 나눈 것(가상)
+  const assignment = {};
+  for (const s of students) assignment[s.studentId] = classIds[serpentineClassIndex(rankOf.get(s.studentId), k)];
+  const members = new Map(classIds.map((c) => [c, []]));
+  for (const s of students) members.get(assignment[s.studentId]).push(s);
+  for (const list of members.values()) list.sort((a, b) => rankOf.get(a.studentId) - rankOf.get(b.studentId));
+  const at = ([classId, i]) => {
+    const s = members.get(classId)[i];
+    if (!s) throw new Error(`가상 기초 배정에 없는 자리: ${classId} ${i}`);
+    return s;
+  };
+  const idsOf = (pair) => pair.map((m) => at(m).studentId);
+
+  const project = buildProject(students);
+  project.projectId = 'tutorial-sandbox-repair';
+  project.academicSettings = academicSettingsFor('rank');
+  project.targetClassSettings = {
+    classIds,
+    classes: classIds.map((classId, i) => {
+      const n = members.get(classId).length;
+      return { classId, name: BASE_CLASS_NAMES[i], minSize: Math.max(0, n - REPAIR_CAPACITY_SLACK), maxSize: n + REPAIR_CAPACITY_SLACK };
+    }),
+    genderRule: null,
+  };
+  project.assignmentMode = 'repair';
+  project.baseAssignment = makeBaseAssignment(assignment, { sourceLabel: BASE_SOURCE_LABEL, importedAt: FIXED_TIME });
+  project.repairSettings = defaultRepairSettings();
+
+  // 담임 제출(5개 반 모두 제출 완료). 관계는 첫 학생의 현재 반 담임이 적은 것으로 둔다.
+  const drafts = new Map();
+  for (const c of project.currentClasses) {
+    const draft = createDraftSubmission(buildClassPackage(project, c.currentClassId), { now: FIXED_TIME });
+    for (const e of draft.evaluations) {
+      e.schoolLifeGrade = grades.get(e.studentId);
+      e.reviewed = true;
+    }
+    drafts.set(c.currentClassId, draft);
+  }
+  const add = (relationType, pair) => {
+    const ids = idsOf(pair);
+    addRelation(drafts.get(at(pair[0]).currentClassId), { relationType, studentIds: ids });
+    return ids;
+  };
+  const mustSeparate = REPAIR_PLAN.mustSeparate.map((r) => add('must_separate', r.members));
+  const mustTogether = REPAIR_PLAN.mustTogether.map((r) => add('must_together', r.members));
+  const preferSeparate = REPAIR_PLAN.preferSeparate.map((r) => add('prefer_separate', r.members));
+  for (const r of REPAIR_PLAN.satisfied) add(r.relationType, r.members);
+
+  const submissions = [];
+  for (const draft of drafts.values()) {
+    const done = markSubmitted(draft, { now: FIXED_TIME });
+    if (!done.ok) throw new Error('가상 제출물을 만들지 못했습니다(미검토 학생이 남아 있음).');
+    submissions.push(draft);
+  }
+
+  const describePair = (ids) => ids.map((id) => {
+    const s = students.find((x) => x.studentId === id);
+    const ci = classIds.indexOf(assignment[id]);
+    return { ...describeStudent(s), baseClassId: assignment[id], baseClassName: BASE_CLASS_NAMES[ci] };
+  });
+  return {
+    kind: SANDBOX_KIND,
+    formatVersion: FORMAT_VERSION,
+    track: 'repair',
+    synthetic: true,
+    label: '가상 학생 136명 · 기존 반편성안 보정 가이드용',
+    startScreen: 'S1',
+    screen: 'S1', // appStore.enterTutorialSandbox 가 읽는 이름
+    project,
+    submissions,
+    hints: {
+      totals: { ...SANDBOX_TOTALS },
+      baseClassSizes: Object.fromEntries(classIds.map((c) => [c, members.get(c).length])),
+      problems: {
+        mustSeparate: mustSeparate.map((ids) => ({ studentIds: ids, students: describePair(ids) })),
+        mustTogether: mustTogether.map((ids) => ({ studentIds: ids, students: describePair(ids) })),
+        preferSeparate: preferSeparate.map((ids) => ({ studentIds: ids, students: describePair(ids) })),
+      },
+    },
+  };
+}
+
 function createHomeroomSandbox() {
   const { students, grades } = buildRoster();
   // 담임에게 가는 것은 배포 패키지뿐이다. 프로젝트 원본(성별·성적 포함)은 이 함수 밖으로 나가지 않는다.
@@ -292,10 +434,11 @@ function createHomeroomSandbox() {
 /**
  * 가이드 체험용 샌드박스 자료를 만든다. 실제 작업 자료와 섞이지 않게 화면 쪽에서
  * enterTutorialSandbox(sandbox) / exitTutorialSandbox() 로 넣고 뺀다.
- * @param {'coordinator'|'homeroom'} track
+ * @param {'repair'|'coordinator'|'homeroom'} track
  */
 export function createTutorialSandbox(track = 'coordinator') {
+  if (track === 'repair') return createRepairSandbox();
   if (track === 'coordinator') return createCoordinatorSandbox();
   if (track === 'homeroom') return createHomeroomSandbox();
-  throw new Error(`알 수 없는 가이드 종류: ${track} (coordinator 또는 homeroom)`);
+  throw new Error(`알 수 없는 가이드 종류: ${track} (repair, coordinator, homeroom 중 하나)`);
 }

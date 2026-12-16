@@ -1,0 +1,13 @@
+# Gate 2A F1 보정 엔진 수정 결과
+- 변경 파일은 app/src/core/engine/repair/{index,model,search,highs,diagnosis}.mjs, src/core/validator/repairCheck.mjs, src/worker/engine.worker.mjs, test/unit/repair_engine.test.mjs, test/fixtures/repairScenarios.mjs와 docs/gate2a/01_repair_engine.md다. 설계 4.2 ③은 개정 2에 이미 반영돼 있었다.
+- 기준에 limitAcademic, defaults.limitAcademic, requested.genderTolerance, invalid를 추가했다. 평균 허용 폭 null은 자동값이며 해제는 limitAcademic이 false일 때만 적용한다. 허용 폭 0은 자동값이 양수일 때만 넓혀 본다. 인원과 남녀 수 허용 폭 중 큰 값을 남녀 수에 적용하며 필수 성비와 기초 인원 ±2명 정원은 유지한다.
+- 비교 결과에 perClass[].academicDrift, academicDrift, drift를 추가했다. JS·HiGHS·검증기가 반별 |새 성적 합 − 기초 평균 × 새 유효 인원|을 쓰며 성적 누락 반례에서 모두 60등과 62등을 교환했다.
+- 불가능 진단에 partial, baseViolations와 conflicts[]의 code, relationId, classId를 추가했다. 정원을 제외해도 불가능하면 반을 구분해 공용 diagnoseInfeasible을 재사용하고, 정원 관련·사전 검사·소규모 JS 진단은 조건을 하나씩 빼며 확인한다. 교사의 선택지만 제시한다.
+- 이동 수 증명 뒤 동률 계산은 남은 시간의 절반만 쓴다. minimality.tieBreakProven을 추가하고 2단계 시간 부족은 stages.soft.skipped에 { code: 'TIME_LIMIT' }로 남긴다. JS는 위반 인원 수를 줄이는 중간 이동도 탐색하며 HiGHS 미사용·실패 시 남은 시간을 쓴다.
+- Worker는 진행 중인 보정 요청에만 취소를 적용하고 종료 시 정리한다. r1_worker는 RESULT,RESULT였다. r1_edges 8a는 해제 시 2명, 8b는 인원 ±1명 가정과 적용 모두 1명, 8c는 필수 분리 3건과 반 고정 3건만 남았다.
+- 보정 단위 시험 26/26, 전체 326/326 통과. npm.cmd run build 성공. 압축 전 묶음 크기가 500kB를 넘는다는 경고가 있었다.
+- r1_hard 12개 자료의 오류 0건. 별도 10초 JS 단독 시험에서 300명·10반·위반 10건과 15건 각 2개 모두 보정 성공, 필수 이동 각각 13명과 17명으로 최소 증명은 없다. r1_softtime의 두 번째 자료 생성값에서 2단계는 각각 10명과 9명을 옮겼다.
+- repair_bench 기본 실행에서 초기 위반 3건·5건 순으로 136명 5반 287·226ms, 136명 6반 413·706ms, 300명 10반 328·500ms였다. 6건 모두 필수 이동 수 증명과 독립 검증을 통과했다.
+- 원본 r1_exhaustive 1~400에서 15개 자료의 상태·이동 등 비교 지적 96건과 동률 지적 44건, r1_soft 1~300에서 지적 12건이 있었다. 기존 계산은 인원 폭 1·남녀 폭 0인 26번에서 4명 이동을 요구했으나 개정 기준을 적용하면 전수 계산과 엔진 모두 3명이다.
+- 검수 파일을 수정하지 않고 메모리에서 독립 계산의 남녀 폭과 성적 변화량 두 식만 개정해 재실행했다. 전수 400건과 동률 불일치 0건, 2단계 191회 오류·누락 0건, 지도 부담 8,000건 일치. 원본 r1_compare 1,500건 오류 0건.
+- 남은 한계는 제한 시간 안에 원인을 좁히지 못하면 partial이 참인 넓은 목록이 나오며, 동기 계산 중의 취소는 단계 사이에서 반영된다는 점이다. 합성 자료만 사용했고 커밋·푸시는 하지 않았다.

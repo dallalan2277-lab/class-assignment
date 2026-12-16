@@ -33,7 +33,7 @@ export function S0Home({ state }) {
         <div class="role-grid">
           <button type="button" class="role-card" data-tour="s0-role-coordinator" onClick={() => actions.setRole('coordinator')}>
             <strong>반편성 담당자</strong>
-            <span>명단을 불러와 담임에게 나눠 주고, 제출을 모아 자동으로 반을 나눈 뒤 협의회를 열고 확정합니다.</span>
+            <span>기초 반편성 엑셀(또는 명단)을 불러와 담임에게 나눠 주고, 제출을 모아 기존 반편성안을 보정하거나 자동으로 반을 나눈 뒤 협의회를 열고 확정합니다.</span>
           </button>
           <button type="button" class="role-card" data-tour="s0-role-homeroom" onClick={() => actions.setRole('homeroom')}>
             <strong>담임 선생님</strong>
@@ -54,9 +54,13 @@ export function S0Home({ state }) {
         <section class="panel" aria-labelledby="s0-try">
           <h2 id="s0-try">가상 학생 136명으로 튜토리얼 체험</h2>
           <p class="muted">실제 학생 자료 없이 가짜 학생 136명으로 처음부터 끝까지 눌러 볼 수 있습니다. 체험을 끝내면 하던 작업은 그대로 돌아옵니다.</p>
+          <p class="muted">담당자 연습은 두 가지 편성 방식 가운데 하나를 고릅니다. 처음이라면 기초 반편성안을 그대로 두고 문제만 고치는 보정 연습을 권합니다.</p>
           <div class="row">
-            <button type="button" class="btn btn--primary" data-tour="btn-start-coordinator-tour" onClick={() => actions.requestTour('coordinator')}>담당자 흐름 체험하기</button>
-            <button type="button" class="btn" data-tour="btn-start-homeroom-tour" onClick={() => actions.requestTour('homeroom')}>담임 입력 체험하기</button>
+            <button type="button" class="btn btn--primary" data-tour="btn-start-repair-tour" onClick={() => actions.requestTour('repair')}>기존 반편성안 보정 연습 (추천)</button>
+          </div>
+          <div class="row">
+            <button type="button" class="btn" data-tour="btn-start-coordinator-tour" onClick={() => actions.requestTour('coordinator')}>전체 자동 반편성 연습</button>
+            <button type="button" class="btn" data-tour="btn-start-homeroom-tour" onClick={() => actions.requestTour('homeroom')}>담임 입력 연습</button>
           </div>
         </section>
 

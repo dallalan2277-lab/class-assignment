@@ -1,6 +1,7 @@
 // MetricsTable.jsx — 새 반별 지표 표. 양(+)·음(−)을 따로 보여 준다(둘을 뺀 순합은 화면에 내지 않는다).
 // 성적을 쓰지 않는 편성이면 성적 열을 숨기고 안내 한 줄만 보여 준다.
 import { fmtGrade, fmt1 } from './common.jsx';
+import { academicMeanLabel } from '../state/teacherText.mjs';
 
 const range = (list, pick) => {
   const vals = list.map(pick).filter((v) => typeof v === 'number' && Number.isFinite(v));
@@ -9,13 +10,18 @@ const range = (list, pick) => {
 
 /** 검증기 경고를 쉬운 문장으로(원문 대신 코드로 다시 쓴다). */
 export function warningText(w, className) {
-  if (w.code === 'EXTREME_CONCENTRATION') return `${className(w.classId)}에 ${fmtGrade(w.grade)} 학생이 ${w.count}명 몰려 있습니다(고르게 나누면 반마다 약 ${fmt1(w.expected)}명).`;
-  if (w.code === 'POS_NEG_COUNT_IMBALANCE') return `${className(w.classId)}의 ${w.key === 'pos' ? '양(+)' : '음(−)'} 등급 학생이 ${w.count}명으로 다른 반과 차이가 큽니다(고르게 나누면 약 ${fmt1(w.expected)}명).`;
+  // 검증기는 기대값보다 많은 쪽과 적은 쪽을 모두 경고한다. 적은 쪽을 '몰려 있다'고 쓰지 않는다.
+  const few = Number.isFinite(w.count) && Number.isFinite(w.expected) && w.count < w.expected;
+  if (w.code === 'EXTREME_CONCENTRATION') return few
+    ? `${className(w.classId)}에 ${fmtGrade(w.grade)} 학생이 ${w.count}명뿐입니다(고르게 나누면 반마다 약 ${fmt1(w.expected)}명).`
+    : `${className(w.classId)}에 ${fmtGrade(w.grade)} 학생이 ${w.count}명 몰려 있습니다(고르게 나누면 반마다 약 ${fmt1(w.expected)}명).`;
+  if (w.code === 'POS_NEG_COUNT_IMBALANCE') return `${className(w.classId)}의 ${w.key === 'pos' ? '양(+)' : '음(−)'} 등급 학생이 ${w.count}명으로 ${few ? '고르게 나눈 것보다 적습니다' : '다른 반과 차이가 큽니다'}(고르게 나누면 약 ${fmt1(w.expected)}명).`;
   if (w.code === 'NET_SUM_MASKS_IMBALANCE') return '합계만 보면 비슷해 보여도, 양(+)·음(−) 학생 수가 한쪽으로 쏠린 반이 있습니다. 위 표의 학생 수 열을 함께 봐 주세요.';
   return w.text ?? '균형을 한 번 더 확인해 주세요.';
 }
 
-export function MetricsTable({ report, hard, className, tour, compact = false }) {
+/** unit: 'rank'(석차) | 'score' | null — 석차를 쓰면 열 이름을 '평균 석차'로 쓴다. */
+export function MetricsTable({ report, hard, className, tour, compact = false, unit = null }) {
   const rows = report.perClass;
   const acad = report.academic?.enabled === true;
   const warn = new Set();
@@ -45,7 +51,7 @@ export function MetricsTable({ report, hard, className, tour, compact = false })
               <th scope="col" class="num">+3</th>
               <th scope="col" class="num">−3</th>
               {acad ? <>
-                <th scope="col" class="num" title="성적이 있는 학생만으로 낸 평균">성적 평균(성적 있는 학생)</th>
+                <th scope="col" class="num" title={unit === 'rank' ? '석차가 있는 학생만으로 낸 평균' : '성적이 있는 학생만으로 낸 평균'}>{academicMeanLabel(unit)}({unit === 'rank' ? '석차' : '성적'} 있는 학생)</th>
                 <th scope="col" class="num">상</th>
                 <th scope="col" class="num">중</th>
                 <th scope="col" class="num">하</th>

@@ -6,13 +6,22 @@ import { lookupsOf } from '../state/lookups.mjs';
 import { GradeBarChart } from '../components/GradeBarChart.jsx';
 import { MetricsTable } from '../components/MetricsTable.jsx';
 import { DeviationCard } from '../components/DeviationCard.jsx';
-import { StaleBanner } from '../components/StatusBanner.jsx';
+import { StaleBanner, IncompatibleBanner } from '../components/StatusBanner.jsx';
+import { RepairDashboard } from '../components/RepairDashboard.jsx';
 import { Banner, fmt1 } from '../components/common.jsx';
+import { repairPlanSummaryText, academicMeanLabel, academicUnitOf } from '../state/teacherText.mjs';
 
 const PLAN_STATUS = {
   OPTIMAL: '조건을 모두 지키면서 더 균형 잡힌 안이 없음이 확인된 안입니다.',
   FEASIBLE: '조건을 모두 지킨 초안입니다(가장 좋은 안이라는 증명은 아닙니다).',
 };
+/** 안 머리 설명. [F4] 보정안은 필수 단계에서 옮긴 수와 더 옮긴 수를 나눠 쓴다. */
+const planStatusText = (meta) => (meta?.mode === 'repair' || meta?.status === 'REPAIRED' || meta?.status === 'NO_CHANGE_NEEDED'
+  ? repairPlanSummaryText(meta) : PLAN_STATUS[meta?.status] ?? '조건을 모두 지킨 안입니다.');
+/** 직접 고친 내용 한 줄. 복제본(고친 횟수 0)도 원안을 고친 안이면 그 사실을 남긴다. */
+const editedText = (ctx) => (ctx.plan.version ? ` 그 뒤 직접 ${ctx.plan.version}번 고쳤습니다.` : ctx.edited ? ' 복제하기 전에 직접 고친 내용이 들어 있습니다.' : '');
+/** 확정 표시. [F4] 확정한 뒤 자료가 바뀌었으면 '다시 확인 필요'를 붙인다(전체 자동과 같은 규칙). */
+export const confirmedMark = (ctx, short = false) => (ctx?.plan.status !== 'confirmed' ? '' : ctx.stale ? (short ? ' · 확정(다시 확인 필요)' : ' (최종 확정 · 다시 확인 필요)') : (short ? ' · 확정' : ' (최종 확정)'));
 
 export function PlanTabs({ state, tour }) {
   if (state.planOrder.length < 2) return null;
@@ -20,9 +29,10 @@ export function PlanTabs({ state, tour }) {
     <div class="tabs" role="tablist" aria-label="편성안 고르기" data-tour={tour}>
       {state.planOrder.map((id) => {
         const p = state.plans[id];
+        const c = p?.status === 'confirmed' ? selectors.ctx(state, id) : null;
         return (
           <button type="button" role="tab" class="tab" key={id} aria-selected={id === state.activePlanId} disabled={!!state.council && id !== state.activePlanId} onClick={() => actions.selectPlan(id)}>
-            {state.planMeta[id]?.label ?? id}{p?.status === 'confirmed' ? ' · 확정' : ''}{p?.version ? ` · 고침 ${p.version}번` : ''}
+            {state.planMeta[id]?.label ?? id}{c ? confirmedMark(c, true) : p?.status === 'confirmed' ? ' · 확정' : ''}{p?.version ? ` · 고침 ${p.version}번` : ''}
           </button>
         );
       })}
@@ -34,6 +44,7 @@ function CompareTable({ state, L }) {
   const cols = useMemo(() => state.planOrder.map((id) => ({ id, meta: state.planMeta[id], plan: state.plans[id], r: selectors.report(state, id) })).filter((c) => c.r), [state.plans, state.planOrder, state.collector, state.rev]);
   if (cols.length < 2) return null;
   const acad = cols.some((c) => c.r.report.academic?.enabled);
+  const meanLabel = academicMeanLabel(academicUnitOf(state.collector?.project ?? state.project));
   const rows = [
     ['필수 조건', (c) => (c.r.hard.violations.length ? `위반 ${c.r.hard.violations.length}건 ✖` : '모두 지킴 ✔')],
     ['인원 차이(가장 많은 반 − 적은 반)', (c) => `${c.r.report.summary.sizeRange}명`],
@@ -45,7 +56,7 @@ function CompareTable({ state, L }) {
     ['음의 강도 합계 차이', (c) => `${c.r.report.summary.NRange}`],
     ['+3 학생 수 차이', (c) => `${c.r.report.summary.gradeRange[3]}명`],
     ['−3 학생 수 차이', (c) => `${c.r.report.summary.gradeRange[-3]}명`],
-    ...(acad ? [['성적 평균 차이', (c) => fmt1(c.r.report.summary.acadMeanRange)]] : []),
+    ...(acad ? [[`${meanLabel} 차이`, (c) => fmt1(c.r.report.summary.acadMeanRange)]] : []),
     ['분리 권장 지킴', (c) => `${c.r.report.soft.preferSeparate.satisfied}/${c.r.report.soft.preferSeparate.total}건`],
     ['동반 권장 지킴', (c) => `${c.r.report.soft.preferTogether.satisfied}/${c.r.report.soft.preferTogether.total}건`],
     ['쏠림 경고', (c) => `${c.r.report.warnings.length}건`],
@@ -106,11 +117,14 @@ export function S4Dashboard({ state }) {
   const card = selectors.card(state);
   const L = lookupsOf(state.collector?.project ?? state.project);
   const planId = ctx?.plan.planId;
+  const repair = selectors.mode(state) === 'repair';
+  const compare = repair ? selectors.baseCompare(state) : null;
   const version = ctx?.plan.version;
-  useEffect(() => { if (ctx && !card) actions.requestCard(planId); }, [planId, version]);
+  // [F4] 편차 설명 카드(가중치 점수로 교환을 추천)는 전체 자동 방식에서만 계산·표시한다.
+  useEffect(() => { if (ctx && !ctx.incompatible && !repair && !card) actions.requestCard(planId); }, [planId, version, repair]);
 
   const names = useMemo(() => {
-    if (!ctx) return null;
+    if (!ctx || ctx.incompatible) return null;
     const m = new Map();
     for (const s of ctx.instance.students) {
       if (s.excluded) continue;
@@ -121,12 +135,21 @@ export function S4Dashboard({ state }) {
     return m;
   }, [ctx?.plan, ctx?.instance]);
 
+  if (ctx?.incompatible) {
+    return (
+      <div class="page">
+        <div class="page-head"><h1>결과 보기 — {ctx.meta.label}{confirmedMark(ctx)}</h1></div>
+        <PlanTabs state={state} />
+        <IncompatibleBanner ctx={ctx} onGoCollect={() => actions.go('S3')} />
+      </div>
+    );
+  }
   if (!ctx || !rep) {
     return (
       <div class="page">
         <div class="page-head"><h1>결과 보기</h1></div>
         <Banner kind="warn" title="아직 만든 편성안이 없습니다.">
-          <p>수합 화면에서 [자동 반편성 생성]을 누르면 여기에 결과가 나옵니다.</p>
+          <p>{repair ? '수합 화면에서 [자동 보정]을 누르면 여기에 결과가 나옵니다.' : '수합 화면에서 [자동 반편성 생성]을 누르면 여기에 결과가 나옵니다.'}</p>
           <div class="row"><button type="button" class="btn btn--primary" onClick={() => actions.go('S3')}>수합 화면으로 가기</button></div>
         </Banner>
         <div class="empty" data-tour="s4-grade-chart"><strong>편성안을 만들면 여기에 반별 등급 분포 막대가 나옵니다.</strong></div>
@@ -143,11 +166,12 @@ export function S4Dashboard({ state }) {
   return (
     <div class="page">
       <div class="page-head">
-        <h1>결과 보기 — {ctx.meta.label}{confirmed ? ' (최종 확정)' : ''}</h1>
-        <p>{PLAN_STATUS[ctx.meta.status] ?? '조건을 모두 지킨 안입니다.'}{ctx.plan.version ? ` 그 뒤 직접 ${ctx.plan.version}번 고쳤습니다.` : ''} 아래 숫자는 독립 검증기가 다시 계산한 값입니다.</p>
+        <h1>결과 보기 — {ctx.meta.label}{confirmedMark(ctx)}</h1>
+        <p>{planStatusText(ctx.meta)}{editedText(ctx)} 아래 숫자는 독립 검증기가 다시 계산한 값입니다.</p>
       </div>
       <PlanTabs state={state} />
       <StaleBanner ctx={ctx} classLabel={L.current} onGoCollect={() => actions.go('S3')} />
+      {compare ? <RepairDashboard compare={compare} ctx={ctx} L={L} /> : null}
 
       <section class="section" aria-labelledby="s4-chart">
         <div class="section-head">
@@ -159,14 +183,16 @@ export function S4Dashboard({ state }) {
 
       <section class="section" aria-labelledby="s4-metrics">
         <div class="section-head"><h2 id="s4-metrics">반별 지표</h2></div>
-        <MetricsTable report={report} hard={hard} className={L.target} tour="s4-metrics-table" />
+        <MetricsTable report={report} hard={hard} className={L.target} tour="s4-metrics-table" unit={academicUnitOf(state.collector?.project ?? state.project)} />
       </section>
 
-      <DeviationCard
-        card={card} onRequest={() => actions.requestCard(planId)}
-        onPreview={(rec) => actions.previewSuggestion(planId, rec)}
-        disabledReason={confirmed ? '이미 확정한 안이라 고칠 수 없습니다.' : ctx.stale ? '예전 자료로 만든 안입니다. 다시 자동 편성해 주세요.' : null}
-      />
+      {repair ? null : (
+        <DeviationCard
+          card={card} onRequest={() => actions.requestCard(planId)}
+          onPreview={(rec) => actions.previewSuggestion(planId, rec)}
+          disabledReason={confirmed ? '이미 확정한 안이라 고칠 수 없습니다.' : ctx.stale ? '예전 자료로 만든 안입니다. 다시 자동 편성해 주세요.' : null}
+        />
+      )}
 
       <FromTable report={report} project={state.project} L={L} />
 
@@ -174,7 +200,7 @@ export function S4Dashboard({ state }) {
         <h2 id="s4-next">다음에 할 일</h2>
         {running ? (
           <div class="banner banner--info" role="status" aria-live="polite">
-            <p class="banner-title">{state.run.candidateLabel ? `비교할 ${state.run.candidateLabel}안을 만드는 중입니다…` : '비교할 안을 만드는 중입니다…'}</p>
+            <p class="banner-title">{state.run.kind === 'repair' ? '보정하는 중입니다…' : state.run.candidateLabel ? `비교할 ${state.run.candidateLabel}안을 만드는 중입니다…` : '비교할 안을 만드는 중입니다…'}</p>
             <div class="progress" aria-hidden="true" />
             <div class="row"><button type="button" class="btn" onClick={actions.cancelRun}>취소</button></div>
           </div>
@@ -182,11 +208,13 @@ export function S4Dashboard({ state }) {
         {state.run.status === 'done' && state.run.mode === 'multi' && !running ? <p class="muted">비교할 안 {state.run.candidateCount}개를 만들었습니다. 위쪽에서 안을 바꿔 가며 볼 수 있습니다.</p> : null}
         <div class="row">
           <button type="button" class="btn btn--primary" disabled={confirmed} onClick={() => actions.go('S5')}>직접 고치기</button>
-          <button type="button" class="btn" data-tour="s4-btn-more-candidates" disabled={running || ctx.stale || !!state.council} onClick={() => actions.generate({ mode: 'multi', candidateCount: 3 })}>비교할 안 더 만들기(2~3안)</button>
+          {repair
+            ? <button type="button" class="btn" disabled={running} onClick={() => actions.go('S3')}>다시 점검·보정</button>
+            : <button type="button" class="btn" data-tour="s4-btn-more-candidates" disabled={running || ctx.stale || !!state.council} onClick={() => actions.generate({ mode: 'multi', candidateCount: 3 })}>비교할 안 더 만들기(2~3안)</button>}
           <button type="button" class="btn" onClick={() => actions.go('S6')}>협의회 열기</button>
           <button type="button" class="btn" onClick={() => actions.go('S9')}>최종 확정으로</button>
         </div>
-        <p class="small muted">[비교할 안 더 만들기]는 무엇을 더 고르게 할지 기준을 달리한 안을 2~3개 더 만듭니다. 지금 안과 고친 내용은 그대로 남습니다.</p>
+        <p class="small muted">{repair ? '[다시 점검·보정]은 수합 화면으로 가서 보정 기준을 확인하고 다시 보정합니다. 지금 안과 고친 내용은 그대로 남습니다.' : '[비교할 안 더 만들기]는 무엇을 더 고르게 할지 기준을 달리한 안을 2~3개 더 만듭니다. 지금 안과 고친 내용은 그대로 남습니다.'}</p>
       </section>
 
       <CompareTable state={state} L={L} />

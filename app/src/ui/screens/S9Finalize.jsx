@@ -2,13 +2,21 @@
 import { useState } from 'preact/hooks';
 import { actions, selectors, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
-import { StaleBanner } from '../components/StatusBanner.jsx';
+import { StaleBanner, IncompatibleBanner } from '../components/StatusBanner.jsx';
 import { MetricsTable, warningText } from '../components/MetricsTable.jsx';
-import { violationLines } from '../state/teacherText.mjs';
+import { violationLines, academicUnitOf } from '../state/teacherText.mjs';
 import { Banner, ConfirmModal, SecretField, fmtTime } from '../components/common.jsx';
 import { PlanTabs } from './S4Dashboard.jsx';
 
-function ExportPanel({ ready, academic }) {
+/**
+ * 3. 결과 내려받기. [F4] 내려받는 안은 언제나 최종 출력 대상(마지막으로 확정한 안) 하나다.
+ * 확정한 뒤 자료(기초 배정안·제출·보정 기준·학급 구성)가 바뀌었으면 모든 내려받기를 끄고 이유를 보여 준다
+ * (저장소의 내보내기 함수도 같은 조건을 다시 검사한다).
+ * @param {object} p { exp: selectors.exportReady 결과, target: 최종 출력 대상 ctx|null, showTarget, academic, hasBase, onGoCollect }
+ */
+function ExportPanel({ exp = null, target = null, showTarget = false, academic, hasBase = false, onGoCollect = null }) {
+  const ready = !!exp?.ok;
+  const blocked = exp?.code === 'STALE';
   const [format, setFormat] = useState('xlsx');
   const [withGrade, setWithGrade] = useState(false);
   const [withScore, setWithScore] = useState(false);
@@ -18,7 +26,13 @@ function ExportPanel({ ready, academic }) {
   return (
     <section class="panel" aria-labelledby="s9-export" data-tour="s9-export-panel">
       <h2 id="s9-export">3. 결과 내려받기</h2>
-      {!ready ? <Banner kind="neutral"><p>편성안을 최종 확정하면 내려받을 수 있습니다.</p></Banner> : null}
+      {blocked ? (
+        <Banner kind="warn" title="확정한 뒤 자료가 바뀌어 내려받을 수 없습니다.">
+          <p>{exp.message}</p>
+          {onGoCollect ? <div class="row"><button type="button" class="btn" onClick={onGoCollect}>{target?.meta?.mode === 'repair' ? '수합 화면에서 다시 보정' : '수합 화면에서 다시 자동 편성'}</button></div> : null}
+        </Banner>
+      ) : !ready ? <Banner kind="neutral"><p>편성안을 최종 확정하면 내려받을 수 있습니다.</p></Banner> : null}
+      {target && showTarget ? <p class="small">내려받는 안: <strong>{target.meta?.label ?? target.plan.planId}</strong>(마지막으로 확정한 안)</p> : null}
       <div class="seg" role="group" aria-label="파일 형식">
         <button type="button" class="seg-btn" aria-pressed={format === 'xlsx'} onClick={() => setFormat('xlsx')}>엑셀(.xlsx)</button>
         <button type="button" class="seg-btn" aria-pressed={format === 'csv'} onClick={() => setFormat('csv')}>CSV</button>
@@ -31,13 +45,17 @@ function ExportPanel({ ready, academic }) {
         </div>
         <div class="subblock">
           <h3>교사용</h3>
-          <p class="muted" data-export-columns="teacher">기본으로 새 반·새 번호·이름·성별·이전 반·이전 번호가 들어갑니다. 아래 민감 항목은 학교에서 허용한 경우에만 골라 넣어 주세요.</p>
+          <p class="muted" data-export-columns="teacher">기본으로 새 반·새 번호·이름·성별·이전 반·이전 번호가 들어갑니다.{hasBase ? " 기초 배정안이 있어 '기초 배정 반'·'변경' 열과, 엑셀이면 바꾼 학생의 근거를 적은 '변경 내역' 시트가 함께 들어갑니다." : ''} 아래 민감 항목은 학교에서 허용한 경우에만 골라 넣어 주세요.</p>
           <label class="check"><input type="checkbox" checked={withGrade} onChange={(e) => { setWithGrade(e.currentTarget.checked); setAgree(false); }} /> 학교생활 종합 등급 열 넣기</label>
           {academic
             ? <label class="check"><input type="checkbox" checked={withScore} onChange={(e) => { setWithScore(e.currentTarget.checked); setAgree(false); }} /> 성적 열 넣기</label>
             : <p class="small muted">성적을 쓰지 않는 편성이라 성적 열은 넣을 수 없습니다.</p>}
           {needAgree ? <label class="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.currentTarget.checked)} /> 이 파일에 민감한 항목이 들어가며, 담임 선생님들끼리만 보관·전달한다는 것을 확인했습니다.</label> : null}
-          <div class="row"><button type="button" class="btn" disabled={!ready || (needAgree && !agree)} onClick={() => actions.exportResult({ kind: 'teacher', format, approvedSensitiveFields: sensitive })}>교사용 내려받기</button></div>
+          <div class="row">
+            <button type="button" class="btn" disabled={!ready || (needAgree && !agree)} onClick={() => actions.exportResult({ kind: 'teacher', format, approvedSensitiveFields: sensitive })}>교사용 내려받기</button>
+            {hasBase && format === 'csv' ? <button type="button" class="btn" disabled={!ready} onClick={() => actions.exportChanges({ format: 'csv' })}>변경 내역만 CSV로 내려받기</button> : null}
+          </div>
+          {hasBase && format === 'csv' ? <p class="small muted">CSV는 표 하나만 담을 수 있어, 바꾼 학생의 근거를 적은 변경 내역은 따로 내려받습니다.</p> : null}
         </div>
       </div>
     </section>
@@ -73,15 +91,39 @@ export function S9Finalize({ state }) {
   const [agree, setAgree] = useState(false);
   const [asking, setAsking] = useState(false);
 
-  if (!ctx || !rep) {
+  if (!ctx || (!rep && !ctx.incompatible)) {
     return (
       <div class="page">
         <div class="page-head"><h1>최종 확정</h1></div>
         <Banner kind="warn" title="아직 만든 편성안이 없습니다.">
           <div class="row"><button type="button" class="btn btn--primary" onClick={() => actions.go('S3')}>수합 화면으로 가기</button></div>
         </Banner>
-        <ExportPanel ready={false} academic={false} />
+        <ExportPanel exp={null} academic={false} />
         {state.collector ? <SessionPanel state={state} /> : null}
+      </div>
+    );
+  }
+
+  const exp = selectors.exportReady(state);
+  const finalId = selectors.finalPlanId(state);
+  const target = finalId ? selectors.ctx(state, finalId) : null;
+  const confirmedCount = state.planOrder.filter((id) => state.plans[id]?.status === 'confirmed').length;
+  const hasBase = !!(state.collector?.project ?? state.project)?.baseAssignment;
+  const exportPanel = (
+    <ExportPanel
+      exp={exp} target={target} showTarget={!!target && (confirmedCount > 1 || finalId !== ctx?.plan.planId)}
+      academic={!!(state.collector?.project ?? state.project)?.academicSettings?.enabled} hasBase={hasBase} onGoCollect={() => actions.go('S3')}
+    />
+  );
+  // [F4] 예전 학급 구성으로 만든 안은 검증·확정 내용을 그리지 않는다.
+  if (ctx.incompatible) {
+    return (
+      <div class="page">
+        <div class="page-head"><h1>최종 확정 — {ctx.meta.label}{ctx.plan.status === 'confirmed' ? ' (확정됨 · 다시 확인 필요)' : ''}</h1></div>
+        <PlanTabs state={state} />
+        <IncompatibleBanner ctx={ctx} onGoCollect={() => actions.go('S3')} />
+        {exportPanel}
+        <SessionPanel state={state} />
       </div>
     );
   }
@@ -91,11 +133,12 @@ export function S9Finalize({ state }) {
   const confirmed = ctx.plan.status === 'confirmed';
   const canConfirm = checked && fc.valid && !ctx.stale && !state.council && !confirmed;
   const names = { student: L.studentFull, cls: L.target };
+  const compare = selectors.baseCompare(state);
 
   return (
     <div class="page">
       <div class="page-head">
-        <h1>최종 확정 — {ctx.meta.label}{confirmed ? ' (확정됨)' : ''}</h1>
+        <h1>최종 확정 — {ctx.meta.label}{confirmed ? (ctx.stale ? ' (확정됨 · 다시 확인 필요)' : ' (확정됨)') : ''}</h1>
         <p>확정하면 이 안은 더 고칠 수 없습니다(고치려면 복제해서 새 안으로). 확정 전에 독립 검증기로 한 번 더 확인합니다.</p>
       </div>
       <PlanTabs state={state} />
@@ -116,6 +159,7 @@ export function S9Finalize({ state }) {
               <span class={`badge ${ctx.stale ? 'badge--err' : 'badge--ok'}`}>{ctx.stale ? '예전 자료로 만든 안 ✖' : '최신 제출 자료로 만든 안 ✔'}</span>
               <span class="badge">{fmtTime(fc.at)} 검증</span>
             </p>
+            {compare ? <p>기초 배정안 대비: <strong>{compare.comparison.kept}명 유지</strong> · <strong>{compare.comparison.moved}명 변경</strong>(전체 {compare.comparison.total}명){compare.comparison.criteriaCheck.ok ? '' : ` · 보정 기준을 벗어난 곳 ${compare.comparison.criteriaCheck.violations.length}건`}</p> : null}
             {!fc.valid ? <ul class="viol-list">{violationLines(fc.violations, names).map((t, i) => <li key={i}>{t}</li>)}</ul> : null}
             {fc.warnings.length ? (
               <div class="banner banner--warn" role="status">
@@ -125,12 +169,16 @@ export function S9Finalize({ state }) {
             ) : null}
           </div>
         ) : null}
-        <MetricsTable report={rep.report} hard={rep.hard} className={L.target} compact />
+        <MetricsTable report={rep.report} hard={rep.hard} className={L.target} compact unit={academicUnitOf(state.collector?.project ?? state.project)} />
       </section>
 
       <section class="panel" aria-labelledby="s9-confirm">
         <h2 id="s9-confirm">2. 최종 확정</h2>
-        {confirmed ? <Banner kind="ok" title={`${ctx.meta.label}을 최종 확정했습니다.`}><p>{ctx.plan.confirmedAt ? `${fmtTime(ctx.plan.confirmedAt)}에 확정했습니다. ` : ''}아래에서 결과를 내려받을 수 있습니다.</p></Banner> : (
+        {confirmed && ctx.stale ? (
+          <Banner kind="warn" title={`${ctx.meta.label}은 확정한 안이지만 다시 확인이 필요합니다.`}>
+            <p>{ctx.plan.confirmedAt ? `${fmtTime(ctx.plan.confirmedAt)}에 확정한 뒤 ` : '확정한 뒤 '}자료가 바뀌었습니다. 이 안으로는 내려받을 수 없습니다. 수합 화면에서 {ctx.meta?.mode === 'repair' ? '다시 보정하고' : '다시 자동 편성하고'} 다시 확정해 주세요.</p>
+          </Banner>
+        ) : confirmed ? <Banner kind="ok" title={`${ctx.meta.label}을 최종 확정했습니다.`}><p>{ctx.plan.confirmedAt ? `${fmtTime(ctx.plan.confirmedAt)}에 확정했습니다. ` : ''}아래에서 결과를 내려받을 수 있습니다.</p></Banner> : (
           <>
             <label class="check" data-tour="s9-confirm-check">
               <input type="checkbox" checked={agree} disabled={!canConfirm} onChange={(e) => setAgree(e.currentTarget.checked)} />
@@ -142,7 +190,7 @@ export function S9Finalize({ state }) {
         )}
       </section>
 
-      <ExportPanel ready={confirmed} academic={!!rep.report.academic?.enabled} />
+      {exportPanel}
       <SessionPanel state={state} />
 
       {asking ? (

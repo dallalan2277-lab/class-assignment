@@ -1,10 +1,14 @@
 // S3 — 수합·자동 편성: 제출 파일 일괄 열기 → 수합 현황판 → 중복·충돌 확인 → [자동 반편성 생성]
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { actions, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
+import { actions, selectors, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
 import { RELATION_TYPES, splitMemberKey } from '../../core/schema/schema.mjs';
 import { Banner, Dropzone, FileButton, SecretField, fmtDateTime } from '../components/common.jsx';
 import { OneClickStatus } from '../components/StatusBanner.jsx';
+import { BasePlanImport } from '../components/BasePlanImport.jsx';
+import { BaseDiagnosis } from '../components/BaseDiagnosis.jsx';
+import { RepairCriteriaPanel } from '../components/RepairCriteriaPanel.jsx';
+import { repairConflictText, whatIfLineText, GENERIC_RUN_ERROR_TEXT, repairMinimalityLines, softTimeLimited, SOFT_TIME_LIMIT_TEXT, infeasibleView, INFEASIBLE_PARTIAL_TEXT, RUN_INPUT_CHANGED_TEXT, RUN_RESULT_OUTDATED_TEXT } from '../state/teacherText.mjs';
 
 const STATUS_TEXT = {
   not_started: { text: '아직 안 받음', cls: '' },
@@ -288,7 +292,8 @@ function ConflictPanel({ dash, merged, L }) {
 }
 
 function RunSection({ state, dash, L }) {
-  const run = state.run;
+  // [F4] 끝난 결과는 계산할 때의 입력이 지금과 같을 때만 보여 준다
+  const run = selectors.runFresh(state) ? state.run : { status: 'outdated' };
   const running = run.status === 'running';
   const [, tick] = useState(0);
   useEffect(() => {
@@ -327,6 +332,170 @@ function RunSection({ state, dash, L }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// [G2A] 보정 방식의 넷째 구역: 기초 배정안 점검과 자동 보정
+// ---------------------------------------------------------------------------
+const REPAIR_PHASE_TEXT = {
+  starting: '계산을 준비하는 중입니다…',
+  diagnose: '기초 배정안을 점검하는 중입니다…',
+  search: '되도록 적게 옮기는 방법을 찾는 중입니다…',
+  highs_loading: '정밀 계산 도구를 불러오는 중입니다…',
+  highs_done: '더 적게 옮기는 방법이 없는지 확인했습니다…',
+  soft: '권장 조건과 지도 부담을 덜 수 있는지 보는 중입니다…',
+  validated: '독립 검증기로 다시 확인했습니다…',
+};
+
+function RepairResult({ run, names, unit, settings }) {
+  if (run?.kind !== 'repair') return null;
+  if (run.status === 'cancelled') return <Banner kind="neutral" title="자동 보정을 취소했습니다. 만들어 둔 안은 그대로입니다." />;
+  // [F4] 계산하는 동안 자료가 바뀌어 결과를 버렸거나, 끝난 결과가 지금 자료와 맞지 않을 때(결과·진단·가정 계산은 숨긴다)
+  if (run.status === 'discarded') return <Banner kind="warn" title={RUN_INPUT_CHANGED_TEXT.repair} />;
+  if (run.status === 'outdated') return <Banner kind="warn" title={RUN_RESULT_OUTDATED_TEXT.repair} />;
+  if (run.status === 'error') return <Banner kind="error" title={GENERIC_RUN_ERROR_TEXT} />;
+  if (run.status === 'blocked') {
+    return <Banner kind="warn" title={run.code === 'NO_BASE_ASSIGNMENT' ? '기초 배정안을 먼저 가져와 주세요.' : '아직 자동 보정을 시작할 수 없습니다. 위 수합 현황과 관계 충돌을 확인해 주세요.'} />;
+  }
+  if (run.status !== 'done') return null;
+  const d = run.diagnosis ?? {};
+  const conflicts = (d.conflicts ?? []).map((c) => repairConflictText(c, names));
+  const list = conflicts.length ? <ul>{[...new Set(conflicts)].slice(0, 10).map((t, i) => <li key={i}>{t}</li>)}</ul> : null;
+  const keep = <p class="small">필수 조건은 어떤 경우에도 스스로 풀지 않습니다.</p>;
+  if (run.resultStatus === 'REPAIRED' || run.resultStatus === 'NO_CHANGE_NEEDED') {
+    const m = run.minimality ?? {};
+    const lines = repairMinimalityLines({
+      status: run.resultStatus, proven: m.proven, tieBreakProven: m.tieBreakProven, movedCount: run.movedCount, hardMovedCount: run.stages?.hard?.movedCount,
+    });
+    const timeShort = softTimeLimited(run.stages);
+    return (
+      <Banner kind="ok" title={run.resultStatus === 'REPAIRED' ? `보정안을 만들었습니다 — 학생 ${run.movedCount}명을 바꿨습니다.` : '옮길 학생이 없습니다. 기초 배정안을 그대로 쓸 수 있습니다.'}>
+        {run.resultStatus === 'REPAIRED' && lines.length ? <p>{lines.join(' ')}</p> : null}
+        {timeShort ? <p class="strong">{SOFT_TIME_LIMIT_TEXT}</p> : null}
+        <div class="row">
+          <button type="button" class="btn" onClick={() => actions.go('S4')}>{run.resultStatus === 'REPAIRED' ? '보정 결과 보기' : '결과 보기'}</button>
+          {timeShort ? <button type="button" class="btn" onClick={() => actions.runRepair({ timeLimitMs: 30000 })}>시간을 더 주고 다시 보정(30초)</button> : null}
+        </div>
+      </Banner>
+    );
+  }
+  if (run.resultStatus === 'INFEASIBLE') {
+    const v = infeasibleView(d, names);
+    const section = (title, items) => (items.length ? (
+      <div class="stack">
+        <p class="strong">{title}</p>
+        <ul>{items.slice(0, 12).map((t, i) => <li key={i}>{t}</li>)}{items.length > 12 ? <li class="muted">그 밖에 {items.length - 12}건이 더 있습니다.</li> : null}</ul>
+      </div>
+    ) : null);
+    return (
+      <Banner kind="error" title="계산으로 확인한 결과, 필수 조건만으로도 반을 나눌 방법이 없습니다(불가능이 확인됨).">
+        {v.partial ? <p>{INFEASIBLE_PARTIAL_TEXT}</p> : null}
+        {section(v.partial ? '서로 부딪치는 조건(일부는 관계없을 수 있음)' : '서로 함께 지킬 수 없는 조건', v.conditions)}
+        {section('선생님이 결정할 일', v.decisions)}
+        {section('기초 배정안의 다른 문제', v.baseViolations)}
+        {!v.conditions.length ? <p>할 일: 담임 선생님과 상의해 필수 분리·필수 동반 관계나 학급 고정, 정원을 고친 뒤 다시 눌러 주세요.</p> : null}
+        {v.settingKinds.has('relation') ? <p class="small">필수 분리·필수 동반 관계는 담임 선생님과 상의해 정해 주세요.</p> : null}
+        {keep}
+        {v.settingKinds.has('class') ? <div class="row"><button type="button" class="btn" onClick={() => actions.go('S1')}>준비 화면에서 학급 고정·정원 보기</button></div> : null}
+      </Banner>
+    );
+  }
+  if (run.resultStatus === 'BLOCKED_BY_CRITERIA') {
+    const whatIf = d.whatIf ?? [];
+    return (
+      <Banner kind="warn" title="필수 조건은 지킬 수 있지만, 지금 정한 보정 기준 안에서는 풀 방법이 없음이 확인되었습니다.">
+        {list}
+        {whatIf.length ? (
+          <div class="stack">
+            <p>기준을 하나씩 넓혀 보면(가정 계산이며, 아직 적용하지 않았습니다):</p>
+            <ul class="stack" style={{ listStyle: 'none', padding: 0, gap: '6px' }}>
+              {whatIf.map((w, i) => (
+                <li key={i} class="dev-line">
+                  <span>{w.status === 'REPAIRED' ? <strong>{whatIfLineText(w, unit, settings)}</strong> : whatIfLineText(w, unit, settings)}</span>
+                  {w.status === 'REPAIRED' ? <button type="button" class="btn" onClick={() => actions.applyWhatIf(w.change)}>이 기준으로 바꾸고 다시 보정</button> : null}
+                </li>
+              ))}
+            </ul>
+            <p class="small">기준은 선생님이 버튼을 눌러야만 바뀝니다. 허용할지 정해 주세요.</p>
+          </div>
+        ) : <p>보정 기준을 넓히거나, 관계·학급 고정을 확인해 주세요.</p>}
+      </Banner>
+    );
+  }
+  if (run.resultStatus === 'UNKNOWN') {
+    return (
+      <Banner kind="warn" title={d.code === 'CANCELLED' ? '자동 보정을 멈췄습니다.' : '정해진 시간 안에 보정안을 찾지 못했습니다. 불가능하다는 뜻은 아닙니다(불가능이 확인된 것은 아님).'}>
+        <p>시간을 늘려 다시 해 보거나, 보정 기준을 확인해 주세요.</p>
+        <div class="row"><button type="button" class="btn" onClick={() => actions.runRepair({ timeLimitMs: 30000 })}>시간을 늘려 다시 보정</button></div>
+      </Banner>
+    );
+  }
+  if (run.resultStatus === 'NOT_READY') {
+    return <Banner kind="warn" title="아직 보정할 준비가 되지 않았습니다. 아래를 확인해 주세요.">{list ?? <p>기초 배정안과 담임 입력이 모두 들어왔는지 확인해 주세요.</p>}</Banner>;
+  }
+  return null;
+}
+
+function RepairSection({ state, dash, L }) {
+  // [F4] 끝난 결과는 계산할 때의 입력(기초 배정안·보정 기준·제출)이 지금과 같을 때만 보여 준다
+  const run = selectors.runFresh(state) ? state.run : { status: 'outdated', kind: 'repair' };
+  const running = run.status === 'running';
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!running) return undefined;
+    const t = setInterval(() => tick((n) => n + 1), 500);
+    return () => clearInterval(t);
+  }, [running]);
+  const project = state.collector.project;
+  const base = project.baseAssignment;
+  const diag = selectors.baseDiagnosis(state);
+  const names = { student: L.studentFull, cls: L.target };
+  const unit = project.academicSettings?.enabled ? (project.academicSettings.direction === 'lower_better' ? 'rank' : 'score') : null;
+  const elapsed = running ? Math.max(0, Math.round((Date.now() - run.startedAt) / 1000)) : 0;
+  const repairPlans = state.planOrder.filter((id) => state.planMeta[id]?.mode === 'repair');
+  const statusRun = run.kind === 'repair' && run.status === 'blocked' && run.code === 'COLLECT_NOT_READY' ? run : { status: 'idle' };
+  return (
+    <section class="panel" aria-labelledby="s3-run">
+      <h2 id="s3-run">4. 기초 배정안 점검과 자동 보정</h2>
+      {!base ? (
+        <>
+          <p class="muted">기초 반편성안을 아직 결합하지 않았습니다. 평가 담당자의 기초 반편성 엑셀을 여기에서 가져오면, 이미 받은 제출을 그대로 둔 채 결합합니다.</p>
+          <BasePlanImport state={state} names={L.studentFull} idPrefix="s3-bp" locked={running} />
+        </>
+      ) : (
+        <>
+          {!diag?.ready ? (
+            <>
+              <OneClickStatus dash={dash} run={statusRun} classLabel={L.current} studentName={L.studentFull} targetName={L.target} readyText={false} />
+              {diag?.reason === 'INSTANCE' ? <Banner kind="warn" title="아직 검토하지 않은 등급이 있거나 입력이 덜 모였습니다. 수합 현황을 확인해 주세요." /> : null}
+              <div class="empty" data-tour="s3-base-diagnosis"><strong>모든 반이 제출하고 관계 충돌을 정하면, 기초 배정안에서 무엇이 문제인지 여기에 보여 드립니다.</strong></div>
+            </>
+          ) : <BaseDiagnosis diag={diag} names={names} />}
+          <RepairCriteriaPanel state={state} diag={diag} />
+          {running && run.kind === 'repair' ? (
+            <div class="banner banner--info" role="status" aria-live="polite">
+              <p class="banner-title">{REPAIR_PHASE_TEXT[run.phase] ?? '계산하는 중입니다…'}</p>
+              <div class="progress" aria-hidden="true" />
+              <p class="small">{elapsed}초 지남 · 보통 몇 초 안에 끝납니다(최대 약 {Math.round((run.timeLimitMs ?? 10000) / 1000) + 5}초). 필수 조건은 어떤 경우에도 풀지 않습니다.</p>
+              <div class="row"><button type="button" class="btn" onClick={actions.cancelRun}>취소</button></div>
+            </div>
+          ) : <RepairResult run={run} names={names} unit={unit} settings={selectors.repairSettings(state)} />}
+          {state.projectErrors.length ? (
+            <Banner kind="error" title="준비 단계의 설정에 고칠 곳이 있어 자동 보정을 할 수 없습니다.">
+              <div class="row"><button type="button" class="btn" onClick={() => actions.go('S1')}>준비 화면으로 가기</button></div>
+            </Banner>
+          ) : null}
+          <div class="row">
+            <button type="button" class="btn btn--primary btn--lg" data-tour="s3-btn-repair" disabled={!diag?.ready || running || state.projectErrors.length > 0} onClick={() => actions.runRepair()}>
+              {repairPlans.length ? '다시 점검·보정' : '자동 보정'}
+            </button>
+            {state.planOrder.length ? <button type="button" class="btn" onClick={() => actions.go('S4')}>만든 안 보기</button> : null}
+          </div>
+          <p class="small muted">자동 보정은 기초 배정안에서 꼭 고쳐야 할 문제를 되도록 적은 학생만 옮겨 풀고, 정해 둔 한도 안에서 권장 조건도 덜어 봅니다. 필수 조건은 어떤 경우에도 스스로 풀지 않고, 보정 기준도 선생님이 바꾸기 전에는 넓히지 않습니다.{repairPlans.length ? ' 다시 보정해도 지금까지 만든 안과 직접 고친 내용은 지워지지 않습니다.' : ''}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function S3Collect({ state }) {
   const collector = state.collector;
   const data = useMemo(() => (collector ? { dash: collector.dashboard(), merged: collector.merge() } : null), [collector, state.rev]);
@@ -345,17 +514,18 @@ export function S3Collect({ state }) {
   }
   const L = lookupsOf(state.project);
   const { dash, merged } = data;
+  const repair = selectors.mode(state) === 'repair';
   return (
     <div class="page">
       <div class="page-head">
-        <h1>수합·자동 편성</h1>
-        <p>담임 선생님들이 보낸 제출 파일을 모으고, 모두 모이면 버튼 하나로 반편성 초안을 만듭니다.</p>
+        <h1>{repair ? '수합·자동 보정' : '수합·자동 편성'}</h1>
+        <p>{repair ? '담임 선생님들이 보낸 제출 파일을 모으고, 모두 모이면 기초 배정안을 점검해 꼭 고쳐야 할 문제를 되도록 적은 학생만 옮겨 풉니다.' : '담임 선생님들이 보낸 제출 파일을 모으고, 모두 모이면 버튼 하나로 반편성 초안을 만듭니다.'}</p>
       </div>
       <ImportSection state={state} L={L} />
       <CollectTable dash={dash} />
       <DuplicateSection merged={merged} L={L} />
       <ConflictPanel dash={dash} merged={merged} L={L} />
-      <RunSection state={state} dash={dash} L={L} />
+      {repair ? <RepairSection state={state} dash={dash} L={L} /> : <RunSection state={state} dash={dash} L={L} />}
     </div>
   );
 }

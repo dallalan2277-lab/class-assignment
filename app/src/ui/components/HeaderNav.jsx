@@ -1,6 +1,6 @@
 // HeaderNav.jsx — 머리 줄: 역할 표시, 단계 이동, 설명·가이드, 작업 파일 저장/불러오기, 개인정보 안내
 import { useState } from 'preact/hooks';
-import { actions, readFileBytes } from '../state/appStore.mjs';
+import { actions, selectors, readFileBytes } from '../state/appStore.mjs';
 import { FileButton, SecretField } from './common.jsx';
 
 const ROLE_LABEL = { coordinator: '반편성 담당자', homeroom: '담임 선생님', participant: '협의회 참여 교사', board: '전자칠판' };
@@ -54,11 +54,21 @@ export function HeaderNav({ state }) {
   return (
     <header class="app-header">
       <button type="button" class="brand" onClick={() => actions.goHome()} title="처음 화면(역할 고르기)으로">반편성</button>
+      {role ? (
+        <button
+          type="button" class="btn btn--ghost home-btn" data-tour="btn-go-home"
+          title="역할을 다시 고르는 처음 화면으로 갑니다. 입력한 내용은 지워지지 않습니다."
+          onClick={() => actions.goHome()}
+        >← 처음 화면</button>
+      ) : null}
       {role ? <span class="role-tag">{ROLE_LABEL[role] ?? role}</span> : null}
       {role === 'coordinator' ? (
         <nav aria-label="담당자 작업 단계">
           <ol class="steps">
-            {COORDINATOR_STEPS.map(([code, label]) => (
+            {COORDINATOR_STEPS.map(([code, fullLabel]) => {
+              // [G2A] 보정 방식에서는 둘째 단계 이름만 '수합·자동 보정'(전체 자동은 지금과 같음)
+              const label = code === 'S3' && selectors.mode(state) === 'repair' ? '② 수합·자동 보정' : fullLabel;
+              return (
               <li key={code}>
                 <button
                   type="button" class="step" aria-current={screen === code ? 'step' : undefined} disabled={!enabled[code]}
@@ -66,7 +76,8 @@ export function HeaderNav({ state }) {
                   onClick={() => actions.go(code)}
                 >{label}</button>
               </li>
-            ))}
+              );
+            })}
           </ol>
         </nav>
       ) : null}

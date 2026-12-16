@@ -21,18 +21,17 @@
 //   HX  성적 미사용 모드 + HiGHS(wasm) 지연 로딩으로 불가능(INFEASIBLE) 증명
 //   PERF 실제 브라우저 성능 · NET 외부 요청/콘솔 오류/미처리 예외 0건
 import fs from 'node:fs';
-import os from 'node:os';
+import { WORK, NO_WELCOME, download, waitScreen, boardMap, card, homeroomOpen, selectHomeroomStudent, setGradeBySlider, addRelation, homeroomSubmit, importSubmissions } from './flowSteps.mjs';
 import path from 'node:path';
 import { serveDist, launchBrowser, recordContext, createRunner, sleep, APP_ROOT } from './helpers.mjs';
 import {
   mainRoster, smallRoster, writeRosterXlsx, writeScoresCsv, gradePlan, MAIN_RELATIONS, MEMO_SECRET, relationFreeNames,
   wheelRelations, classKey, WORKSPACE_KEY, nameOf, readXlsxRows, NAME_PREFIX,
 } from './data.mjs';
-import { TOUR_CONTRACT_IDS, SCREEN_HELP_TOURS, COACH_RIBBON_TEXT } from '../../src/ui/tutorial/tourSteps.mjs';
+import { TOUR_CONTRACT_IDS, TOUR_REPAIR_CONTRACT_IDS, SCREEN_HELP_TOURS, COACH_RIBBON_TEXT } from '../../src/ui/tutorial/tourSteps.mjs';
 import { unpackClasspack } from '../../src/core/crypto/crypto_pack.mjs';
 
 const OUT = path.join(APP_ROOT, 'test', 'e2e', '.out');
-const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'ca-e2e-'));
 const VIEW = { width: 1440, height: 900 };
 const perf = {};
 const notes = [];
@@ -51,7 +50,6 @@ const { check } = r;
 // ---------------------------------------------------------------------------
 // 작은 도우미
 // ---------------------------------------------------------------------------
-const NO_WELCOME = () => { try { sessionStorage.setItem('ca_seen_welcome', '1'); } catch { /* about:blank 등 */ } };
 /** BroadcastChannel 로 받은 모든 메시지를 기록(전자칠판 개인정보 검사용). 앱 동작은 바꾸지 않는다. */
 const BC_SPY = () => {
   if (typeof BroadcastChannel === 'undefined' || window.__bcSpy) return;
@@ -76,16 +74,8 @@ async function newContext(browser, origin, { welcome = false, spy = false, viewp
   return ctx;
 }
 
-async function download(page, click, dir = WORK) {
-  const [d] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), click()]);
-  const file = path.join(dir, `${Date.now()}-${d.suggestedFilename()}`);
-  await d.saveAs(file);
-  return { file, name: d.suggestedFilename(), bytes: fs.readFileSync(file) };
-}
-
 const screenOf = (page) => page.evaluate(() => document.querySelector('.app')?.dataset.screen ?? (document.querySelector('.wb') ? 'S8' : null));
 const textOf = async (loc) => ((await loc.count()) ? (await loc.first().innerText()).trim() : '');
-async function waitScreen(page, code, timeout = 15000) { await page.waitForFunction((c) => document.querySelector('.app')?.dataset.screen === c, code, { timeout }); }
 const containsName = (buf) => Buffer.from(buf).includes(Buffer.from(NAME_PREFIX, 'utf8'));
 
 /** 화면 안에서 performance.now() 로 시각을 찍는 감시기(CSP 를 건드리지 않게 정해진 조건 종류만 쓴다). */
@@ -143,69 +133,6 @@ async function readMetrics(page) {
     return { heads, rows };
   });
 }
-/** S5 보드: 학생 이름 → 새 반 이름 */
-async function boardMap(page) {
-  return page.evaluate(() => {
-    const m = {};
-    for (const col of document.querySelectorAll('.board-col')) {
-      const cls = col.querySelector('.board-head h3 span')?.textContent.trim();
-      for (const n of col.querySelectorAll('.scard-name')) m[n.textContent.replace('🔗', '').trim()] = cls;
-    }
-    return m;
-  });
-}
-const card = (page, name) => page.locator('.scard', { has: page.locator('.scard-name', { hasText: new RegExp(`${name}$`) }) });
-
-// ---------------------------------------------------------------------------
-// 담임 한 명(다른 PC = 다른 브라우저 문맥)의 입력
-// ---------------------------------------------------------------------------
-async function homeroomOpen(page, origin, packFile, key) {
-  await page.goto(`${origin}/`);
-  await page.click('[data-tour="s0-role-homeroom"]');
-  await waitScreen(page, 'S2');
-  await page.locator('input[type=file][accept=".classpack"]').first().setInputFiles(packFile);
-  await page.getByLabel('파일 비밀번호', { exact: true }).fill(key);
-  const t0 = Date.now();
-  await page.getByRole('button', { name: '열기', exact: true }).click();
-  await page.waitForSelector('[data-tour="s2-student-list"] table', { timeout: 30000 });
-  return Date.now() - t0;
-}
-async function selectHomeroomStudent(page, name) {
-  await page.locator('[data-tour="s2-student-list"] tbody tr', { has: page.locator('.rowbtn', { hasText: name }) }).click();
-  await page.waitForFunction((n) => document.querySelector('.split-side h2')?.textContent.includes(n), name);
-}
-async function setGradeBySlider(page, name, grade) {
-  await selectHomeroomStudent(page, name);
-  const slider = page.locator('[data-tour="s2-grade-slider"]');
-  await slider.focus();
-  if (grade === 3) await page.keyboard.press('Home');
-  else if (grade === -3) await page.keyboard.press('End');
-  else {
-    await page.keyboard.press('0');
-    for (let i = 0; i < Math.abs(grade); i++) await page.keyboard.press(grade > 0 ? 'ArrowUp' : 'ArrowDown');
-  }
-  const now = Number(await slider.getAttribute('aria-valuenow'));
-  if (now !== grade) throw new Error(`${name} 슬라이더 값 ${now} ≠ ${grade}`);
-  await page.keyboard.press('Enter'); // 이 등급으로 확인 · 다음 학생
-}
-async function addRelation(page, rel) {
-  await selectHomeroomStudent(page, rel.from);
-  await page.selectOption('#s2-rel-type', rel.type);
-  await page.fill('#s2-rel-q', rel.to);
-  await page.locator('ul[aria-label="찾은 학생"] button', { hasText: rel.to }).first().click();
-  if (rel.memo) await page.fill('#s2-rel-reason', rel.memo);
-  await page.getByRole('button', { name: '관계 등록', exact: true }).click();
-  await page.waitForFunction((to) => [...document.querySelectorAll('.split-side .dev-line')].some((li) => li.textContent.includes(to)), rel.to);
-}
-async function homeroomSubmit(page, key) {
-  await page.getByLabel('파일 비밀번호(담당 선생님께 받은 우리 반 비밀번호)').fill(key);
-  const btn = page.locator('[data-tour="s2-btn-submit"]');
-  await page.waitForFunction(() => !document.querySelector('[data-tour="s2-btn-submit"]')?.disabled);
-  const t0 = Date.now();
-  const d = await download(page, () => btn.click());
-  return { ...d, ms: Date.now() - t0 };
-}
-
 // ---------------------------------------------------------------------------
 // 담당자 쪽 도우미
 // ---------------------------------------------------------------------------
@@ -213,6 +140,15 @@ async function coordinatorSetup(page, origin, { rosterFile, scoresFile = null, c
   await page.goto(`${origin}/`);
   await page.click('[data-tour="s0-role-coordinator"]');
   await waitScreen(page, 'S1');
+  const chooser = page.locator('[data-tour="s1-mode-chooser"]');
+  const repair = chooser.locator('[data-tour="s1-mode-repair"]');
+  const full = chooser.locator('[data-tour="s1-mode-full"]');
+  check(await repair.isVisible() && (await repair.locator('strong').innerText()) === '기존 반편성안 보정 (추천)'
+    && (await repair.innerText()).includes('평가 담당자가 작성한 반편성 엑셀을 바탕으로 문제 조합을 해결하고 기존 배정을 최대한 유지합니다.'), '보정 방식 추천과 안내 문구');
+  check(await full.isVisible() && (await full.locator('strong').innerText()) === '전체 자동 반편성'
+    && (await full.innerText()).includes('학생 명단과 성적, 담임교사 입력 정보를 바탕으로 새로운 반편성안을 자동으로 생성합니다.'), '전체 자동 방식과 안내 문구');
+  await full.click();
+  check(await full.getAttribute('aria-pressed') === 'true', '전체 자동 반편성을 선택함');
   await page.locator('[data-tour="s1-import-roster"] input[type=file]').setInputFiles(rosterFile);
   await page.waitForSelector('text=/학생 \\d+명을 읽었습니다/', { timeout: 20000 });
   const readText = await textOf(page.locator('.banner--ok', { hasText: '명을 읽었습니다' }));
@@ -246,20 +182,24 @@ async function coordinatorSetup(page, origin, { rosterFile, scoresFile = null, c
   }
   return { readText, scoreText, packs, buildPacksMs: m.packs - m.click, classes: n };
 }
-async function importSubmissions(page, files) {
-  // 지난번 '방금 연 결과' 목록을 지워 이번 결과만 읽는다
-  const clear = page.locator('section[aria-labelledby="s3-import"]').getByRole('button', { name: '목록 지우기', exact: true });
-  if (await clear.count()) await clear.click();
-  await page.waitForFunction(() => document.querySelectorAll('[aria-labelledby="s3-import"] .dev-line').length === 0);
-  const t0 = await page.evaluate(() => performance.now());
-  await page.locator('[data-tour="s3-dropzone"] input[type=file]').setInputFiles(files);
-  await page.waitForFunction((n) => document.querySelectorAll('[aria-labelledby="s3-import"] .dev-line').length >= n && !document.querySelector('.busy-bar'), files.length, { timeout: 60000 });
-  await sleep(100);
-  const t1 = await page.evaluate(() => performance.now());
-  const lines = await page.locator('[aria-labelledby="s3-import"] .dev-line').allInnerTexts();
-  return { lines, ms: t1 - t0 };
-}
 /** 앞 시나리오가 실패해 가이드가 켜진 채 남았으면 정리(다음 시나리오가 엉뚱하게 막히지 않게) */
+// 가이드의 자동 스크롤과 Playwright의 클릭 전 스크롤이 서로 방해하지 않게 한다.
+// 실제 단추 중앙이 가려지지 않은 상태에서만 일반 마우스 클릭을 시도한다.
+async function clickTourTarget(page, id) {
+  const target = page.locator('[data-tour="' + id + '"]');
+  await target.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
+  await page.waitForFunction(async id => {
+    const el = document.querySelector('[data-tour="' + id + '"]');
+    if (!el) return false;
+    const a = el.getBoundingClientRect();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const b = el.getBoundingClientRect();
+    return a.top === b.top && a.left === b.left &&
+      el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+  }, id);
+  await target.click();
+}
+
 async function ensureNoTour(page) {
   if (await page.locator('.tribbon-exit').count()) { await page.click('.tribbon-exit'); await page.waitForSelector('.tcoach', { state: 'detached' }).catch(() => {}); notes.push('앞 시나리오가 끝나지 않아 가이드를 강제로 종료함'); }
   if (await page.locator('.tip').count()) await page.keyboard.press('Escape');
@@ -564,7 +504,7 @@ try {
     await waitScreen(page, 'S5');
     const duet = page.locator('[data-tour="s5-student-card-duet"]');
     await duet.waitFor({ timeout: 20000 });
-    await duet.click();
+    await clickTourTarget(page, 's5-student-card-duet');
     await page.waitForFunction(() => document.querySelector('.tcoach-title')?.textContent.includes('다른 반의'), null, { timeout: 10000 });
     check((await page.locator('.scard[aria-pressed="true"]').count()) === 2, '듀엣 한 명을 누르면 두 명이 함께 선택');
     const colA = await duet.evaluate((el) => el.closest('.board-col').getAttribute('aria-label'));
@@ -640,7 +580,7 @@ try {
     await page.getByRole('button', { name: '다음 ▸', exact: true }).click(); // 미검토 학생
     await page.waitForFunction(() => document.querySelector('.tcoach-title')?.textContent.includes('미검토'));
     const firstName = await textOf(page.locator('[data-tour="s2-first-unreviewed"]'));
-    await page.click('[data-tour="s2-first-unreviewed"]');
+    await clickTourTarget(page, 's2-first-unreviewed');
     await page.waitForFunction(() => document.querySelector('.tcoach-title')?.textContent.includes('슬라이더'), null, { timeout: 10000 });
     check((await textOf(page.locator('.split-side h2'))).includes(firstName), `미검토 학생(${firstName}) 클릭 → 오른쪽 입력 패널`);
     const slider = page.locator('[data-tour="s2-grade-slider"]');
@@ -670,7 +610,7 @@ try {
   // -------------------------------------------------------------------------
   await r.scenario('SEL. data-tour 선택자가 실제 화면에 렌더되는지(계약 20개 + 설명 보기 대상)', async () => {
     await ensureNoTour(page);
-    const counts = async () => page.evaluate((ids) => Object.fromEntries(ids.map((id) => [id, document.querySelectorAll(`[data-tour="${id}"]`).length])), [...new Set([...TOUR_CONTRACT_IDS, ...Object.values(SCREEN_HELP_TOURS).flat().flatMap((h) => (h.targets || []).map((t) => (t.match(/data-tour="([^"]+)"/) || [])[1]).filter(Boolean))])]);
+    const counts = async () => page.evaluate((ids) => Object.fromEntries(ids.map((id) => [id, document.querySelectorAll(`[data-tour="${id}"]`).length])), [...new Set([...TOUR_CONTRACT_IDS, ...TOUR_REPAIR_CONTRACT_IDS, ...Object.values(SCREEN_HELP_TOURS).flat().flatMap((h) => (h.targets || []).map((t) => (t.match(/data-tour="([^"]+)"/) || [])[1]).filter(Boolean))])]);
     const seen = {};
     const visit = async (code, nav) => { await nav(); await waitScreen(page, code); await sleep(300); for (const [k, v] of Object.entries(await counts())) if (v) seen[k] = (seen[k] ?? 0) + v; };
     await visit('S0', () => page.click('.brand'));
@@ -690,6 +630,24 @@ try {
     if (await hp.locator('[data-tour="s2-grade-slider"]').count()) seen['s2-grade-slider'] = 1;
     if (await hp.locator('[data-tour="s2-relation-search"]').count()) seen['s2-relation-search'] = 1;
     await hp.close();
+    // 전체 자동에서는 숨겨지는 설명 대상은 별도 연습 프로젝트에서 직접 찾는다.
+    const repairCtx = await newContext(browser, server.origin);
+    contexts.push(repairCtx);
+    const rp = await repairCtx.newPage();
+    try {
+      await rp.goto(server.origin);
+      await rp.click('[data-tour="btn-start-repair-tour"]');
+      for (const [step, screen] of [[2, 'S1'], [5, 'S3'], [8, 'S4']]) {
+        await rp.locator('.tcoach-toc-toggle').first().click();
+        await rp.locator('.tcoach-toc li').nth(step - 1).locator('button').click();
+        await waitScreen(rp, screen, 60000);
+        for (const id of TOUR_REPAIR_CONTRACT_IDS.filter(id => id.startsWith(screen.toLowerCase() + '-'))) {
+          await rp.locator('[data-tour="' + id + '"]').waitFor({ state: 'attached' });
+          seen[id] = 1;
+        }
+      }
+      check(TOUR_REPAIR_CONTRACT_IDS.every(id => seen[id]), '보정 안내 대상도 해당 화면에 렌더');
+    } finally { await rp.close(); }
     const missingContract = TOUR_CONTRACT_IDS.filter((id) => !seen[id]);
     check(missingContract.length === 0, `계약 data-tour ${TOUR_CONTRACT_IDS.length}개 모두 실제 화면에 렌더`, missingContract.length ? missingContract : undefined);
     const helpIds = [...new Set(Object.entries(SCREEN_HELP_TOURS).filter(([s]) => s !== 'S7').flatMap(([, list]) => list.flatMap((h) => (h.targets || []).map((t) => (t.match(/data-tour="([^"]+)"/) || [])[1]).filter(Boolean))))];
@@ -1248,7 +1206,7 @@ try {
       });
       await gnext(); await gnext();
       await titleHas('미검토');
-      await g.click('[data-tour="s2-first-unreviewed"]');
+      await clickTourTarget(g, 's2-first-unreviewed');
       await titleHas('슬라이더');
       await sleep(700);
       const g4 = await geo('[data-tour="s2-grade-slider"]');
@@ -1311,7 +1269,7 @@ try {
       await waitScreen(g, 'S5', 60000);
       const duet = g.locator('[data-tour="s5-student-card-duet"]');
       await duet.waitFor({ timeout: 60000 });
-      await duet.click();
+      await clickTourTarget(g, 's5-student-card-duet');
       await titleHas('다른 반의');
       await sleep(700);
       const g9 = await geo('[data-tour="s5-preview-panel"]');

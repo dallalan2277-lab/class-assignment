@@ -89,8 +89,12 @@ export function decodeText(bytes) {
   }
 }
 
-/** SheetJS 로 연 통합문서(workbook)의 한 시트를 2차원 배열로(선택 어댑터). 숫자는 문자열로 바꾼다. */
-export function sheetRowsFromWorkbook(workbook, XLSX, { sheetName = null } = {}) {
+/**
+ * SheetJS 로 연 통합문서(workbook)의 한 시트를 2차원 배열로(선택 어댑터). 숫자는 문자열(표시 형식대로)로 바꾼다.
+ * [G2A F2] withValues:true 면 values 도 준다: rows 와 같은 위치의 "실제 칸 값"(숫자 칸은 표시 형식과 무관한 숫자, 그 밖은 rows 와 같은 글).
+ * 반·번호처럼 표시 형식(예: 0.0)에 속으면 안 되는 칸을 읽을 때 쓴다. 기본(false)은 예전과 똑같다.
+ */
+export function sheetRowsFromWorkbook(workbook, XLSX, { sheetName = null, withValues = false } = {}) {
   if (!XLSX?.utils?.sheet_to_json) return fail('XLSX_ADAPTER_REQUIRED');
   const names = workbook?.SheetNames ?? [];
   if (!names.length) return fail('NO_SHEET');
@@ -99,16 +103,24 @@ export function sheetRowsFromWorkbook(workbook, XLSX, { sheetName = null } = {})
   if (!sheet) return fail('UNKNOWN_SHEET', { sheetNames: [...names] });
   // 빈 행도 받아 원래 엑셀 행 번호를 지킨다(시트가 3행부터 시작하면 그 위치부터)
   const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: true });
+  const rawValues = withValues ? XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: true }) : null;
   let firstRow = 1;
   try { if (sheet['!ref'] && XLSX.utils.decode_range) firstRow = XLSX.utils.decode_range(sheet['!ref']).s.r + 1; } catch { firstRow = 1; }
   const rows = [];
   const rowNumbers = [];
+  const values = [];
   raw.forEach((r, i) => {
     const cells = (Array.isArray(r) ? r : []).map((v) => (v == null ? '' : String(v)));
-    if (cells.some((v) => v.trim() !== '')) { rows.push(cells); rowNumbers.push(firstRow + i); }
+    if (cells.some((v) => v.trim() !== '')) {
+      rows.push(cells); rowNumbers.push(firstRow + i);
+      if (rawValues) {
+        const rv = Array.isArray(rawValues[i]) ? rawValues[i] : [];
+        values.push(cells.map((c, j) => (typeof rv[j] === 'number' && Number.isFinite(rv[j]) ? rv[j] : c)));
+      }
+    }
   });
   if (!rows.length) return fail('EMPTY_TABLE');
-  return { ok: true, rows, rowNumbers, sheetName: name, sheetNames: [...names] };
+  return { ok: true, rows, rowNumbers, sheetName: name, sheetNames: [...names], ...(rawValues ? { values } : {}) };
 }
 
 /**
@@ -158,4 +170,52 @@ export function dataRowsAfter(rows, headerIndex, rowNumbers = null) {
   const out = [];
   for (let i = headerIndex + 1; i < rows.length; i++) out.push({ rowNumber: rowNumbers?.[i] ?? i + 1, cells: rows[i] });
   return out;
+}
+
+/**
+ * [G2A 추가] 어떤 입력이든 "시트 목록"으로: 엑셀 바이트는 시트마다(SheetJS 필요), 글·CSV 바이트·2차원 배열은 시트 하나.
+ * 이미 나눈 시트 목록 { sheets:[{ name, rows }] } 도 받는다(시험·붙여넣기 여러 번).
+ * 빈 시트는 rows:[] 로 그대로 둔다(건너뛴 사실을 호출하는 쪽이 알릴 수 있게). 기존 readTable 동작은 바꾸지 않는다.
+ * [G2A F2] 엑셀 바이트에서 읽은 시트에는 values(숫자 칸의 실제 값, rows 와 같은 위치)가 더 붙는다.
+ * @returns {{ok:true, sheets:Array<{name:string, rows:string[][], rowNumbers:number[], values?:Array<Array<string|number>>}>, source:'xlsx'|'text'|'array'} | {ok:false, code:string, message:string}}
+ */
+export function readWorkbookTables(input, { XLSX = null, delimiter = null, defaultSheetName = '시트1' } = {}) {
+  const asRows = (rows) => (rows ?? []).map((r) => (Array.isArray(r) ? r : []).map((c) => (c == null ? '' : String(c))));
+  const dropBlank = (rows, rowNumbers = null) => {
+    const outRows = [], outNums = [];
+    rows.forEach((r, i) => { if (r.some((v) => v.trim() !== '')) { outRows.push(r); outNums.push(rowNumbers?.[i] ?? i + 1); } });
+    return { rows: outRows, rowNumbers: outNums };
+  };
+  if (input && typeof input === 'object' && !Array.isArray(input) && Array.isArray(input.sheets)) {
+    const sheets = input.sheets.map((s, i) => ({ name: String(s?.name ?? `${defaultSheetName}-${i + 1}`), ...dropBlank(asRows(s?.rows)) }));
+    if (!sheets.length) return fail('NO_SHEET');
+    return { ok: true, sheets, source: 'array' };
+  }
+  if (Array.isArray(input)) {
+    const t = dropBlank(asRows(input));
+    if (!t.rows.length) return fail('EMPTY_TABLE');
+    return { ok: true, sheets: [{ name: defaultSheetName, ...t }], source: 'array' };
+  }
+  if (typeof input === 'string') {
+    const r = parseDelimited(input, { delimiter });
+    return r.ok ? { ok: true, sheets: [{ name: defaultSheetName, rows: r.rows, rowNumbers: r.rowNumbers }], source: 'text' } : r;
+  }
+  const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+  if (!(bytes instanceof Uint8Array)) return fail('EMPTY_TABLE');
+  if (looksLikeXlsx(bytes)) {
+    if (!XLSX?.read || !XLSX?.utils?.sheet_to_json) return fail('XLSX_ADAPTER_REQUIRED');
+    let wb;
+    try { wb = XLSX.read(bytes, { type: 'array' }); } catch { return fail('XLSX_READ_FAILED'); }
+    const names = wb?.SheetNames ?? [];
+    if (!names.length) return fail('NO_SHEET');
+    const sheets = names.map((name) => {
+      const r = sheetRowsFromWorkbook(wb, XLSX, { sheetName: name, withValues: true });
+      return r.ok ? { name, rows: r.rows, rowNumbers: r.rowNumbers, values: r.values } : { name, rows: [], rowNumbers: [], values: [] };
+    });
+    return { ok: true, sheets, source: 'xlsx' };
+  }
+  const dec = decodeText(bytes);
+  if (!dec.ok) return dec;
+  const r = parseDelimited(dec.text, { delimiter });
+  return r.ok ? { ok: true, sheets: [{ name: defaultSheetName, rows: r.rows, rowNumbers: r.rowNumbers }], source: 'text', encoding: dec.encoding } : r;
 }

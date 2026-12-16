@@ -2,8 +2,11 @@
 // - 136명(남 67, 여 69), 현재 5개 반(28·27·27·27·27명). 같은 씨앗값이면 늘 같은 자료가 나온다.
 // - 담당자 체험: 5개 반 제출 완료 + 관계 충돌 1건 + 필수 동반 2쌍 + 필수 분리 + 두 반이 같이 낸 관계 1건
 // - 담임 체험: 1반 28명 중 26명 검토 끝, 2명 미검토
+// - 보정 체험('repair'): 가이드 샌드박스(tutorial/tourSandbox.mjs)와 같은 자료를 그대로 쓴다 —
+//   가상학생001~136 + 가상 석차 + 석차 순으로 고르게 나눈 가상의 기초 반편성안 + 5개 반 제출 완료.
 // 순수 ESM. 화면 코드(Preact·DOM)를 쓰지 않는다.
 import { buildClassPackage, createDraftSubmission, addRelation, markSubmitted } from '../../core/collect/collector.mjs';
+import { createTutorialSandbox } from '../tutorial/tourSandbox.mjs';
 
 const SURNAMES = ['김', '이', '박', '최', '정', '강', '조', '윤', '장', '임', '한', '오', '서', '신', '권', '황', '안', '송', '류', '홍'];
 const GIVEN_M = ['가람', '나루', '다온', '라온', '마루', '바다', '새벽', '아름', '자람', '차오', '한결', '누리', '도담', '미르', '보람', '솔찬', '우람', '잔디', '초롱', '푸름', '하늘', '겨레', '노을', '단비'];
@@ -83,11 +86,21 @@ function demoSubmission(project, classId, grades, { unreviewedIds = [], submit =
 }
 
 /**
+ * 보정 방식 체험 자료(결정적: 부를 때마다 같은 자료의 새 사본). 이름은 가상학생NNN 만 쓴다.
+ * @returns {{track:'repair', role:'coordinator', screen:'S1', project, submissions}}
+ */
+export function createRepairDemoData() {
+  const sb = createTutorialSandbox('repair');
+  return { track: 'repair', role: 'coordinator', screen: sb.screen, project: sb.project, submissions: sb.submissions, hints: sb.hints };
+}
+
+/**
  * 체험 자료 만들기.
- * @param {'coordinator'|'homeroom'} track
+ * @param {'repair'|'coordinator'|'homeroom'} track
  * @returns {{track, role, screen, project, submissions?, pkg?, draft?}}
  */
 export function createDemoData(track = 'coordinator', seed = 20261216) {
+  if (track === 'repair') return createRepairDemoData();
   const project = createDemoProject(seed);
   const grades = demoGrades(project, seed);
   const of = (cid) => project.students.filter((s) => s.currentClassId === cid);

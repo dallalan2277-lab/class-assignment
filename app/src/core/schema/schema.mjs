@@ -171,14 +171,18 @@ export function validateProject(p) {
     }
   }
   const excludedIds = new Set(p.students.filter((s) => s?.excluded === true).map((s) => s.studentId));
-  for (const [i, f] of (p.fixedAssignments ?? []).entries()) {
-    if (!ids.has(f.studentId) || !tcs?.classIds?.includes(f.targetClassId)) {
+  // [G2A F2-G] 모양이 틀린 자료에서도 예외를 던지지 않고 오류 목록을 돌려준다
+  const targetIdList = Array.isArray(tcs?.classIds) ? tcs.classIds : [];
+  if (p.fixedAssignments !== undefined && !Array.isArray(p.fixedAssignments)) errors.push(err('SCHEMA_INVALID', '학급 고정 목록(fixedAssignments)은 배열이어야 합니다.', 'fixedAssignments'));
+  for (const [i, f] of (Array.isArray(p.fixedAssignments) ? p.fixedAssignments : []).entries()) {
+    if (!ids.has(f?.studentId) || !targetIdList.includes(f?.targetClassId)) {
       errors.push(err('SCHEMA_INVALID', '학급 고정 정보가 올바르지 않습니다.', `fixedAssignments[${i}]`));
     } else if (excludedIds.has(f.studentId)) {
       errors.push(err('EXCLUDED_FIXED', '제외 학생(전출 등)은 학급 고정을 할 수 없습니다.', `fixedAssignments[${i}]`));
     }
   }
   errors.push(...validateG1ProjectFields(p));
+  errors.push(...validateRepairFields(p));
   return errors;
 }
 
@@ -277,6 +281,155 @@ function validateG1ProjectFields(p) {
           errors.push(err('SCHEMA_INVALID', '추가 규칙 자리 형식이 올바르지 않습니다.', path));
         }
       }
+    }
+  }
+  return errors;
+}
+
+// ---------------------------------------------------------------------------
+// [G2A 추가] 편성 방식 · 기초 배정안(바뀌지 않는 원본) · 보정 기준 (docs/gate2a/00_design_dual_mode.md §3)
+// 모두 "있으면 검사" — 없는 옛 자료는 'full'(전체 자동 반편성)로 지금과 똑같이 동작한다.
+// ---------------------------------------------------------------------------
+
+/** 'repair' = 기존 반편성안 보정(기초 배정안을 두고 최소 이동), 'full' = 전체 자동 반편성(기존 기능). */
+export const ASSIGNMENT_MODES = Object.freeze(['repair', 'full']);
+/** 반별 인원·남녀 수가 기초 배정에서 달라져도 되는 폭(명)으로 고를 수 있는 값. */
+export const REPAIR_TOLERANCE_VALUES = Object.freeze([0, 1, 2]);
+/**
+ * [개정 1] 보정 방식의 필수 정원 여유(명). 새 학급 최소·최대 인원 = 기초 인원 ∓ 이 값(0 미만은 0)으로 고정한다.
+ * 자동 보정이 지키는 인원 기준은 repairSettings.sizeTolerance(기본 0)이고, 이 값은 그 선택지의 최댓값과 같다.
+ */
+export const REPAIR_CAPACITY_SLACK = 2;
+const REPAIR_SETTING_KEYS = Object.freeze(['sizeTolerance', 'genderTolerance', 'limitAcademic', 'academicTolerance', 'softMoveBudget', 'resolvePreferred', 'relieveBurden']);
+
+/** 편성 방식. 값이 없으면(옛 자료) 'full'. */
+export function assignmentModeOf(project) {
+  return project?.assignmentMode ?? 'full';
+}
+
+/** 보정 기준 기본값(새 객체). null 은 "자동 기본값"(보정 계산 때 풀어 쓴다). */
+export function defaultRepairSettings() {
+  // 반 평균 제한 해제는 limitAcademic:false 로만 표현한다(academicTolerance:null 은 언제나 '자동 기본값'). [개정 1]
+  return { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, academicTolerance: null, softMoveBudget: null, resolvePreferred: true, relieveBurden: true };
+}
+
+/** 기초 배정안 학생 배정표의 내용 지문(키 정렬 결정적 JSON 의 FNV-1a). */
+export function baseAssignmentHash(assignment) {
+  return fingerprint(assignment ?? {});
+}
+
+/** 파일 이름만 남긴다(경로·폴더 이름은 저장하지 않는다). */
+export function fileNameOnly(label) {
+  const t = String(label ?? '').trim();
+  const parts = t.split(/[\\/]/);
+  return parts[parts.length - 1];
+}
+
+function validateRepairFields(p) {
+  const errors = [];
+  if (p.assignmentMode !== undefined && !ASSIGNMENT_MODES.includes(p.assignmentMode)) {
+    errors.push(err('SCHEMA_INVALID', `편성 방식은 ${ASSIGNMENT_MODES.join(', ')} 중 하나입니다.`, 'assignmentMode'));
+  }
+  const rs = p.repairSettings;
+  if (rs !== undefined) {
+    if (!rs || typeof rs !== 'object' || Array.isArray(rs)) errors.push(err('SCHEMA_INVALID', '보정 기준(repairSettings)이 올바르지 않습니다.', 'repairSettings'));
+    else {
+      const extra = Object.keys(rs).filter((k) => !REPAIR_SETTING_KEYS.includes(k));
+      if (extra.length) errors.push(err('UNEXPECTED_FIELD', `보정 기준에 허용되지 않은 항목: ${extra.join(', ')}`, 'repairSettings'));
+      for (const k of ['sizeTolerance', 'genderTolerance']) {
+        if (rs[k] !== undefined && !REPAIR_TOLERANCE_VALUES.includes(rs[k])) errors.push(err('SCHEMA_INVALID', `${k} 는 0, 1, 2 중 하나여야 합니다.`, `repairSettings.${k}`));
+      }
+      if (rs.academicTolerance !== undefined && rs.academicTolerance !== null && !(typeof rs.academicTolerance === 'number' && Number.isFinite(rs.academicTolerance) && rs.academicTolerance >= 0)) {
+        errors.push(err('SCHEMA_INVALID', '반 평균 허용 폭은 0 이상의 숫자이거나 비워 두어야 합니다(자동).', 'repairSettings.academicTolerance'));
+      }
+      if (rs.softMoveBudget !== undefined && rs.softMoveBudget !== null && !isNonNegInt(rs.softMoveBudget)) {
+        errors.push(err('SCHEMA_INVALID', '추가 이동 한도는 0 이상의 정수이거나 비워 두어야 합니다(자동).', 'repairSettings.softMoveBudget'));
+      }
+      for (const k of ['limitAcademic', 'resolvePreferred', 'relieveBurden']) {
+        if (rs[k] !== undefined && typeof rs[k] !== 'boolean') errors.push(err('SCHEMA_INVALID', `${k} 는 true/false 여야 합니다.`, `repairSettings.${k}`));
+      }
+    }
+  }
+  const ba = p.baseAssignment;
+  const baErrors = ba !== undefined && ba !== null ? validateBaseAssignment(ba, p) : [];
+  errors.push(...baErrors);
+  // 원본 자체가 올바를 때만 인원을 세어 정원을 대조한다(변조·누락이면 그 오류만 알린다)
+  if (p.assignmentMode === 'repair' && ba && !baErrors.length) errors.push(...validateRepairCapacity(ba, p));
+  return errors;
+}
+
+/**
+ * [G2A F2-H] ISO 8601 날짜·시각 글(예: 2026-12-16T09:00:00.000Z, 2026-12-16T18:00:00+09:00)이면서 실제로 있는 날짜·시각인가.
+ * 날짜만('2026-12-16')·'어제'·'2026-02-30T00:00Z' 는 아니다.
+ */
+export function isIsoDateTime(v) {
+  if (typeof v !== 'string') return false;
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-](\d{2}):(\d{2}))$/);
+  if (!m) return false;
+  const [, y, mo, d, h, mi, s = '0', , oh = '0', om = '0'] = m;
+  const Y = Number(y), M = Number(mo), D = Number(d);
+  if (M < 1 || M > 12 || D < 1 || D > new Date(Date.UTC(Y, M, 0)).getUTCDate()) return false;
+  if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59 || Number(oh) > 23 || Number(om) > 59) return false;
+  return Number.isFinite(Date.parse(v));
+}
+
+/**
+ * [G2A F2-I] 보정 방식 필수 정원 검사: 반마다 minSize = max(0, 기초 인원 − REPAIR_CAPACITY_SLACK), maxSize = 기초 인원 + REPAIR_CAPACITY_SLACK.
+ * repairSettings.sizeTolerance(자동 보정이 지키는 폭)와는 따로다. 전체 자동 방식·옛 자료(assignmentMode 없음)는 검사하지 않는다.
+ */
+function validateRepairCapacity(ba, p) {
+  const a = ba.assignment;
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return []; // 배정표 모양 오류는 validateBaseAssignment 가 알린다
+  const classes = p.targetClassSettings?.classes;
+  if (!Array.isArray(classes)) {
+    return [err('BASE_CAPACITY_MISMATCH', '보정 방식에는 반별 정원(기초 인원 ±2명)이 있어야 합니다. 기초 반편성 엑셀을 다시 가져와 주세요.', 'targetClassSettings.classes')];
+  }
+  const counts = new Map();
+  for (const cid of Object.values(a)) counts.set(cid, (counts.get(cid) ?? 0) + 1);
+  const errors = [];
+  for (const [i, c] of classes.entries()) {
+    const n = counts.get(c?.classId) ?? 0;
+    const lo = Math.max(0, n - REPAIR_CAPACITY_SLACK), hi = n + REPAIR_CAPACITY_SLACK;
+    if (c?.minSize !== lo || c?.maxSize !== hi) {
+      errors.push(err('BASE_CAPACITY_MISMATCH', `보정 방식의 반 정원은 기초 배정 인원 ±${REPAIR_CAPACITY_SLACK}명으로 고정입니다(${c?.name || c?.classId}: 기초 ${n}명 → ${lo}~${hi}명).`, `targetClassSettings.classes[${i}]`));
+    }
+  }
+  return errors;
+}
+
+/**
+ * 기초 배정안 검사: 모양, 학생(배정 대상 전원·제외 학생 없음·모르는 학생 없음), 학급(targetClassSettings.classIds 안), 내용 지문.
+ * @returns {Array<{code,message,path}>}
+ */
+export function validateBaseAssignment(ba, project) {
+  const errors = [];
+  const P = 'baseAssignment';
+  if (!ba || typeof ba !== 'object' || Array.isArray(ba)) return [err('SCHEMA_INVALID', '기초 배정안이 올바르지 않습니다.', P)];
+  if (ba.kind !== 'BaseAssignment') errors.push(err('SCHEMA_INVALID', 'kind 가 BaseAssignment 가 아닙니다.', `${P}.kind`));
+  if (ba.formatVersion !== 1) errors.push(err('UNSUPPORTED_FORMAT', '지원하지 않는 기초 배정안 형식 버전입니다.', `${P}.formatVersion`));
+  if (!isNonEmptyString(ba.importedAt)) errors.push(err('SCHEMA_INVALID', '기초 배정안을 가져온 시각이 없습니다.', `${P}.importedAt`));
+  else if (!isIsoDateTime(ba.importedAt)) errors.push(err('SCHEMA_INVALID', '기초 배정안을 가져온 시각이 올바르지 않습니다(예: 2026-12-16T09:00:00.000Z).', `${P}.importedAt`));
+  if (typeof ba.sourceLabel !== 'string' || /[\\/]/.test(ba.sourceLabel)) errors.push(err('SCHEMA_INVALID', '기초 배정안 출처는 파일 이름만 적습니다(폴더 경로 금지).', `${P}.sourceLabel`));
+  const extra = Object.keys(ba).filter((k) => !['kind', 'formatVersion', 'importedAt', 'sourceLabel', 'assignment', 'contentHash'].includes(k));
+  if (extra.length) errors.push(err('UNEXPECTED_FIELD', `기초 배정안에 허용되지 않은 항목: ${extra.join(', ')}`, P));
+  const a = ba.assignment;
+  if (!a || typeof a !== 'object' || Array.isArray(a)) { errors.push(err('SCHEMA_INVALID', '기초 배정안의 배정표가 없습니다.', `${P}.assignment`)); return errors; }
+  if (!isNonEmptyString(ba.contentHash) || ba.contentHash !== baseAssignmentHash(a)) {
+    errors.push(err('BASE_ASSIGNMENT_TAMPERED', '기초 배정안 원본이 바뀌었습니다(내용 지문이 맞지 않음). 기초 반편성 엑셀을 다시 가져와 주세요.', `${P}.contentHash`));
+  }
+  const students = Array.isArray(project?.students) ? project.students : [];
+  const byId = new Map(students.map((s) => [s?.studentId, s]));
+  const tcIds = project?.targetClassSettings?.classIds;
+  const classIds = new Set(Array.isArray(tcIds) ? tcIds : []);
+  for (const [sid, cid] of Object.entries(a)) {
+    const s = byId.get(sid);
+    if (!s) errors.push(err('BASE_ASSIGNMENT_UNKNOWN_STUDENT', '기초 배정안에 명단에 없는 학생이 있습니다.', `${P}.assignment.${sid}`));
+    else if (s.excluded === true) errors.push(err('BASE_ASSIGNMENT_EXCLUDED_STUDENT', '배정에서 빠지는 학생(전출 등)이 기초 배정안에 들어 있습니다.', `${P}.assignment.${sid}`));
+    if (!isNonEmptyString(cid) || !classIds.has(cid)) errors.push(err('BASE_ASSIGNMENT_UNKNOWN_CLASS', '기초 배정안에 새 학급 설정에 없는 반이 있습니다.', `${P}.assignment.${sid}`));
+  }
+  for (const s of students) {
+    if (s?.excluded !== true && isNonEmptyString(s?.studentId) && !Object.prototype.hasOwnProperty.call(a, s.studentId)) {
+      errors.push(err('BASE_ASSIGNMENT_MISSING_STUDENT', '기초 배정안에 빠진 학생이 있습니다.', `${P}.assignment.${s.studentId}`));
     }
   }
   return errors;

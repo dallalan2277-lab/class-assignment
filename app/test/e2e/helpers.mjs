@@ -11,7 +11,7 @@ import { chromium } from 'playwright-core';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const APP_ROOT = path.resolve(here, '..', '..');
-export const DIST = path.join(APP_ROOT, 'dist');
+export const DIST = path.resolve(APP_ROOT, process.env.E2E_DIST || 'dist');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',

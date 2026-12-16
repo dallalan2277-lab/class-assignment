@@ -3,9 +3,10 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { actions, selectors } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
 import { PreviewPanel } from '../components/PreviewPanel.jsx';
-import { StaleBanner } from '../components/StatusBanner.jsx';
+import { StaleBanner, IncompatibleBanner } from '../components/StatusBanner.jsx';
+import { academicUnitOf } from '../state/teacherText.mjs';
 import { Banner, GradeToken, MiniGradeBar, fmtTime, genderText } from '../components/common.jsx';
-import { PlanTabs } from './S4Dashboard.jsx';
+import { PlanTabs, confirmedMark } from './S4Dashboard.jsx';
 
 const HIGHLIGHT_MS = 8000;
 
@@ -45,7 +46,7 @@ export function S5Editor({ state }) {
   }, [lc?.at, fresh]);
 
   const columns = useMemo(() => {
-    if (!ctx) return [];
+    if (!ctx || ctx.incompatible) return [];
     const by = new Map(ctx.instance.classes.map((c) => [c.classId, []]));
     for (const s of ctx.instance.students) {
       if (s.excluded) continue;
@@ -55,6 +56,16 @@ export function S5Editor({ state }) {
     return ctx.instance.classes.map((c) => ({ cls: c, students: by.get(c.classId) }));
   }, [ctx?.plan, ctx?.instance]);
 
+  // [F4] 예전 학급 구성으로 만든 안은 보드를 그리지 않는다(사라진 반의 학생이 조용히 빠져 보이지 않게).
+  if (ctx?.incompatible) {
+    return (
+      <div class="page">
+        <div class="page-head"><h1>직접 고치기 — {ctx.meta.label}{confirmedMark(ctx)}</h1></div>
+        <PlanTabs state={state} />
+        <IncompatibleBanner ctx={ctx} onGoCollect={() => actions.go('S3')} />
+      </div>
+    );
+  }
   if (!ctx || !rep) {
     return (
       <div class="page">
@@ -87,12 +98,15 @@ export function S5Editor({ state }) {
   for (const c of shownCols) { const hit = c.students.find((s) => ctx.bundles.isBundled(s.studentId) && (!filtering || matches(s))); if (hit) { duetId = hit.studentId; break; } }
   let matchCount = 0;
   if (filtering) for (const c of shownCols) matchCount += c.students.filter(matches).length;
+  // [G2A] 기초 배정과 반이 달라진 학생은 카드에 '기초 ○반'을 글자로 붙인다(색만으로 구분하지 않음).
+  const base = selectors.mode(state) === 'repair' ? state.collector?.project?.baseAssignment?.assignment ?? null : null;
+  const baseMove = selectors.baseMovedPreview(state);
   const lockedReason = confirmed ? '이미 최종 확정한 안입니다. 고치려면 [복제해서 고치기]로 새 안을 만들어 주세요.' : null;
 
   return (
     <div class="page page--wide">
       <div class="page-head">
-        <h1>직접 고치기 — {ctx.meta.label}{confirmed ? ' (최종 확정)' : ''}</h1>
+        <h1>직접 고치기 — {ctx.meta.label}{confirmedMark(ctx)}</h1>
         <p>학생을 눌러 고르면 오른쪽에서 결과를 먼저 보여 줍니다. 필수 조건에 걸리는 변경은 적용되지 않습니다.{state.council ? ' 지금 협의회가 열려 있어, 확정한 변경은 참여 선생님 화면과 전자칠판에 바로 나타납니다.' : ''}</p>
       </div>
       <PlanTabs state={state} />
@@ -162,6 +176,7 @@ export function S5Editor({ state }) {
                           <span class="scard-main">
                             <span class="scard-name">{bundled ? <span aria-label="필수 동반 묶음">🔗 </span> : null}{s.name}</span>
                             <span class="scard-sub">{L.currentShort(s.currentClassId)} {s.currentNumber}번 · {genderText(s.gender)}{changedIds.has(id) ? ' · 방금 바뀜' : ''}</span>
+                            {base && base[id] && base[id] !== cls.classId ? <span class="scard-sub scard-base">기초 {L.target(base[id])}에서 옮김</span> : null}
                           </span>
                           <span class="row" style={{ flexWrap: 'nowrap', gap: '4px' }}>
                             {a ? <span class="pick-tag pick-tag--a">내 쪽</span> : b ? <span class="pick-tag pick-tag--b">상대</span> : null}
@@ -179,12 +194,15 @@ export function S5Editor({ state }) {
         </div>
 
         <div class="split-side">
+          {baseMove ? (
+            <p class="compare-line" role="status">기초 배정과 달라지는 학생 수 <strong>{baseMove.before}명 → {baseMove.after}명</strong></p>
+          ) : null}
           <PreviewPanel
             ctx={ctx} selection={sel} moveTarget={state.moveTarget} pv={pv}
             className={L.target} studentName={L.studentFull}
             onCommit={actions.commitEdit} onCancel={actions.clearSelect}
             onConfirmSwitch={actions.confirmSwitchSel} onCancelSwitch={actions.cancelSwitchSel}
-            lockedReason={lockedReason}
+            lockedReason={lockedReason} unit={academicUnitOf(state.collector?.project ?? state.project)}
           />
         </div>
       </div>

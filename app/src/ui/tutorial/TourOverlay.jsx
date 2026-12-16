@@ -30,6 +30,7 @@ const ADVANCE_DELAY_MS = 500; // 실습을 마친 뒤 다음 장면으로 넘어
 const DEFAULT_GRACE_MS = 1200; // 실습 직후 앱이 스스로 다음 화면을 띄울 때까지 기다리는 시간
 const MISSING_AFTER_MS = 6000; // 이만큼 기다려도 대상이 없으면 "지금은 보이지 않아요"로 바꿈
 const SAMPLE_AFTER_MS = 250;
+const RESCROLL_MS = 700; // 대상이 화면 밖에 그대로 있으면(화면 전환 때 앱이 맨 위로 되돌린 경우 등) 이만큼 뒤 다시 스크롤
 const NUDGE_MS = 3200;
 const ESC_TWICE = '가이드를 끝내려면 Esc를 한 번 더 눌러 주세요.';
 const ACTIVE_CLASS = 'tour-coach-active'; // <html> 에 붙는다: 위쪽 띠 높이만큼 화면을 아래로 내림
@@ -46,6 +47,19 @@ const GENERIC_MISSING = '이 부분이 지금 화면에 보이지 않아요. [�
  * firstOnly: 선택자마다 처음 보이는 것 하나만 — 코치 단계에서 같은 표시가 여러 개일 때(🔗 듀엣 카드 등)
  *            구멍이 화면 전체로 커지지 않게 한다.
  */
+/**
+ * 접힌 <details> 안(요약 줄 제외)에 있는가. 일부 브라우저는 접힌 내용에도 크기를 돌려주므로
+ * 크기만으로는 "보인다"고 판단할 수 없다(보정 방식 S1 의 접힌 '기초 배정안 다시 가져오기' 등).
+ */
+function insideClosedDetails(el) {
+  for (let d = el.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) {
+    if (d.open) continue;
+    const summary = d.querySelector(':scope > summary');
+    if (!summary || !summary.contains(el)) return true;
+  }
+  return false;
+}
+
 function visibleElements(selectors, firstOnly = false) {
   const out = [];
   for (const s of selectors || []) {
@@ -57,7 +71,7 @@ function visibleElements(selectors, firstOnly = false) {
     }
     for (const el of found) {
       if (el.closest(`[${OVERLAY_ATTR}]`)) continue;
-      if (!isVisibleRect(el.getBoundingClientRect())) continue;
+      if (!isVisibleRect(el.getBoundingClientRect()) || insideClosedDetails(el)) continue;
       out.push(el);
       if (firstOnly) break;
     }
@@ -170,7 +184,7 @@ function storages() {
 
 /**
  * @param {object} props
- * @param {'coordinator'|'homeroom'} [props.track]
+ * @param {'repair'|'coordinator'|'homeroom'} [props.track]
  * @param {string} [props.screen]                현재 화면 코드(S0~S9). 모르면 생략
  * @param {(screen:string)=>void} [props.onNavigate]      가이드가 그 화면으로 옮겨 달라고 할 때
  * @param {(sandbox:object)=>void} [props.onEnterSandbox] 가상 학생 자료를 넣을 때(실제 작업은 보관)
@@ -202,7 +216,7 @@ export function CoachOverlay(props) {
   live.current = props;
   const st = useRef({
     index: 0, enteredAt: 0, enteredBy: 'start', navigated: false, scrolled: false, done: false, sampled: false,
-    pointerInside: false, timer: 0, nudgeTimer: 0, exited: false, sandbox: null, lastHole: undefined, paintedEntry: -1,
+    pointerInside: false, timer: 0, nudgeTimer: 0, exited: false, sandbox: null, lastHole: undefined, paintedEntry: -1, scrolledAt: 0,
     status: 'none', side: 'bottom', sideWidth: '', escAt: -1e9, ribbonH: -1, ready: new Set(),
   }).current;
 
@@ -316,9 +330,14 @@ export function CoachOverlay(props) {
       if (els.length) {
         if (!st.scrolled) {
           st.scrolled = true;
+          st.scrolledAt = now;
           bringIntoView(els[0]);
         }
         hole = boxOf(els, HOLE_PAD);
+        if (!hole && now - st.scrolledAt > RESCROLL_MS) {
+          st.scrolledAt = now;
+          bringIntoView(els[0]);
+        }
         nextStatus = 'found';
       } else {
         const grace = st.enteredBy === 'action' ? beat.graceMs ?? DEFAULT_GRACE_MS : 0;
@@ -752,7 +771,7 @@ export function HelpSpotlight(props) {
 
 /**
  * @param {object} props
- * @param {(track:'coordinator'|'homeroom')=>void} [props.onStartCoach] "가이드와 함께 시작"을 골랐을 때
+ * @param {(track:'repair'|'coordinator'|'homeroom')=>void} [props.onStartCoach] "가이드와 함께 시작"을 골랐을 때(담당자 → 추천 방식인 보정 트랙)
  * @param {()=>void} [props.onStartNow]                                "바로 시작하기"(Esc 포함)
  * 기억하는 것은 `ca_seen_welcome=1` 하나뿐이다(이번 창은 sessionStorage, 표시했을 때만 localStorage).
  */
@@ -794,12 +813,15 @@ export function WelcomeModal(props) {
           <p class="twelcome-lead">
             처음이라면 가상 학생 136명으로 먼저 연습해 볼 수 있어요. 연습에서 누른 것은 실제 자료에 남지 않아요.
           </p>
+          <p class="twelcome-lead">
+            반편성 방식은 두 가지예요. 평가 담당자의 기초 반편성안을 최대한 그대로 두고 문제만 고치는 "기존 반편성안 보정"(추천)과, 반을 처음부터 새로 나누는 "전체 자동 반편성"이에요.
+          </p>
 
           <h3 class="twelcome-group">🌱 처음이에요 — 가이드와 함께 시작</h3>
           <div class="twelcome-choices">
-            <button type="button" class="twelcome-choice" ref={firstRef} onClick={() => choose('coordinator')}>
+            <button type="button" class="twelcome-choice" ref={firstRef} onClick={() => choose(tracks.repair ? 'repair' : 'coordinator')}>
               <strong>반편성 담당자</strong>
-              <span>{tracks.coordinator?.summary}</span>
+              <span>{tracks.repair ? `추천 방식 "${tracks.repair.title.replace(/ 가이드$/, '')}" — ${tracks.repair.summary}` : tracks.coordinator?.summary}</span>
             </button>
             <button type="button" class="twelcome-choice" onClick={() => choose('homeroom')}>
               <strong>담임 선생님</strong>
@@ -815,7 +837,7 @@ export function WelcomeModal(props) {
             <button type="button" class="tbtn" onClick={() => choose(null)}>바로 시작하기</button>
           </div>
           <p class="twelcome-note">
-            이 안내를 봤다는 표시 하나만 브라우저에 남겨요. 학생 정보와 비밀번호는 저장하지 않아요. 가이드는 위쪽 "▶ 가이드" 버튼으로 언제든 다시 볼 수 있어요.
+            이 안내를 봤다는 표시 하나만 브라우저에 남겨요. 학생 정보와 비밀번호는 저장하지 않아요. 가이드는 위쪽 "▶ 가이드" 버튼으로 언제든 다시 볼 수 있고, "전체 자동 반편성" 연습은 처음 화면의 연습 단추에서 고를 수 있어요.
           </p>
         </div>
       </div>
@@ -830,7 +852,7 @@ export function WelcomeModal(props) {
 /**
  * @param {object} props
  * @param {null|'welcome'|'coach'|'help'} props.mode
- * @param {'coordinator'|'homeroom'} [props.track]   coach 일 때
+ * @param {'repair'|'coordinator'|'homeroom'} [props.track]   coach 일 때
  * @param {string} [props.screen]                    현재 화면 코드
  * @param {(track:string)=>void} [props.onStartCoach] 환영 카드에서 가이드를 골랐을 때 → mode='coach', track 으로 바꿔 주세요
  * @param {(reason:string)=>void} [props.onClose]     어떤 모드든 닫힐 때 → mode=null 로 바꿔 주세요

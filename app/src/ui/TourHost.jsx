@@ -1,6 +1,6 @@
 // TourHost.jsx — 가이드(▶ 가이드 · ? 설명 보기 · 첫 진입 환영 카드)를 앱 상태 저장소에 연결하는 꽂이.
 // main.jsx 에서 <App tourSlot={(api) => <TourHost api={api} />} /> 로 꽂는다.
-//  - 머리 줄 [? 설명 보기]·[▶ 가이드], S0 [담당자/담임 흐름 체험하기] 는 actions.requestTour(kind) 를 부르고,
+//  - 머리 줄 [? 설명 보기]·[▶ 가이드], S0 [보정·전체 자동·담임 연습] 단추는 actions.requestTour(kind) 를 부르고,
 //    여기서 store.setTourHandler 로 가로채 TourOverlay 를 연다(내장 대체 동작은 쓰지 않는다).
 //  - 가이드를 시작하면 TourOverlay 가 onEnterSandbox 로 가상 학생 136명을 넣는다 → appStore 가 지금 작업을 통째로 보관.
 //    어떤 길로 끝나든 onExitSandbox 가 한 번 불려 보관한 작업을 그대로 되돌린다.
@@ -23,7 +23,8 @@ export function TourHost({ api }) {
         else t.openHelp();
         return true;
       }
-      if (req.kind === 'coordinator' || req.kind === 'homeroom') { t.startCoach(req.kind); return true; }
+      // req.track: 'repair'(보정) | 'coordinator'(전체 자동) | 'homeroom'(담임). [▶ 가이드]는 appStore 가 지금 방식에 맞춰 골라 준다.
+      if (req.track) { t.startCoach(req.track); return true; }
       if (req.kind === 'tutorial') { t.startCoach((req.role ?? r) === 'homeroom' ? 'homeroom' : 'coordinator'); return true; }
       return false;
     });

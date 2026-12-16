@@ -2,6 +2,8 @@
 // 필수 조건에 하나라도 걸리면 [확정] 버튼을 끈다(교사 승인 없이 필수 조건을 풀지 않는다).
 import { comparisonLine } from '../../core/editor/selection.mjs';
 import { MiniGradeBar, fmtGrade, fmt1 } from './common.jsx';
+import { warningText } from './MetricsTable.jsx';
+import { academicMeanLabel } from '../state/teacherText.mjs';
 
 const ROWS = [
   ['size', '인원'], ['M', '남'], ['F', '여'], ['pos', '양(+) 학생 수'], ['neg', '음(−) 학생 수'],
@@ -15,7 +17,21 @@ function Change({ before, after, digits = 0 }) {
   return <span><span class="muted">{f(before)}</span> → <strong>{f(after)}</strong></span>;
 }
 
-export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studentName, onCommit, onCancel, onConfirmSwitch, onCancelSwitch, lockedReason = null, tour = 's5-preview-panel' }) {
+/**
+ * [F4] 미리보기 경고 문장. 쏠림 경고는 균형표와 같은 함수(warningText)로 쓴다 — 기대보다 적은 쪽은 '…명뿐입니다'.
+ * preview.warnings 에는 수치가 없으므로 바꾼 뒤 지표(preview.report.warnings)에서 같은 경고의 수치를 찾아 붙인다.
+ */
+function previewWarningText(w, preview, className) {
+  if (w.text) return w.text;
+  const k = (x) => `${x.code}|${x.classId ?? ''}|${x.grade ?? ''}|${x.key ?? ''}`;
+  const full = (preview.report?.warnings ?? []).find((x) => k(x) === k(w));
+  if (full && Number.isFinite(full.count) && Number.isFinite(full.expected)) return warningText({ ...w, ...full }, className);
+  if (w.code === 'EXTREME_CONCENTRATION') return `${className(w.classId)}의 ${fmtGrade(w.grade)} 학생 수가 고르게 나눈 것과 크게 달라집니다.`;
+  if (w.code === 'POS_NEG_COUNT_IMBALANCE') return `${className(w.classId)}의 ${w.key === 'pos' ? '양(+)' : '음(−)'} 등급 학생 수가 다른 반과 크게 달라집니다.`;
+  return '합계는 비슷해 보여도 학생 수 분포가 한쪽으로 쏠립니다.';
+}
+
+export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studentName, onCommit, onCancel, onConfirmSwitch, onCancelSwitch, lockedReason = null, tour = 's5-preview-panel', unit = null }) {
   const hasSel = !!selection?.sideA;
   const preview = pv?.preview ?? null;
   const isMove = pv?.op?.command === 'MOVE';
@@ -87,12 +103,7 @@ export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studen
             <div class="banner banner--warn" role="status">
               <p class="banner-title">적용은 할 수 있지만 확인해 주세요</p>
               <ul>
-                {preview.warnings.map((w, i) => (
-                  <li key={i}>{w.text ?? (w.code === 'EXTREME_CONCENTRATION'
-                    ? `${className(w.classId)}에 ${fmtGrade(w.grade)} 학생이 몰립니다.`
-                    : w.code === 'POS_NEG_COUNT_IMBALANCE' ? `${className(w.classId)}의 ${w.key === 'pos' ? '양(+)' : '음(−)'} 등급 학생 수가 다른 반과 크게 달라집니다.`
-                      : '합계는 비슷해 보여도 학생 수 분포가 한쪽으로 쏠립니다.')}</li>
-                ))}
+                {preview.warnings.map((w, i) => <li key={i}>{previewWarningText(w, preview, className)}</li>)}
               </ul>
             </div>
           ) : null}
@@ -115,7 +126,7 @@ export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studen
                 ))}
                 {acad ? (
                   <tr>
-                    <th scope="row">성적 평균</th>
+                    <th scope="row">{academicMeanLabel(unit)}</th>
                     {classIds.map((cid) => <td class="num" key={cid}><Change before={preview.deltas[cid].before.acadMean} after={preview.deltas[cid].after.acadMean} digits={1} /></td>)}
                   </tr>
                 ) : null}

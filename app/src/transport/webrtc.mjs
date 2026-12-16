@@ -121,8 +121,8 @@ export class RtcPeerLink {
     this.sessionId = sessionId;
     this.onMessage = onMessage;
     this.onStatus = onStatus;
-    this._setTimeout = setTimeoutImpl;
-    this._clearTimeout = clearTimeoutImpl;
+    this._setTimeout = (fn, ms) => setTimeoutImpl(fn, ms); // 브라우저 타이머를 this 에 묶어 부르면 Illegal invocation
+    this._clearTimeout = (t) => clearTimeoutImpl(t);
     this.status = RTC_STATUS.IDLE;
     this.errorCode = null;
     this.pc = null;

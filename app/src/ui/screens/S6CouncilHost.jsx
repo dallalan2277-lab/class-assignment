@@ -86,7 +86,7 @@ export function S6CouncilHost({ state }) {
             <li>협의회를 여는 동안에는 지금 보고 있는 <strong>{ctx.meta.label}</strong>만 다룹니다.</li>
           </ul>
           <div class="row">
-            <button type="button" class="btn btn--primary btn--lg" disabled={ctx.plan.status === 'confirmed'} onClick={actions.openCouncil}>협의회 열기</button>
+            <button type="button" class="btn btn--primary btn--lg" disabled={ctx.plan.status === 'confirmed' || ctx.incompatible} onClick={actions.openCouncil}>협의회 열기</button>
             <button type="button" class="btn btn--lg" data-tour="s6-btn-open-whiteboard" disabled title="협의회를 먼저 열어 주세요">전자칠판 창 열기</button>
           </div>
           {ctx.plan.status === 'confirmed' ? <p class="small muted">이미 최종 확정한 안입니다. 다시 협의하려면 직접 고치기 화면에서 복제해 주세요.</p> : null}
