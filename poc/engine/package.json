@@ -1,0 +1,14 @@
+{
+  "name": "class-assignment-engine-poc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Gate 0 PoC: browser-runnable class assignment engines (HiGHS WASM MILP, JS LNS/SA, zigzag baseline) + benchmark. Synthetic data only.",
+  "scripts": {
+    "bench": "node benchmark.mjs",
+    "test:validator": "node ../synthetic/validator.test.mjs"
+  },
+  "dependencies": {
+    "highs": "1.16.0"
+  }
+}

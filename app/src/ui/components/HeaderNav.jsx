@@ -1,0 +1,84 @@
+// HeaderNav.jsx — 머리 줄: 역할 표시, 단계 이동, 설명·가이드, 작업 파일 저장/불러오기, 개인정보 안내
+import { useState } from 'preact/hooks';
+import { actions, readFileBytes } from '../state/appStore.mjs';
+import { FileButton, SecretField } from './common.jsx';
+
+const ROLE_LABEL = { coordinator: '반편성 담당자', homeroom: '담임 선생님', participant: '협의회 참여 교사', board: '전자칠판' };
+const COORDINATOR_STEPS = [
+  ['S1', '① 준비'], ['S3', '② 수합·자동 편성'], ['S4', '③ 결과 보기'], ['S5', '④ 직접 고치기'], ['S6', '⑤ 협의회'], ['S9', '⑥ 최종 확정'],
+];
+
+function WorkspacePanel({ state, onClose }) {
+  const [saveKey, setSaveKey] = useState('');
+  const [loadKey, setLoadKey] = useState('');
+  const [file, setFile] = useState(null);
+  const canSave = !!state.collector && saveKey.length >= 8;
+  return (
+    <div class="header-pop panel" role="dialog" aria-label="작업 파일 저장과 불러오기">
+      <div class="row">
+        <h2>작업 파일</h2>
+        <button type="button" class="btn btn--ghost row-end" onClick={onClose}>닫기</button>
+      </div>
+      <p class="small muted">작업 파일은 비밀번호로 잠근 파일입니다. 이 PC에만 내려받고, 서버로 보내지 않습니다. 반별 비밀번호는 파일에 들어가지 않습니다.</p>
+      <div class="stack">
+        <h3>저장하기</h3>
+        {state.collector
+          ? <>
+            <SecretField label="작업 파일 비밀번호(8자 이상)" value={saveKey} onInput={setSaveKey} hint="잊어버리면 파일을 열 수 없습니다." />
+            <button type="button" class="btn btn--primary" disabled={!canSave} onClick={async () => { const r = await actions.saveWorkspace(saveKey); if (r.ok) { setSaveKey(''); onClose(); } }}>작업 파일 내려받기</button>
+          </>
+          : <p class="muted">아직 저장할 작업이 없습니다. 명단을 불러온 뒤부터 저장할 수 있습니다.</p>}
+      </div>
+      <div class="subblock">
+        <h3>불러오기</h3>
+        <div class="row">
+          <FileButton label="작업 파일 고르기" accept=".classpack" onFiles={(files) => setFile(files[0])} />
+          <span class="muted">{file ? file.name : '고른 파일 없음'}</span>
+        </div>
+        <SecretField label="작업 파일 비밀번호" value={loadKey} onInput={setLoadKey} minLength={1} />
+        <button
+          type="button" class="btn" disabled={!file || !loadKey}
+          onClick={async () => { const r = await actions.loadWorkspace(await readFileBytes(file), loadKey); if (r.ok) { setLoadKey(''); setFile(null); onClose(); } }}
+        >불러오기(지금 화면의 작업을 바꿉니다)</button>
+      </div>
+    </div>
+  );
+}
+
+export function HeaderNav({ state }) {
+  const [wsOpen, setWsOpen] = useState(false);
+  const { role, screen } = state;
+  const hasPlan = !!state.activePlanId;
+  const enabled = { S1: true, S3: !!state.collector, S4: hasPlan, S5: hasPlan, S6: hasPlan, S9: hasPlan };
+  const inTutorial = !!state.tutorial?.active;
+  return (
+    <header class="app-header">
+      <button type="button" class="brand" onClick={() => actions.goHome()} title="처음 화면(역할 고르기)으로">반편성</button>
+      {role ? <span class="role-tag">{ROLE_LABEL[role] ?? role}</span> : null}
+      {role === 'coordinator' ? (
+        <nav aria-label="담당자 작업 단계">
+          <ol class="steps">
+            {COORDINATOR_STEPS.map(([code, label]) => (
+              <li key={code}>
+                <button
+                  type="button" class="step" aria-current={screen === code ? 'step' : undefined} disabled={!enabled[code]}
+                  title={enabled[code] ? undefined : (code === 'S3' ? '명단과 설정을 먼저 마쳐 주세요' : '자동 편성으로 안을 먼저 만들어 주세요')}
+                  onClick={() => actions.go(code)}
+                >{label}</button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      ) : null}
+      <div class="header-tools">
+        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서만 처리하고, 서버나 인터넷으로 보내지 않습니다.">학생 자료는 이 PC 안에서만 처리</span>
+        {role === 'coordinator' ? (
+          <button type="button" class="btn" aria-expanded={wsOpen} disabled={inTutorial} title={inTutorial ? '체험 중에는 작업 파일을 쓰지 않습니다' : undefined} onClick={() => setWsOpen(!wsOpen)}>작업 파일 저장·불러오기</button>
+        ) : null}
+        <button type="button" class="btn" data-tour="btn-open-help" aria-pressed={state.helpOpen} onClick={() => actions.requestTour('help')}>? 설명 보기</button>
+        <button type="button" class="btn" data-tour="btn-open-tutorial" disabled={!!state.busy && !inTutorial} title={state.busy && !inTutorial ? '진행 중인 작업이 끝나면 가이드를 열 수 있습니다' : undefined} onClick={() => actions.requestTour('tutorial')}>▶ 가이드</button>
+      </div>
+      {wsOpen && role === 'coordinator' ? <WorkspacePanel state={state} onClose={() => setWsOpen(false)} /> : null}
+    </header>
+  );
+}

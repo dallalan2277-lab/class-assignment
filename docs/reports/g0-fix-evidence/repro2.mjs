@@ -1,0 +1,12 @@
+import {ParticipantClient,MSG,assignmentHash} from 'file:///C:/Users/USER/projects/class-assignment/poc/collect-sync/sync_protocol.mjs'
+const a=new ParticipantClient({clientId:'test',send:()=>{}})
+a.join('s','test')
+const snap=(version)=>({sessionId:'s',version,view:{assignment:{}},stateHash:assignmentHash(version,{})})
+a.receive({...snap(1),type:MSG.WELCOME,token:'fake'})
+a.disconnect();a.reconnect();console.log('waiting',a.display().isLive)
+a.receive({...snap(2),type:MSG.SNAPSHOT,stateHash:'bad'})
+console.log('bad',a.display().isLive,a.version,a.stats.hashMismatches)
+a.receive({...snap(1),type:MSG.WELCOME,token:'fake'})
+console.log('old',a.version)
+a.receive({type:MSG.JOIN_PENDING,sessionId:'s'})
+console.log('late',a.status)

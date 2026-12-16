@@ -1,0 +1,4 @@
+01_requirements_matrix.md: 15
+04_tech_stack_decision.md: 8
+05_architecture_and_ux_spec.md: 14
+06_teacher_questions.md: 1

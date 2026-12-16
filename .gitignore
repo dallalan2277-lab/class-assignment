@@ -1,0 +1,21 @@
+node_modules/
+dist/
+build/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
+app/test/e2e/.out/
+
+# 실제 학생 명단·성적·개인정보 파일 커밋 원천 차단
+*.xlsx
+*.xls
+*.csv
+*.hwpx
+*.hwp
+*.classpack
+*.classpack.json
+student_data/
+real_data/
+private/

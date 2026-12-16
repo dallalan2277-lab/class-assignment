@@ -1,0 +1,82 @@
+{
+  "node": "Node.js/26",
+  "date": "2026-12-16T03:02:57.690Z",
+  "results": [
+    {
+      "name": "classpack 1개 암호화/복호화 (PBKDF2 600k, 27~28명 학급)",
+      "packMedianMs": 155,
+      "unpackMedianMs": 156.6,
+      "packMs": [
+        163.2,
+        152,
+        147.4,
+        155,
+        158.7
+      ],
+      "unpackMs": [
+        149.1,
+        161.9,
+        153.9,
+        166.6,
+        156.6
+      ]
+    },
+    {
+      "name": "136명 (현재 5반 → 새 5반)",
+      "classpackFileBytes": {
+        "min": 3054,
+        "max": 3141
+      },
+      "packAllMs": 758.4,
+      "importAllDecryptValidateMergeMs": 827.5,
+      "dashboardMergeMedianMs": 0.1,
+      "snapshotMs": 2.5,
+      "participantSnapshotBytes": 16443,
+      "deltaBytesMedian": 777,
+      "swapApplyBroadcastMedianMs": 1.762,
+      "swapsAccepted": 200,
+      "swapsBlockedByMust": 6,
+      "participants": 6,
+      "allParticipantsConverged": true,
+      "mustOk": true
+    },
+    {
+      "name": "136명 (현재 5반 → 새 6반)",
+      "classpackFileBytes": {
+        "min": 3054,
+        "max": 3141
+      },
+      "packAllMs": 873.1,
+      "importAllDecryptValidateMergeMs": 978.1,
+      "dashboardMergeMedianMs": 0,
+      "snapshotMs": 1.1,
+      "participantSnapshotBytes": 16641,
+      "deltaBytesMedian": 775,
+      "swapApplyBroadcastMedianMs": 1.74,
+      "swapsAccepted": 200,
+      "swapsBlockedByMust": 6,
+      "participants": 6,
+      "allParticipantsConverged": true,
+      "mustOk": true
+    },
+    {
+      "name": "300명 (현재 10반 → 새 10반)",
+      "classpackFileBytes": {
+        "min": 3304,
+        "max": 3340
+      },
+      "packAllMs": 1931.1,
+      "importAllDecryptValidateMergeMs": 2050,
+      "dashboardMergeMedianMs": 0.2,
+      "snapshotMs": 5.5,
+      "participantSnapshotBytes": 35889,
+      "deltaBytesMedian": 779,
+      "swapApplyBroadcastMedianMs": 3.443,
+      "swapsAccepted": 200,
+      "swapsBlockedByMust": 3,
+      "participants": 6,
+      "allParticipantsConverged": true,
+      "mustOk": true
+    }
+  ]
+}

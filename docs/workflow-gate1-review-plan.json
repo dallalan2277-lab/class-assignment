@@ -1,0 +1,82 @@
+{
+  "title": "중학교 반편성 프로그램 Gate 1 최종 이중 독립 검수 — Astra 6.3 Medium + Gemini 4 Neon High",
+  "project": "C:\\Users\\USER\\projects\\class-assignment",
+  "sharedDocPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\ORCHESTRATION.md",
+  "tags": ["class-assignment", "gate1", "review"],
+  "defaultRuntimeMode": "full-access",
+  "defaultTimeout": "45 minutes",
+  "stages": [
+    {
+      "id": "g1-astra-review",
+      "name": "Gate 1 최종 1차 독립 기술·보안·E2E 검수 (Astra 6.3 Medium) 및 수정 루프",
+      "concurrency": 1,
+      "workers": [],
+      "reviewLoop": {
+        "maxRounds": 2,
+        "onExhausted": "continue",
+        "reviewer": {
+          "id": "g1-review-astra",
+          "role": "1차 독립 기술·보안·E2E 검수 (Astra 6.3 Medium)",
+          "title": "[Gate1-R1] Astra 6.3 Medium 독립 기술·보안·E2E 검수",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate1-r1-astra.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g1-review-astra.md",
+          "model": {
+            "instanceId": "codex",
+            "model": "gpt-6.3-astra",
+            "options": [{ "id": "reasoningEffort", "value": "medium" }]
+          },
+          "timeout": "45 minutes"
+        },
+        "fixer": {
+          "id": "g1-fixer-astra",
+          "role": "1차 검수 결함 수정 담당 (Opus 5.5 High)",
+          "title": "[Gate1-Fix1] Astra 독립 검수 결함 수정 및 E2E 재검증",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g1-fix-astra.md",
+          "extraBrief": "직전 Astra 6.3 Medium 검수 보고서(C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g1-review-astra.md)의 모든 결함을 빠짐없이 수정하고, app 단위 테스트(node --test test/unit/*.test.mjs)·npm.cmd run build·Playwright E2E(node test/e2e/full_flow.spec.mjs)를 모두 재실행하여 통과 증거를 g1-fix-astra.md에 남긴다. Windows PowerShell에서는 npm.cmd를 사용한다.",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "45 minutes"
+        }
+      }
+    },
+    {
+      "id": "g1-neon-cross-review",
+      "name": "Gate 1 최종 2차 독립 교차 검수 (Gemini 4 Neon High — 교사 UX·튜토리얼·최종 품질) 및 Fable 5.2 보완",
+      "concurrency": 1,
+      "workers": [],
+      "reviewLoop": {
+        "maxRounds": 2,
+        "onExhausted": "continue",
+        "reviewer": {
+          "id": "g1-review-neon",
+          "role": "2차 독립 교차 검수 (Gemini 4 Neon High)",
+          "title": "[Gate1-R2] Gemini 4 Neon 교사 UX·튜토리얼·최종 품질 검수",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate1-r2-neon.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g1-review-neon.md",
+          "model": {
+            "instanceId": "antigravity",
+            "model": "gemini-4-neon",
+            "options": [{ "id": "thought_level", "value": "high" }]
+          },
+          "timeout": "40 minutes"
+        },
+        "fixer": {
+          "id": "g1-fixer-neon",
+          "role": "2차 교차 검수 UX·튜토리얼·최종 보완 담당 (Fable 5.2 High)",
+          "title": "[Gate1-Fix2] Gemini 4 Neon 교차 검수 보완 (Fable 5.2 High)",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g1-fix-neon.md",
+          "extraBrief": "직전 Gemini 4 Neon 교차 검수 보고서(C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g1-review-neon.md)의 모든 결함(UX·문구·튜토리얼·기능·접근성 등)을 수정하고, app 단위 테스트(node --test test/unit/*.test.mjs)·npm.cmd run build·Playwright E2E(node test/e2e/full_flow.spec.mjs)를 모두 재실행해 통과 증거를 g1-fix-neon.md에 남긴다. Windows PowerShell에서는 npm.cmd를 사용한다.",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-fable-5-2",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "45 minutes"
+        }
+      }
+    }
+  ]
+}

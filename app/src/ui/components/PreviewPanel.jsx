@@ -1,0 +1,146 @@
+// PreviewPanel.jsx — S5 고정 미리보기. 바꾸기 전에 독립 검증기로 먼저 계산해 보여 주고,
+// 필수 조건에 하나라도 걸리면 [확정] 버튼을 끈다(교사 승인 없이 필수 조건을 풀지 않는다).
+import { comparisonLine } from '../../core/editor/selection.mjs';
+import { MiniGradeBar, fmtGrade, fmt1 } from './common.jsx';
+
+const ROWS = [
+  ['size', '인원'], ['M', '남'], ['F', '여'], ['pos', '양(+) 학생 수'], ['neg', '음(−) 학생 수'],
+  ['P', '양의 합계'], ['N', '음의 강도 합계'], ['g3', '+3 학생'], ['g-3', '−3 학생'],
+];
+const valueOf = (m, key) => (key === 'g3' ? m.grade[3] ?? 0 : key === 'g-3' ? m.grade[-3] ?? 0 : m[key]);
+
+function Change({ before, after, digits = 0 }) {
+  const f = (v) => (digits ? fmt1(v) : v);
+  if (before === after || (before == null && after == null)) return <span class="delta-same">{f(before)}</span>;
+  return <span><span class="muted">{f(before)}</span> → <strong>{f(after)}</strong></span>;
+}
+
+export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studentName, onCommit, onCancel, onConfirmSwitch, onCancelSwitch, lockedReason = null, tour = 's5-preview-panel' }) {
+  const hasSel = !!selection?.sideA;
+  const preview = pv?.preview ?? null;
+  const isMove = pv?.op?.command === 'MOVE';
+  const word = isMove ? '이동' : '교환';
+  const classIds = preview ? Object.keys(preview.deltas) : [];
+  const acad = !!preview?.report?.academic?.enabled;
+  const line = ctx ? comparisonLine(selection, { assignment: ctx.plan.assignment, bundles: ctx.bundles, instance: ctx.instance }) : '';
+
+  return (
+    <aside class="panel preview" data-tour={tour} aria-label="바꾸기 전 미리보기" aria-live="polite">
+      <h2>미리보기</h2>
+      {lockedReason ? <div class="banner banner--neutral" role="status"><p>{lockedReason}</p></div> : null}
+
+      {selection?.pendingSwitch ? (
+        <div class="banner banner--warn" role="alertdialog" aria-label="선택을 바꿀까요?">
+          <p>{selection.pendingSwitch.question}</p>
+          <div class="row">
+            <button type="button" class="btn btn--primary" onClick={onConfirmSwitch}>새로 고르기</button>
+            <button type="button" class="btn" onClick={onCancelSwitch}>지금 선택 그대로</button>
+          </div>
+        </div>
+      ) : null}
+      {selection?.notice ? <div class="banner banner--info" role="status"><p>{selection.notice}</p></div> : null}
+
+      {!hasSel ? (
+        <div class="empty">
+          <strong>아직 고른 학생이 없습니다.</strong>
+          <span>왼쪽 보드에서 학생을 누르면, 반을 바꾸기 전에 결과를 먼저 여기에서 보여 줍니다.</span>
+          <span>두 반에서 한 명씩(또는 같은 수만큼) 고르면 맞바꾸기, 한쪽만 고르고 다른 반 이름을 누르면 옮기기입니다. 🔗 표시가 있는 학생은 묶음이 함께 움직입니다.</span>
+        </div>
+      ) : (
+        <div class="compare-line">
+          <span class="small muted">지금 고른 학생</span>
+          <span>{line}</span>
+        </div>
+      )}
+
+      {hasSel && !pv ? <p class="muted">상대 반 학생을 고르거나, 옮길 반의 [여기로 옮기기]를 눌러 주세요.</p> : null}
+      {pv && pv.built && !pv.built.ok ? <div class="banner banner--warn" role="status"><p>{pv.built.message}</p></div> : null}
+
+      {preview ? (
+        <>
+          {preview.verdict === 'OK' ? <p class="verdict verdict--ok">{word} 가능 ✔</p> : null}
+          {preview.verdict === 'WORSE' ? <p class="verdict verdict--worse">가능하지만 균형 악화 ⚠</p> : null}
+          {preview.verdict === 'BLOCKED' ? <p class="verdict verdict--blocked" role="alert">{word} 불가 ✖</p> : null}
+
+          {preview.blocking.length ? (
+            <div class="stack">
+              <p class="strong">필수 조건 {preview.blocking.length}건에 걸립니다. 모두 풀려야 적용할 수 있습니다.</p>
+              <ul class="viol-list">
+                {preview.blocking.map((b, i) => <li key={i}>{b.text}</li>)}
+              </ul>
+              {Object.keys(preview.blockingByStudent).length ? (
+                <details>
+                  <summary class="strong">학생별로 보기</summary>
+                  <ul>
+                    {Object.entries(preview.blockingByStudent).map(([id, texts]) => (
+                      <li key={id}><strong>{studentName(id)}</strong>: {texts.length}건
+                        <ul>{texts.map((t, i) => <li key={i}>{t}</li>)}</ul>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
+
+          {preview.warnings.length ? (
+            <div class="banner banner--warn" role="status">
+              <p class="banner-title">적용은 할 수 있지만 확인해 주세요</p>
+              <ul>
+                {preview.warnings.map((w, i) => (
+                  <li key={i}>{w.text ?? (w.code === 'EXTREME_CONCENTRATION'
+                    ? `${className(w.classId)}에 ${fmtGrade(w.grade)} 학생이 몰립니다.`
+                    : w.code === 'POS_NEG_COUNT_IMBALANCE' ? `${className(w.classId)}의 ${w.key === 'pos' ? '양(+)' : '음(−)'} 등급 학생 수가 다른 반과 크게 달라집니다.`
+                      : '합계는 비슷해 보여도 학생 수 분포가 한쪽으로 쏠립니다.')}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <div class="table-wrap">
+            <table class="table">
+              <caption class="sr-only">두 반의 바꾸기 전과 후</caption>
+              <thead>
+                <tr><th scope="col">항목</th>{classIds.map((cid) => <th scope="col" class="num" key={cid}>{className(cid)}</th>)}</tr>
+              </thead>
+              <tbody>
+                {ROWS.map(([key, label]) => (
+                  <tr key={key}>
+                    <th scope="row">{label}</th>
+                    {classIds.map((cid) => {
+                      const d = preview.deltas[cid];
+                      return <td class="num" key={cid}><Change before={valueOf(d.before, key)} after={valueOf(d.after, key)} /></td>;
+                    })}
+                  </tr>
+                ))}
+                {acad ? (
+                  <tr>
+                    <th scope="row">성적 평균</th>
+                    {classIds.map((cid) => <td class="num" key={cid}><Change before={preview.deltas[cid].before.acadMean} after={preview.deltas[cid].after.acadMean} digits={1} /></td>)}
+                  </tr>
+                ) : null}
+                <tr>
+                  <th scope="row">등급 분포(전)</th>
+                  {classIds.map((cid) => <td key={cid}><MiniGradeBar grade={preview.deltas[cid].before.grade} label={`${className(cid)} 바꾸기 전`} /></td>)}
+                </tr>
+                <tr>
+                  <th scope="row">등급 분포(후)</th>
+                  {classIds.map((cid) => <td key={cid}><MiniGradeBar grade={preview.deltas[cid].after.grade} label={`${className(cid)} 바꾼 뒤`} /></td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+
+      {hasSel ? (
+        <div class="row">
+          <button type="button" class="btn btn--primary" disabled={!preview || !preview.ok || !!lockedReason} onClick={onCommit}>
+            {preview && !preview.ok ? '필수 조건 때문에 적용할 수 없음' : `이대로 ${word} 확정`}
+          </button>
+          <button type="button" class="btn" onClick={onCancel}>선택 취소</button>
+        </div>
+      ) : null}
+    </aside>
+  );
+}

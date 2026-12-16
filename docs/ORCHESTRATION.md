@@ -1,0 +1,114 @@
+# 중학교 반편성 프로그램 — 오케스트레이션 공유 마스터 문서
+
+- **프로젝트 경로**: `C:\Users\USER\projects\class-assignment`
+- **원본 요구사항 명세**: `C:\Users\USER\projects\class-assignment\docs\brief_v0.3.md`
+- **프로젝트 공통 지침**: `C:\Users\USER\projects\class-assignment\AGENTS.md`
+- **총괄(오케스트레이터)**: Gemini 4 Neon (High)
+- **최종 갱신**: 2026-12-16
+
+---
+
+## 1. 교사 확정 사항 (2026-12-16 질의응답 반영)
+
+1. **프로젝트 저장소**: 새 독립 폴더 `C:\Users\USER\projects\class-assignment` 사용.
+2. **기준 문서**: 기존 초안(`반편성_설계안.md`) 없이 `docs/brief_v0.3.md`를 단독 기준으로 진행.
+3. **실행 형태**: **설치 없이 브라우저에서 바로 실행** (GitHub Pages 정적 배포에 익숙함 — 단, 정적 호스팅에는 프로그램 코드만 올리고 학생 데이터는 절대 저장소·URL·외부 미승인 클라우드에 저장하지 않음).
+4. **협업 방식**: **각 담임 PC에서 개별 입력 기본**. 교내망 허용 가능성은 높으나, 방화벽/비동기 입력/보안 상황에 대비해 **공통 JSON 스키마 기반의 파일 자동 수합(암호화 지원) + 브라우저 실시간 연결(WebRTC/전자칠판 BroadcastChannel)** 양쪽을 모두 검증·설계.
+5. **초기 기준 학년 규모**: **1학년 단일 학년, 136명 (남 67명, 여 69명)**. (하드코딩 금지; 학급 수는 설정 가능 — 5학급 27~28명/반 및 6학급 22~23명/반을 기본 가상 시나리오로 사용하고, 명세 §13에 따라 300명/10학급 스트레스 테스트도 병행.)
+6. **추가 배정 규칙(특수교육·쌍둥이·동명이인·정서 배려 등)**: **나중에 추가** (초기 Gate 1에서는 강제하지 않고, 확장 가능한 선택 제약 슬롯으로만 데이터 모델에 반영).
+7. **모델 운용 원칙**:
+   - **워커**: `Claude Opus 5.5 High` (`claudeAgent / claude-opus-5-5`, `effort: high`) + **`Claude Fable 5.2`** (`claudeAgent / claude-fable-5-2`, 2026-12-16 12:43 업데이트 확인 완료 — Gate 1부터 본격 투입!).
+   - **독립 교차 검수**:
+     1. `GPT-6.3 Astra Medium` (`codex / gpt-6.3-astra`, `reasoningEffort: medium`)
+     2. `Gemini 4 Neon` (`antigravity / gemini-4-neon`, `thought_level: high`)
+   - **Dot**: 이 PC에서 Dot 주소 및 Gmail MCP 로그인 미설정 상태여서 Gate 0에서는 생략(추후 설정 시 활용 가능).
+
+---
+
+## 2. Gate별 개발 로드맵 및 현재 상태
+
+| Gate | 목표 | 상태 | 워크플로우 실행 ID |
+|---|---|---|---|
+| **Gate 0** | 기술 검증(합성 명단·독립 검증기·브라우저 엔진 벤치마크·수합/실시간 공유 PoC) + 최종 스택·스키마·UI/UX·E2E 계획 확정 + 이중 독립 검수 | **완료 (이중 검수 최종 통과, 교사 승인 대기)** | `d45217ae1478487f5c45a798c497bdcf` (`class-assignment-gate0-v1`) |
+| **Gate 1** | 초기 실사용 전체 흐름 구현(명단/성적→담임별 분산 입력/수합→원클릭 편성→근거 기반 편차 설명·7단계 누적 차트·1:1/듀엣 맞교환→실시간 협의회/전자칠판→엑셀 출력 + **스포트라이트 인터랙티브 튜토리얼 모드**) 및 실제 브라우저 E2E·이중 독립 검수 | **완료 (단위 216/216 · 빌드 · Chrome E2E 14/14 통과 · GitHub Pages 배포)** | `649cec9555b4fcc2d5211d09a4c6413c` (최종 보완·직접 검증 완료) |
+| **Gate 2** | 복수 후보 다양성 고도화, 최적 맞교환 추천, 학생 잠금·부분 재편성, 참여자 제안·승인, 특수/쌍둥이 등 추가 규칙 확장 | 대기 | - |
+
+---
+
+## 3. Gate 0 작업 분담 및 산출물 위치
+
+### Stage 1: 병렬 기술 검증 & 실행 PoC (`concurrency: 2`)
+- **`g0-engine` (`Claude Opus 5.5 High`)**
+  - 작업 명세: `C:\Users\USER\projects\class-assignment\docs\specs\gate0-w1-engine.md`
+  - 담당 영역: `poc/synthetic/`, `poc/engine/`
+  - 산출물:
+    - `C:\Users\USER\projects\class-assignment\poc\synthetic\generator.mjs`
+    - `C:\Users\USER\projects\class-assignment\poc\synthetic\validator.mjs`
+    - `C:\Users\USER\projects\class-assignment\poc\engine\...` (HiGHS WASM MILP, Zigzag+Swap 베이스라인, JS LNS/SA, 벤치마크 러너)
+    - `C:\Users\USER\projects\class-assignment\docs\gate0\02_engine_benchmark.md`
+    - `C:\Users\USER\projects\class-assignment\docs\reports\g0-engine.md`
+- **`g0-collect-sync` (`Claude Opus 5.5 High`)**
+  - 작업 명세: `C:\Users\USER\projects\class-assignment\docs\specs\gate0-w2-collect-sync.md`
+  - 담당 영역: `poc/collect-sync/`
+  - 산출물:
+    - `C:\Users\USER\projects\class-assignment\poc\collect-sync\...` (공통 제출 스키마, 자동 수합·충돌 검증, WebCrypto AES-GCM 패키지 PoC, 협의회 동기화·권한·재접속·전자칠판 프로젝션·개인정보 누출 테스트 PoC)
+    - `C:\Users\USER\projects\class-assignment\docs\gate0\03_collect_sync_poc.md`
+    - `C:\Users\USER\projects\class-assignment\docs\reports\g0-collect-sync.md`
+
+### Stage 2: 실측 기반 아키텍처·UI/UX·요구사항 통합 + Astra 6.3 Medium 독립 검수·수정 루프
+- **`g0-architect` (`Claude Opus 5.5 High`)**
+  - 작업 명세: `C:\Users\USER\projects\class-assignment\docs\specs\gate0-w3-architect.md`
+  - 담당 영역: `docs/gate0/01_*`, `04_*`, `05_*`, `06_*`, `docs/reports/g0-architect.md`
+  - 산출물:
+    - `C:\Users\USER\projects\class-assignment\docs\gate0\01_requirements_matrix.md`
+    - `C:\Users\USER\projects\class-assignment\docs\gate0\04_tech_stack_decision.md`
+    - `C:\Users\USER\projects\class-assignment\docs\gate0\05_architecture_and_ux_spec.md`
+    - `C:\Users\USER\projects\class-assignment\docs\gate0\06_teacher_questions.md`
+    - `C:\Users\USER\projects\class-assignment\docs\reports\g0-architect.md`
+- **독립 검수 1 (`g0-review-astra`, `GPT-6.3 Astra Medium`) + 수정 (`g0-fixer`, `Claude Opus 5.5 High`)**
+  - 작업 명세: `C:\Users\USER\projects\class-assignment\docs\specs\gate0-r1-astra.md`
+  - 검수 보고: `C:\Users\USER\projects\class-assignment\docs\reports\g0-review-astra.md`
+
+### Stage 3: 제2 독립 교차 검수 (`Gemini 4 Neon`)
+- **독립 검수 2 (`g0-review-neon`, `Gemini 4 Neon High`)**
+  - 작업 명세: `C:\Users\USER\projects\class-assignment\docs\specs\gate0-r2-neon.md`
+  - 검수 보고: `C:\Users\USER\projects\class-assignment\docs\reports\g0-review-neon.md`
+
+---
+
+## 4. Gate 0 합격(검수) 기준
+1. 모든 PoC 코드(`poc/synthetic`, `poc/engine`, `poc/collect-sync`)가 실제 실행되어 **전 항목 통과**해야 하며, 수치는 허위·추정이 아닌 **실측값**이어야 한다.
+2. `docs/brief_v0.3.md`의 11개 핵심 원칙(분산 입력→자동 수합→원클릭→협의회→확정, 단일 7단계 등급, `P-N` 순합 금지, 필수 제약 무완화, 직접 맞교환, 개인정보 보호 등)과 충돌하는 설계가 0건이어야 한다.
+3. 브라우저 바로 실행(GitHub Pages 정적 배포 가능) 전제에서 HiGHS WASM 등 실제 동작 가능한 기술 스택이 검증되고, 학교망/방화벽 실패 시 대안(암호화 파일 일괄 수합, 동일 PC 전자칠판 모드)이 명확히 문서화되어야 한다.
+4. `docs/gate0/`의 6개 산출물 간 스키마·필드명·상태값·제약조건 수식이 서로 모순 없이 일관되어야 한다.
+
+---
+
+## 5. 확정 결정 로그
+- **D-001 (2026-12-16)**: 프로젝트 루트 `C:\Users\USER\projects\class-assignment` 신규 생성 및 T3 프로젝트 등록 완료.
+- **D-002 (2026-12-16)**: 브라우저 바로 실행(설치 없음, 정적 배포 호환) 최우선, 1학년 136명(남 67/여 69) 기준 합성 데이터 + 300명 스트레스 테스트 병행 확정.
+- **D-003 (2026-12-16)**: Gate 0는 `Claude Opus 5.5 High`(워커) + `GPT-6.3 Astra Medium` & `Gemini 4 Neon`(이중 독립 검수) 구성으로 `universal-orchestrator` 실행.
+- **D-004 (2026-12-16, 교사 추가 요청 반영 — Gate 2 → Gate 1 승격)**: 협의회 수동 편집에서 **'같이 움직여야 하는 친구(듀엣/필수 동반 묶음)' 단위 이동 및 맞교환** 기능을 Gate 1 핵심 기능으로 앞당긴다(명세 12절 승격 사유 기록: 필수 동반이 설정된 학생을 1:1 교환만으로는 실무에서 조정하기 어렵다는 교사 요청).
+  - 필수 동반 묶음(2명 듀엣 또는 N명 그룹) 중 한 명을 선택하면 묶음 단위 이동(정원 허용 시) 또는 동일 인원 묶음 맞교환(예: 1반 `[A+B]` ↔ 3반 `[C+D]`)을 지원한다.
+  - 이동/교환 미리보기 단계에서 독립 검증기가 **모든 관련 학생의 필수 분리·필수 동반·학급 고정·정원 위반을 연쇄 검사**하여, 목표 반에 절대분리 대상이 걸리거나 상대 쪽 묶음이 깨지면 어느 학생과 어떤 제약이 충돌하는지 명확히 표시하고 확정을 차단한다. 권장 분리/동반 위반 및 균형 악화는 경고와 전후 수치로 안내한다.
+- **D-005 (2026-12-16, 교사 확정 — 설명 가능성 추가 및 Gate 1 범위 관리)**:
+  - **근거 기반 편차 설명 카드(Gate 1 반영)**: 결과 현황판에 학급 간 편차 발생 원인을 추측 없이 실제 계산·검증 근거로만 설명한다. (1) 나눗셈 자체로 불가피한 편차(예: 인원/학급 수 나머지), (2) 실제 이동·교환 시뮬레이션으로 확인된 필수 분리·필수 동반·고정·성비 제약에 의한 불가피 편차, (3) 복합 균형 조정에 따른 허용 범위 내 편차.
+  - **Gate 1 범위 엄격 관리**: 연쇄 교환(3개 반 순환), 학생 잠금·부분 재편성, 복수 편성안 다양성 고도화, 참여자 제안·승인, 특수/쌍둥이 규칙은 Gate 2로 유지한다. Gate 1에서는 기본 최선 1안(+ 선택 시 2~3안 비교) 수준으로 가볍게 두고, **담임별 분산 입력·자동 수합, 학교망 실시간 동기화/전자칠판 대안, 개인정보 보호(등급 역추론 방지 포함)**의 현장 완성도에 집중한다.
+- **D-006 (2026-12-16, Gate 0 완료 및 이중 검수 최종 통과)**:
+  - 워크플로우 `d45217ae1478487f5c45a798c497bdcf` 전체 완료 (`pauses: 0`).
+  - Stage 2 `GPT-6.3 Astra Medium` 검수 R1(4건 발견→수정) · R2(2건 추가 발견) → Stage 3 `Gemini 4 Neon High` 검수 R1(동기화 2건 + D-005/UX 4건 발견→일괄 수정) → R2 **최종 통과 (`passed: true`, 결함 0건)**.
+  - 총괄 직접 재실행 확인 완료 (`validator.test.mjs` 14/14, `poc.test.mjs` 65/65, `benchmark_results.json` 422/422).
+  - 최종 기술 스택 확정: 정적 SPA (Preact + Vite, 외부 네트워크 요청 0) + Web Worker 혼합 엔진(사전 점검 → JS 담금질 SA/LNS 주력 → HiGHS WASM 지연 로딩 불가능 증명 → 독립 검증기) + WebCrypto AES-256-GCM `.classpack` 자동 수합 + `BroadcastChannel` 전자칠판 기본 + WebRTC 수동/QR 시그널링(학교 현장 시험 후 채택).
+  - `Claude Fable 5.2` 가용 확인 → Gate 1부터 `Opus 5.5 High` + `Fable 5.2` 병행 투입 준비 완료.
+- **D-007 (2026-12-16, 교사 Gate 1 승인 + 스포트라이트 튜토리얼 모드 추가)**:
+  - 교사가 Gate 0 결과 및 임시 기본값(나중 설정 변경 가능)으로 **Gate 1 착수 승인**.
+  - **스포트라이트 인터랙티브 튜토리얼 모드(Gate 1 필수 포함 — `song-drawer` 가이드 패턴 벤치마킹)**: 처음 쓰는 교사가 막막하지 않도록 **2가지 보완 가이드**를 함께 제공한다.
+    1. **`▶ 가이드` (실습형 인터랙티브 코치 — 가상 학생 136명 샌드박스)**: `clip-path: polygon(evenodd, ...)` 컷아웃 딤드 + 노란 펄스 테두리(`#FFD23F`) + 하단 고정 코치 바(진행률 바·쉬운 설명·`👆 여기를 눌러 보세요` 클릭 유도·성공 시 짧은 확인 피드백·설명 단계와 직접 조작 단계 구분·수동 편집에서 "일부러 필수 분리 위반 시도해 보기" 체험 포함). **담당자 전체 흐름 트랙**과 **담임 1분 트랙** 2종 제공, 종료 시 원래 작업 데이터 100% 원복.
+    2. **`? 설명 보기` (현재 화면 버튼·순서 스포트라이트 투어)**: 작업 중 어느 화면(S1~S9)에서든 헤더의 `? 설명 보기`를 누르면 현재 화면의 주요 영역을 노란 테두리 + 자동 배치 말풍선(`1/N`, `◀ 이전`, `다음 ▶`, `건너뛰기`, `←/→/Esc`, 안 보이는 버튼 자동 건너뜀)으로 하나씩 짚어 주며 기능·순서를 설명(작업 데이터 변경 없음).
+    3. **첫 진입 환영 카드**: 처음 접속 시 `🌱 처음이에요 — 가이드와 함께 시작` / `바로 시작` 선택 제공.
+  - **Gate 1 모델 분담**: `Claude Opus 5.5 High`(핵심 `core/` 엔진·수합·보안·어댑터·Worker·엑셀·통합·Playwright E2E) + `Claude Fable 5.2 High`(교사 친화 UI S0~S9·7단계 슬라이더·차트·듀엣 편집기·스포트라이트 튜토리얼) + `GPT-6.3 Astra Medium` & `Gemini 4 Neon High`(이중 독립 교차 검수).
+- **D-008 (2026-12-16, 교사 명시적 커밋·푸시·GitHub Pages 배포 승인)**: Gate 1 이중 독립 검수 최종 통과 직후, `dallalan2277-lab/class-assignment` 공개 저장소 생성 · 커밋 · 푸시 및 GitHub Pages (`https://dallalan2277-lab.github.io/class-assignment/`) 배포까지 완료(푸시 전 실제 학생 자료·비밀값 0건 재점검 필수).
+- **D-009 (2026-12-16, Gate 1 최종 완료 및 검증 확정)**:
+  - `GPT-6.3 Astra Medium` 1·2차 검수(결함 3건 수정 + 1건 이관) 및 `Gemini 4 Neon High` 1·2차 교차 검수(결함 5건·경미 4건 `Fable 5.2` 수정 + 2라운드 신규 결함 1건 `preview.mjs` `relationKey(|)` 파싱 수정 및 회귀 테스트 추가).
+  - 총괄 최종 직접 실행 확인: 단위 테스트 **216/216 통과**, `vite build` **통과**, 실제 Chrome Playwright E2E **14/14 시나리오 · 확인 208개 통과** (외부 요청 0건 · 콘솔 오류 0건 · 미처리 예외 0건).
+  - 미검증(현장 시험 필요): 실제 학교 교내망(와이파이·업무망)에서 교사 노트북 2~6대 간 WebRTC 수동/QR 연결 시험(S6 화면에 전자칠판 임시 대안 배너 정직 표시 유지).

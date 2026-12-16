@@ -1,0 +1,82 @@
+{
+  "node": "Node.js/26",
+  "date": "2026-12-16T03:03:08.235Z",
+  "results": [
+    {
+      "name": "classpack 1개 암호화/복호화 (PBKDF2 600k, 27~28명 학급)",
+      "packMedianMs": 159.2,
+      "unpackMedianMs": 156.1,
+      "packMs": [
+        163.5,
+        159.2,
+        170.5,
+        152.5,
+        155.6
+      ],
+      "unpackMs": [
+        156.1,
+        155.4,
+        167.2,
+        158.2,
+        155.7
+      ]
+    },
+    {
+      "name": "136명 (현재 5반 → 새 5반)",
+      "classpackFileBytes": {
+        "min": 3054,
+        "max": 3141
+      },
+      "packAllMs": 765.9,
+      "importAllDecryptValidateMergeMs": 886.4,
+      "dashboardMergeMedianMs": 0,
+      "snapshotMs": 2.5,
+      "participantSnapshotBytes": 16443,
+      "deltaBytesMedian": 777,
+      "swapApplyBroadcastMedianMs": 1.536,
+      "swapsAccepted": 200,
+      "swapsBlockedByMust": 6,
+      "participants": 6,
+      "allParticipantsConverged": true,
+      "mustOk": true
+    },
+    {
+      "name": "136명 (현재 5반 → 새 6반)",
+      "classpackFileBytes": {
+        "min": 3054,
+        "max": 3141
+      },
+      "packAllMs": 875.4,
+      "importAllDecryptValidateMergeMs": 953.8,
+      "dashboardMergeMedianMs": 0.1,
+      "snapshotMs": 1.9,
+      "participantSnapshotBytes": 16641,
+      "deltaBytesMedian": 775,
+      "swapApplyBroadcastMedianMs": 1.696,
+      "swapsAccepted": 200,
+      "swapsBlockedByMust": 6,
+      "participants": 6,
+      "allParticipantsConverged": true,
+      "mustOk": true
+    },
+    {
+      "name": "300명 (현재 10반 → 새 10반)",
+      "classpackFileBytes": {
+        "min": 3304,
+        "max": 3340
+      },
+      "packAllMs": 2021.8,
+      "importAllDecryptValidateMergeMs": 1957.7,
+      "dashboardMergeMedianMs": 0.1,
+      "snapshotMs": 3.2,
+      "participantSnapshotBytes": 35889,
+      "deltaBytesMedian": 779,
+      "swapApplyBroadcastMedianMs": 3.567,
+      "swapsAccepted": 200,
+      "swapsBlockedByMust": 3,
+      "participants": 6,
+      "allParticipantsConverged": true,
+      "mustOk": true
+    }
+  ]
+}

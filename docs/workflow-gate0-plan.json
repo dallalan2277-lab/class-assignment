@@ -1,0 +1,132 @@
+{
+  "title": "중학교 반편성 프로그램 Gate 0 — 기술 검증·PoC·아키텍처 확정 및 이중 독립 검수",
+  "project": "C:\\Users\\USER\\projects\\class-assignment",
+  "sharedDocPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\ORCHESTRATION.md",
+  "tags": ["class-assignment", "gate0"],
+  "defaultRuntimeMode": "full-access",
+  "defaultTimeout": "45 minutes",
+  "stages": [
+    {
+      "id": "g0-poc",
+      "name": "Gate 0 Stage 1 — 합성 데이터·엔진 벤치마크 & 분산 입력·동기화 PoC 병렬 검증",
+      "concurrency": 2,
+      "workers": [
+        {
+          "id": "g0-engine",
+          "role": "최적화 엔진·독립 검증기 담당 (Opus 5.5 High)",
+          "title": "[Gate0-W1] 합성 명단·독립 검증기·브라우저 엔진 벤치마크",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate0-w1-engine.md",
+          "outputPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\gate0\\02_engine_benchmark.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-engine.md",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "45 minutes"
+        },
+        {
+          "id": "g0-collect-sync",
+          "role": "분산 입력·수합·실시간 동기화·보안 PoC 담당 (Opus 5.5 High)",
+          "title": "[Gate0-W2] 담임별 분산 입력·자동 수합 & 협의회 동기화 PoC",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate0-w2-collect-sync.md",
+          "outputPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\gate0\\03_collect_sync_poc.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-collect-sync.md",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "45 minutes"
+        }
+      ]
+    },
+    {
+      "id": "g0-spec-and-astra-review",
+      "name": "Gate 0 Stage 2 — 실측 기반 스택·스키마·UX 명세 통합 및 Astra 6.3 Medium 독립 검수",
+      "concurrency": 1,
+      "workers": [
+        {
+          "id": "g0-architect",
+          "role": "아키텍처·데이터 스키마·UI/UX 명세 담당 (Opus 5.5 High)",
+          "title": "[Gate0-W3] 기술 스택·스키마·UI/UX·E2E 계획 및 질문지 작성",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate0-w3-architect.md",
+          "outputPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\gate0\\05_architecture_and_ux_spec.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-architect.md",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "40 minutes"
+        }
+      ],
+      "reviewLoop": {
+        "maxRounds": 2,
+        "onExhausted": "continue",
+        "reviewer": {
+          "id": "g0-review-astra",
+          "role": "1차 독립 기술·보안·일관성 검수 (Astra 6.3 Medium)",
+          "title": "[Gate0-R1] Astra 6.3 Medium 독립 기술 검수",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate0-r1-astra.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-review-astra.md",
+          "model": {
+            "instanceId": "codex",
+            "model": "gpt-6.3-astra",
+            "options": [{ "id": "reasoningEffort", "value": "medium" }]
+          },
+          "timeout": "35 minutes"
+        },
+        "fixer": {
+          "id": "g0-fixer",
+          "role": "Gate 0 검수 결함 수정 담당 (Opus 5.5 High)",
+          "title": "[Gate0-Fix] 1차 독립 검수 결함 수정",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-fix.md",
+          "extraBrief": "직전 Astra 6.3 Medium 검수 보고서(C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-review-astra.md)의 모든 결함을 코드와 문서에서 빠짐없이 수정하고, 모든 테스트와 벤치마크를 재실행하여 통과 증거를 g0-fix.md에 남긴다. Windows PowerShell에서는 npm.cmd를 사용한다.",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "35 minutes"
+        }
+      }
+    },
+    {
+      "id": "g0-neon-cross-review",
+      "name": "Gate 0 Stage 3 — Gemini 4 Neon 제2 독립 교차 검수 및 최종 보완",
+      "concurrency": 1,
+      "workers": [],
+      "reviewLoop": {
+        "maxRounds": 2,
+        "onExhausted": "continue",
+        "reviewer": {
+          "id": "g0-review-neon",
+          "role": "2차 독립 교차 검수 (Gemini 4 Neon High)",
+          "title": "[Gate0-R2] Gemini 4 Neon 제2 독립 교차 검수",
+          "specPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\specs\\gate0-r2-neon.md",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-review-neon.md",
+          "model": {
+            "instanceId": "antigravity",
+            "model": "gemini-4-neon",
+            "options": [{ "id": "thought_level", "value": "high" }]
+          },
+          "timeout": "30 minutes"
+        },
+        "fixer": {
+          "id": "g0-fixer-r2",
+          "role": "2차 교차 검수 결함 수정 담당 (Opus 5.5 High)",
+          "title": "[Gate0-Fix2] 2차 교차 검수 결함 수정",
+          "reportPath": "C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-fix2.md",
+          "extraBrief": "직전 Gemini 4 Neon 교차 검수 보고서(C:\\Users\\USER\\projects\\class-assignment\\docs\\reports\\g0-review-neon.md)의 모든 결함을 코드와 문서에서 빠짐없이 수정하고, 핵심 테스트를 재실행하여 통과 증거를 g0-fix2.md에 남긴다. Windows PowerShell에서는 npm.cmd를 사용한다.",
+          "model": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [{ "id": "effort", "value": "high" }]
+          },
+          "timeout": "30 minutes"
+        }
+      }
+    }
+  ]
+}

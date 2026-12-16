@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="data:," />
+    <title>반편성 도우미</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>이 프로그램은 JavaScript 가 켜진 브라우저(크롬·엣지·웨일)에서 실행됩니다.</noscript>
+    <!-- 화면 진입점(src/main.jsx)은 Gate 1 Stage 2 UI 워커가 만든다 -->
+    <script type="module" src="./src/main.jsx"></script>
+  </body>
+</html>

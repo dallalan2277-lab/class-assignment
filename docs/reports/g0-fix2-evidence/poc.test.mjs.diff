@@ -1,0 +1,129 @@
+987a988
+>     // (2차 수정) 요청 번호가 없는 스냅샷은 자료만 반영하고 최신 확인 근거로 쓰지 않는다 → 지금 요청의 번호를 단 응답이어야 실시간
+988a990,991
+>     assert.deepEqual([a.version, a.status, a.display().isLive], [2, 'resyncing', false]);
+>     a.receive({ ...snap(2, { x: 'N1' }), type: MSG.SNAPSHOT, reqId: sent.at(-1).reqId });
+1090a1094,1216
+>     assert.equal(r.cs.T1.display().isLive, true);
+>   });
+>   // ---- 2차 교차 검수(Neon) 결함 1·2 회귀 시험: 늦은·중복 메시지로 '실시간'이 잘못 켜지지 않는다 ----
+>   it('I19 [Neon 결함1] v3 하트비트로 더 새 버전을 안 뒤 늦은 v2 SNAPSHOT 이 와도 알려진 버전을 낮추지 않고, 실시간 아님 + tick 재요청', () => {
+>     const r = rig(base.hostState);
+>     r.joinAndApprove('T1');
+>     const rand = mulberry32(19);
+>     doSwap(r.host, rand); doSwap(r.host, rand);
+>     r.deliver('T1'); // v2, 실시간
+>     assertConverged(r.host, r.cs.T1);
+>     // 전체 재동기화 요청 → 호스트의 v2 SNAPSHOT 응답이 네트워크에서 늦어진다고 가정(잡아 둠)
+>     r.cs.T1.requestResync({ full: true });
+>     const [lateSnap] = r.take('T1');
+>     assert.equal(JSON.parse(lateSnap).type, MSG.SNAPSHOT);
+>     assert.equal(JSON.parse(lateSnap).version, 2);
+>     // 호스트가 v3 로 진행. DELTA 는 유실, HEARTBEAT(v3) 만 도착
+>     doSwap(r.host, rand);
+>     r.take('T1');
+>     r.host.heartbeat();
+>     const hb = r.take('T1');
+>     r.cs.T1.receive(hb[0]);
+>     assert.deepEqual([r.cs.T1.knownHostVersion, r.cs.T1.version, r.cs.T1.display().isLive], [3, 2, false]);
+>     const afterHb = r.take('T1'); // 하트비트가 일으킨 재요청의 응답(이것도 늦어진다고 가정해 버림)
+>     assert.ok(afterHb.length >= 1);
+>     // 늦은 v2 SNAPSHOT 도착 — 검수 재현: 수정 전에는 'late v2 2 2 true 0'
+>     r.cs.T1.receive(lateSnap);
+>     const reqBefore = r.cs.T1.stats.resyncRequests;
+>     assert.equal(r.cs.T1.version, 2);
+>     assert.equal(r.cs.T1.knownHostVersion, 3, '알려진 상위 버전을 보존');
+>     assert.equal(r.cs.T1.display().isLive, false, '구버전 v2 를 실시간으로 표시하지 않음');
+>     assert.equal(r.cs.T1.status, 'resyncing');
+>     r.advance(3000); r.cs.T1.tick();
+>     assert.ok(r.cs.T1.stats.resyncRequests > reqBefore, '3초 뒤 tick 이 재동기화를 다시 요청');
+>     r.deliver('T1');
+>     assertConverged(r.host, r.cs.T1);
+>     assert.equal(r.cs.T1.display().isLive, true);
+>   });
+>   it('I20 [Neon 결함2] 재접속(v2 요청) 직후 이미 적용한 같은 버전 v2 DELTA_BATCH 가 중복 도착해도 실시간으로 확인하지 않는다', () => {
+>     const r = rig(base.hostState);
+>     r.joinAndApprove('T1');
+>     const rand = mulberry32(20);
+>     doSwap(r.host, rand); doSwap(r.host, rand);
+>     r.deliver('T1'); // v2
+>     const v2 = r.wire.filter((w) => w.to === 'T1' && JSON.parse(w.raw).type === MSG.DELTA).map((w) => JSON.parse(w.raw)).find((d) => d.version === 2);
+>     r.cs.T1.disconnect(); r.cs.T1.reconnect(); // haveVersion=2 요청
+>     const reqId = r.cs.T1.pendingResync?.reqId;
+>     r.take('T1'); // 진짜 응답 유실
+>     // 검수 재현 1: 요청 번호 없는 중복 묶음 — 수정 전에는 'duplicate 2 1 true'
+>     r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: [v2] }));
+>     assert.deepEqual([r.cs.T1.version, r.cs.T1.stats.duplicates, r.cs.T1.display().isLive], [2, 1, false]);
+>     assert.equal(r.cs.T1.pendingResync.haveVersion, 2, '재접속 요청 당시 버전 기록');
+>     // 검수 재현 2: 지금 요청 번호를 달고 와도 요청 당시 버전(2)보다 진전이 없으면 정상 응답이 아니다
+>     r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.DELTA_BATCH, deltas: [v2], reqId }));
+>     assert.equal(r.cs.T1.display().isLive, false, '같은 버전 정상 지문 중복 묶음');
+>     assert.equal(r.cs.T1.status, 'resyncing');
+>     // 그사이 호스트가 v3 로 진행했어도, 다시 요청하면 진짜 응답으로 따라잡는다
+>     doSwap(r.host, rand); r.take('T1');
+>     const reqBefore = r.cs.T1.stats.resyncRequests;
+>     r.advance(1500); r.cs.T1.tick();
+>     assert.ok(r.cs.T1.stats.resyncRequests > reqBefore);
+>     r.deliver('T1');
+>     assertConverged(r.host, r.cs.T1);
+>     assert.equal(r.cs.T1.display().isLive, true);
+>   });
+>   it('I21 [Neon 결함1·2 같은 유형] 늦은·중복 HEARTBEAT·SNAPSHOT·옛 요청의 응답으로도 실시간이 켜지지 않는다', () => {
+>     const r = rig(base.hostState);
+>     r.joinAndApprove('T1');
+>     const rand = mulberry32(21);
+>     doSwap(r.host, rand); doSwap(r.host, rand);
+>     r.deliver('T1'); // v2
+>     r.host.heartbeat();
+>     const oldHb = r.take('T1')[0]; // v2 방송 하트비트(요청 번호 없음)
+>     r.cs.T1.requestResync({ full: true });
+>     const oldResp = r.take('T1')[0]; // v2 SNAPSHOT, 옛 요청 번호
+>     // (1) 재접속 직후 끊기기 전의 방송 하트비트(같은 버전·같은 지문)가 늦게 도착 → 확인 근거 아님
+>     r.cs.T1.disconnect(); r.cs.T1.reconnect(); r.take('T1');
+>     r.cs.T1.receive(oldHb);
+>     assert.equal(r.cs.T1.display().isLive, false, '늦은 방송 하트비트');
+>     // (2) 끊기기 전 요청의 응답(옛 요청 번호)이 늦게 도착 → 자료는 같아도 확인 근거 아님
+>     r.cs.T1.receive(oldResp);
+>     assert.equal(r.cs.T1.display().isLive, false, '옛 요청의 늦은 응답');
+>     assert.ok(r.cs.T1.stats.unconfirmedResponses >= 2);
+>     // (3) 알려진 버전 3 이 있을 때 같은 지문의 v2 방송 하트비트가 늦게 와도 synced 로 올리지 않고 tick 재요청이 살아 있다
+>     //     (수정 전에는 status 가 synced 로 바뀌어 isLive 는 거짓이어도 tick 재요청이 멈췄다)
+>     doSwap(r.host, rand); r.take('T1');
+>     r.host.heartbeat();
+>     r.cs.T1.receive(r.take('T1')[0]); // v3 하트비트 → 재요청
+>     r.take('T1'); // 그 응답은 유실
+>     r.cs.T1.receive(oldHb);
+>     assert.deepEqual([r.cs.T1.status, r.cs.T1.display().isLive, r.cs.T1.knownHostVersion], ['resyncing', false, 3]);
+>     const reqBefore = r.cs.T1.stats.resyncRequests;
+>     r.advance(1500); r.cs.T1.tick();
+>     assert.ok(r.cs.T1.stats.resyncRequests > reqBefore);
+>     r.deliver('T1');
+>     assertConverged(r.host, r.cs.T1);
+>     assert.equal(r.cs.T1.display().isLive, true);
+>   });
+>   it('I22 [요청 번호] 위조된 큰 버전 하트비트는 그 뒤에 보낸 요청의 응답으로만 바로잡고, 요청 뒤에 알게 된 진짜 새 버전은 지우지 않는다', () => {
+>     const r = rig(base.hostState);
+>     r.joinAndApprove('T1');
+>     const rand = mulberry32(22);
+>     doSwap(r.host, rand);
+>     r.deliver('T1'); // v1
+>     // 위조 하트비트 9999 → 자동 재요청(요청 번호 n, haveVersion 1)
+>     r.cs.T1.receive(JSON.stringify({ sessionId: r.host.sessionId, type: MSG.HEARTBEAT, version: 9999, stateHash: 'x' }));
+>     assert.equal(r.cs.T1.display().isLive, false);
+>     const resp = r.take('T1'); // 요청 n 의 응답(HEARTBEAT v1, reqId n)이 늦어진다고 가정해 잡아 둠
+>     assert.deepEqual(resp.map((x) => [JSON.parse(x).type, JSON.parse(x).reqId]), [[MSG.HEARTBEAT, r.cs.T1.pendingResync.reqId]]);
+>     // 요청 번호 없는 스냅샷(다른 경로로 온 자료)은 위조 버전을 지우지 못한다
+>     r.host.receive('T1', JSON.stringify({ sessionId: r.host.sessionId, type: MSG.RESYNC_REQUEST, token: r.cs.T1.token, haveVersion: -1 }));
+>     r.deliver('T1');
+>     assert.deepEqual([r.cs.T1.knownHostVersion, r.cs.T1.display().isLive], [9999, false]);
+>     // 요청 n 을 보낸 뒤 호스트가 v2·v3 로 진행: v2 변경분은 유실, v3 변경분만 도착(보관) → 요청 뒤에 안 버전 3
+>     doSwap(r.host, rand); r.take('T1');
+>     doSwap(r.host, rand);
+>     r.deliver('T1');
+>     assert.equal(r.cs.T1.buffer.size, 1);
+>     // 늦게 온 요청 n 의 응답(호스트 v1): 요청 전에 알던 9999 는 위조로 보고 잊되, 요청 뒤에 안 3 은 남긴다(경합 방지)
+>     for (const raw of resp) r.cs.T1.receive(raw);
+>     assert.equal(r.cs.T1.knownHostVersion, 3);
+>     assert.equal(r.cs.T1.display().isLive, false, 'v1 화면은 v3 보다 뒤처짐');
+>     r.advance(1500); r.cs.T1.tick(); r.deliver('T1');
+>     assertConverged(r.host, r.cs.T1);

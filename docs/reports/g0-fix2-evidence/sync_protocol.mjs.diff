@@ -1,0 +1,191 @@
+23c23
+<   'view', 'changes', 'op', 'deltas', 'haveVersion', 'command', 'studentIds', 'toClassIds', 'message',
+---
+>   'view', 'changes', 'op', 'deltas', 'haveVersion', 'reqId', 'command', 'studentIds', 'toClassIds', 'message',
+115c115
+<         return this._handleResync(fromClientId, msg.haveVersion);
+---
+>         return this._handleResync(fromClientId, msg.haveVersion, msg.reqId);
+193c193,197
+<   _handleResync(from, haveVersion) {
+---
+>   /**
+>    * 재동기화 요청에 응답한다. 참여자가 보낸 요청 번호(reqId)를 응답에 그대로 붙여 돌려준다:
+>    * 참여자는 "지금 기다리는 요청에 대한 응답"만 최신 확인 근거로 쓴다(늦게·중복으로 온 옛 응답·방송과 구별).
+>    */
+>   _handleResync(from, haveVersion, reqId) {
+195c199,200
+<     if (hv === this.version) { this._send(from, { type: MSG.HEARTBEAT, version: this.version, stateHash: this.stateHash }); return; }
+---
+>     const echo = Number.isInteger(reqId) ? { reqId } : {};
+>     if (hv === this.version) { this._send(from, { type: MSG.HEARTBEAT, version: this.version, stateHash: this.stateHash, ...echo }); return; }
+198c203
+<       this._send(from, { type: MSG.DELTA_BATCH, deltas: this.log.filter((d) => d.version > hv) });
+---
+>       this._send(from, { type: MSG.DELTA_BATCH, deltas: this.log.filter((d) => d.version > hv), ...echo });
+200c205
+<       this._send(from, { type: MSG.SNAPSHOT, version: this.version, stateHash: this.stateHash, view: participantSnapshot(this.state) });
+---
+>       this._send(from, { type: MSG.SNAPSHOT, version: this.version, stateHash: this.stateHash, view: participantSnapshot(this.state), ...echo });
+225c230,232
+<    *              재동기화 응답(SNAPSHOT·DELTA_BATCH·HEARTBEAT)이 상태 지문까지 맞아야 synced 로 돌아간다.
+---
+>    *              "지금 기다리는 재동기화 요청"(요청 번호 reqId 일치)에 대한 응답(SNAPSHOT·DELTA_BATCH·HEARTBEAT)이
+>    *              상태 지문까지 맞고, 알려진 더 새 버전이 없어야 synced 로 돌아간다(_tryVerify 한 곳에서 판정).
+>    *              늦게·중복으로 온 옛 응답, 방송 하트비트, 요청 당시 버전보다 진전 없는 묶음은 확인 근거가 아니다.
+249c256,258
+<     this.knownHostVersion = -1; // 호스트가 알려 준 가장 높은 버전(하트비트·변경분). 화면 버전보다 크면 "뒤처짐"
+---
+>     this.knownHostVersion = -1; // 호스트가 알려 준 가장 높은 버전(하트비트·변경분·스냅샷). 화면 버전보다 크면 "뒤처짐". 낮은 버전 자료로 덮어쓰지 않는다
+>     this.reqSeq = 0; // 재동기화 요청 번호(연결마다 1씩 증가)
+>     this.pendingResync = null; // 지금 기다리는 재동기화 요청 { reqId, haveVersion, knownAtSend, maxSeenAfter }
+258c267
+<     this.stats = { applied: 0, duplicates: 0, buffered: 0, resyncRequests: 0, snapshots: 0, staleSnapshotsIgnored: 0, hashMismatches: 0, ignoredAfterEnd: 0, ignoredControl: 0 };
+---
+>     this.stats = { applied: 0, duplicates: 0, buffered: 0, resyncRequests: 0, snapshots: 0, staleSnapshotsIgnored: 0, hashMismatches: 0, ignoredAfterEnd: 0, ignoredControl: 0, unconfirmedResponses: 0 };
+298,299c307,308
+<         this._loadSnapshot(msg); return;
+<       case MSG.SNAPSHOT:
+---
+>         this._loadSnapshot(msg, { confirm: true }); return; // 참여 승인 응답: 첫 화면 확인 근거
+>       case MSG.SNAPSHOT: {
+301,302c310,314
+<         if (msg.version < this.version) { this.stats.staleSnapshotsIgnored += 1; return; }
+<         this._loadSnapshot(msg); return;
+---
+>         if (msg.version < this.version) { this.stats.staleSnapshotsIgnored += 1; this._raiseKnown(msg.version); return; }
+>         const isResp = this._isCurrentResponse(msg);
+>         if (!isResp) this.stats.unconfirmedResponses += 1;
+>         this._loadSnapshot(msg, { confirm: isResp }); return;
+>       }
+307c319,321
+<         this._confirmBatch(msg.deltas); // 재동기화 응답: 마지막 변경분까지 지문이 맞게 적용됐을 때만 최신 확인
+---
+>         // 적용 도중 지문 불일치로 새 요청을 보냈다면 이 묶음은 더 이상 "지금 기다리는 요청의 응답"이 아니다(아래에서 다시 확인)
+>         if (this._isCurrentResponse(msg)) this._confirmBatch(msg.deltas);
+>         else this.stats.unconfirmedResponses += 1;
+309,311c323,326
+<       case MSG.HEARTBEAT:
+<         if (!this.view || !this._inSessionPhase()) return;
+<         if (Number.isInteger(msg.version)) this.knownHostVersion = Math.max(this.knownHostVersion, msg.version);
+---
+>       case MSG.HEARTBEAT: {
+>         if (!this.view || !this._inSessionPhase() || !Number.isInteger(msg.version)) return;
+>         const isResp = this._isCurrentResponse(msg);
+>         if (isResp) this._noteResponseVersion(msg.version); else this._raiseKnown(msg.version);
+318c333,334
+<           // 같은 버전·같은 지문: 화면이 호스트와 같음이 확인됨 → 재동기화 대기 해제
+---
+>           // 같은 버전·같은 지문. 단, 재동기화 대기는 "지금 기다리는 요청의 응답"일 때만 푼다
+>           // (늦게·중복으로 온 옛 방송 하트비트로는 확인하지 않음 → tick() 이 다시 요청)
+320c336
+<           if (this.status === 'resyncing' && !this.buffer.size) this._markVerified();
+---
+>           if (this.status === 'resyncing') { if (isResp) this._tryVerify(); else this.stats.unconfirmedResponses += 1; }
+322a339
+>       }
+329,330c346,351
+<   /** 상태 지문이 맞는 스냅샷만 화면에 올린다. 틀리면 이전 화면·버전을 그대로 두고 전체 재동기화. */
+<   _loadSnapshot(msg) {
+---
+>   /**
+>    * 상태 지문이 맞는 스냅샷만 화면에 올린다. 틀리면 이전 화면·버전을 그대로 두고 전체 재동기화.
+>    * confirm=true(참여 승인 응답, 또는 지금 기다리는 요청의 응답)일 때만 최신 확인(_tryVerify)을 시도한다.
+>    * 알려진 최신 버전(knownHostVersion)은 낮은 버전 스냅샷으로 낮추지 않는다(결함 1: 늦은 구버전 스냅샷의 '실시간' 오표시 방지).
+>    */
+>   _loadSnapshot(msg, { confirm = false } = {}) {
+335c356
+<     this.knownHostVersion = msg.version; // 검증된 스냅샷이 기준: 위조·오류 하트비트가 남긴 높은 버전 기억을 지운다(이후 하트비트가 다시 알려 줌)
+---
+>     if (confirm && this.pendingResync) this._noteResponseVersion(msg.version); else this._raiseKnown(msg.version);
+342d362
+<     this._markVerified();
+343a364,401
+>     if (confirm || this.status === 'synced') this._tryVerify(); // synced 인데 뒤처짐이 드러나면 _tryVerify 가 resyncing 으로 내린다
+>   }
+> 
+>   /** 호스트가 알려 준 버전을 기억한다(높은 쪽만 남김). 지금 기다리는 요청이 있으면 "요청 뒤에 알게 된 최고 버전"도 따로 기억. */
+>   _raiseKnown(v) {
+>     if (!Number.isInteger(v)) return;
+>     this.knownHostVersion = Math.max(this.knownHostVersion, v);
+>     if (this.pendingResync) this.pendingResync.maxSeenAfter = Math.max(this.pendingResync.maxSeenAfter, v);
+>   }
+> 
+>   /**
+>    * 지금 기다리는 요청에 대한 응답이 알려 준 호스트 현재 버전 hv 를 반영한다.
+>    * 호스트 버전은 한 세션 안에서 줄지 않으므로, 요청을 보내기 "전"에 알던 버전은 진짜라면 hv 이하다.
+>    * 따라서 요청 전에 알던 버전 중 hv 보다 큰 값은 위조·오류 하트비트로 보고 잊는다.
+>    * 요청을 보낸 "뒤"에 알게 된 버전(maxSeenAfter)은 응답보다 새 것일 수 있어 그대로 둔다(경합 방지).
+>    */
+>   _noteResponseVersion(hv) {
+>     const after = this.pendingResync ? this.pendingResync.maxSeenAfter : this.knownHostVersion;
+>     this.knownHostVersion = Math.max(hv, after);
+>   }
+> 
+>   /** 이 메시지가 지금 기다리는 재동기화 요청(요청 번호 일치)에 대한 응답인가. */
+>   _isCurrentResponse(msg) {
+>     return !!this.pendingResync && Number.isInteger(msg?.reqId) && msg.reqId === this.pendingResync.reqId;
+>   }
+> 
+>   /**
+>    * 최신 확인의 유일한 관문. 화면이 있고, 지문 불일치가 해소됐고, 보관 중인 변경분이 없고,
+>    * 알려진 더 새 버전이 없을 때만 synced(실시간)로 올린다. 아니면 resyncing 을 유지하고 tick() 이 다시 요청하게 둔다.
+>    */
+>   _tryVerify() {
+>     if (!this.view || this.mismatchPending || this.buffer.size || this.version < this.knownHostVersion) {
+>       if (this.status === 'synced') this.status = 'resyncing';
+>       this.resyncSince ??= this.now();
+>       return false;
+>     }
+>     this._markVerified();
+>     return true;
+348c406
+<     this.knownHostVersion = Math.max(this.knownHostVersion, d.version);
+---
+>     this._raiseKnown(d.version);
+393,395c451,457
+<    * DELTA_BATCH 로 재동기화 대기를 풀 수 있는가: 묶음이 비어 있지 않고, 묶음의 마지막 변경분이 지금 화면 버전과 같으며,
+<    * 그 변경분의 상태 지문이 지금 화면의 지문과 같고, 빈 버전·알려진 더 새 버전이 없을 때만 확인한다.
+<    * (빈 묶음이나 이미 받은 변경분만 든 오래된 묶음으로는 확인하지 않는다 → tick() 이 다시 요청)
+---
+>    * 지금 기다리는 요청에 대한 DELTA_BATCH 응답으로 재동기화 대기를 풀 수 있는가. 다음을 모두 만족할 때만 확인한다.
+>    * - 묶음이 비어 있지 않다.
+>    * - 묶음의 마지막 변경분 버전이 요청 당시 버전(haveVersion)보다 크다: 호스트는 요청 버전보다 큰 변경분만 묶어 보내므로,
+>    *   요청 당시 버전 이하만 든 묶음은 정상 응답일 수 없다(결함 2: 재접속 직후 이미 적용한 같은 버전 묶음의 중복 도착).
+>    * - 마지막 변경분 버전이 지금 화면 버전과 같고, 그 상태 지문이 지금 화면 지문과 같다.
+>    * - _tryVerify 의 공통 조건(빈 버전·알려진 더 새 버전 없음)을 통과한다.
+>    * 어느 하나라도 아니면 확인하지 않는다 → tick() 이 다시 요청한다.
+398c460
+<     if (this.status !== 'resyncing' || this.mismatchPending || !this.view) return;
+---
+>     if (this.status !== 'resyncing' || this.mismatchPending || !this.view || !this.pendingResync) return;
+400c462,465
+<     if (!last || last.version !== this.version) return;
+---
+>     if (!last) return;
+>     this._noteResponseVersion(last.version);
+>     if (last.version <= this.pendingResync.haveVersion) { this.stats.unconfirmedResponses += 1; return; }
+>     if (last.version !== this.version) return;
+402,403c467
+<     if (this.buffer.size || this.version < this.knownHostVersion) return;
+<     this._markVerified();
+---
+>     this._tryVerify();
+408a473
+>     this.pendingResync = null; // 확인이 끝났으므로 같은 응답이 중복으로 와도 다시 확인 근거가 되지 않는다
+439c504,508
+<     this._send({ type: MSG.RESYNC_REQUEST, token: this.token, haveVersion: full ? -1 : this.version });
+---
+>     const haveVersion = full ? -1 : this.version;
+>     this.reqSeq += 1;
+>     // 요청마다 번호를 붙인다. 가장 최근 요청의 응답만 최신 확인 근거가 된다(옛 요청의 늦은 응답은 자료만 반영).
+>     this.pendingResync = { reqId: this.reqSeq, haveVersion, knownAtSend: this.knownHostVersion, maxSeenAfter: -1 };
+>     this._send({ type: MSG.RESYNC_REQUEST, token: this.token, haveVersion, reqId: this.reqSeq });
+442c511,515
+<   disconnect() { this.connected = false; if (this.status === 'synced' || this.status === 'resyncing') this.status = 'disconnected'; }
+---
+>   disconnect() {
+>     this.connected = false;
+>     this.pendingResync = null; // 끊기기 전 요청의 응답은 재접속 뒤 확인 근거로 쓰지 않는다
+>     if (this.status === 'synced' || this.status === 'resyncing') this.status = 'disconnected';
+>   }
