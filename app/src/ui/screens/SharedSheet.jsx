@@ -253,6 +253,12 @@ function OwnerTools({ backend, members, count, busy, run }) {
     run(async () => { await backend.addMember(e, name); setEmail(''); setName(''); });
   };
   const fill = () => run(() => backend.fillDemo());
+  const siteUrl = `${globalThis.location?.origin ?? ''}${globalThis.location?.pathname ?? ''}`;
+  const [copied, setCopied] = useState(false);
+  const copyUrl = async () => {
+    try { await globalThis.navigator.clipboard.writeText(siteUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { /* 복사가 막힌 브라우저: 주소 칸을 눌러 직접 복사 */ }
+  };
 
   return (
     <section class="sheet-tools" aria-label="담당자 도구">
@@ -265,6 +271,11 @@ function OwnerTools({ backend, members, count, busy, run }) {
       {open ? (
         <div class="sheet-invite stack">
           <p class="small muted">초대한 이메일로 로그인한 선생님만 표를 보고 고칠 수 있습니다. 학생 추가·삭제와 초대는 담당자만 할 수 있습니다.</p>
+          <p class="small" data-testid="invite-howto"><strong>초대 메일은 보내지지 않습니다.</strong> 이메일을 등록한 뒤 아래 주소를 메신저로 직접 알려 주세요. 그 선생님이 주소를 열고 등록한 구글 계정으로 로그인하면 바로 표가 보입니다.</p>
+          <div class="row">
+            <input class="input input--mid" readOnly value={siteUrl} aria-label="담임 선생님께 알려 줄 사이트 주소" onFocus={(e) => e.currentTarget.select()} data-testid="invite-url" />
+            <button type="button" class="btn" onClick={copyUrl}>{copied ? '복사했습니다' : '주소 복사'}</button>
+          </div>
           <div class="row">
             <input class="input input--mid" type="email" placeholder="담임 선생님 구글 이메일" aria-label="초대할 이메일" value={email}
               onInput={(e) => setEmail(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') invite(); }} data-testid="invite-email" />

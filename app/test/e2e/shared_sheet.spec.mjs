@@ -101,6 +101,8 @@ async function main() {
     await st.pA.click('[data-testid="invite-add"]');
     await st.pA.waitForSelector(`[data-member="${B}"]`, { timeout: T });
     check(true, 'A: B 이메일 초대');
+    check(await st.pA.locator('[data-testid="invite-howto"]').innerText().then((t) => t.includes('메일은 보내지지 않습니다')) && (await st.pA.inputValue('[data-testid="invite-url"]')) === `${server.origin}/`,
+      'A: 초대 칸에 "메일은 보내지지 않음 + 알려 줄 주소" 안내(물음표 뒤 시험용 표시는 뺀 주소)');
     await st.pB.getByRole('button', { name: '다시 확인' }).click();
     await st.pB.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 136, null, { timeout: T });
     check(new URL(st.pA.url()).pathname === new URL(st.pB.url()).pathname, 'A·B 같은 주소에서 같은 표(136명)', st.pB.url().replace(server.origin, ''));
