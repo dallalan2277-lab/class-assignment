@@ -1,7 +1,7 @@
 // GradeBarChart.jsx — 학급별 7단계 누적 가로 막대(왼쪽 −3 → 오른쪽 +3, 막대 전체 = 그 반 인원).
 // 음 | 0 | 양 사이에 옅은 경계선 2개. 좁은 구간은 숫자를 막대 아래에 따로 적고, 구간을 누르면 아래에 자세히 보여 준다.
 import { useState } from 'preact/hooks';
-import { GRADES_ASC, GRADE_META, GradeToken, fmtGrade } from './common.jsx';
+import { GRADES_ASC, GRADE_META, GradeToken, fmtGrade, SlidingSeg, RollingNumber } from './common.jsx';
 
 const INSIDE_MIN_PCT = 8; // 이보다 좁으면 숫자를 막대 밖에 적는다
 
@@ -12,6 +12,12 @@ const INSIDE_MIN_PCT = 8; // 이보다 좁으면 숫자를 막대 밖에 적는�
 export function GradeBarChart({ rows, namesOf, tour, caption = '학급별 학교생활 등급 분포' }) {
   const [mode, setMode] = useState('count');
   const [picked, setPicked] = useState(null);
+  const [hover, setHover] = useState(null);
+  const [focus, setFocus] = useState(null);
+  const active = hover ?? focus ?? picked;
+  const row = active && rows.find(r => r.classId === active.classId);
+  const count = row?.grade?.[active?.grade] ?? 0;
+  const maxSize = Math.max(1, ...rows.map(r => r.size));
   const pickedRow = picked ? rows.find((r) => r.classId === picked.classId) : null;
   const show = (n, size) => (mode === 'count' ? `${n}` : `${Math.round((n / Math.max(1, size)) * 100)}%`);
 
@@ -21,12 +27,15 @@ export function GradeBarChart({ rows, namesOf, tour, caption = '학급별 학교
         <div class="gbar-legend" aria-label="등급 표시 설명">
           {GRADES_ASC.map((g) => <GradeToken key={g} grade={g} withName />)}
         </div>
-        <div class="seg row-end" role="group" aria-label="막대 안 숫자 표시">
-          <button type="button" class="seg-btn" aria-pressed={mode === 'count'} onClick={() => setMode('count')}>인원수</button>
-          <button type="button" class="seg-btn" aria-pressed={mode === 'ratio'} onClick={() => setMode('ratio')}>비율</button>
-        </div>
+        <SlidingSeg class="row-end" aria-label="막대 안 숫자 표시" value={mode} onChange={setMode}
+          options={[{ value: 'count', label: '인원수' }, { value: 'ratio', label: '비율' }]} />
       </div>
 
+      <div class="gbar-summary">
+        {row ? <><strong>{row.label}</strong><GradeToken grade={active.grade} withName />
+          <strong>{count}명 · {Math.round(count * 100 / Math.max(1, row.size))}%</strong></>
+          : <span>막대에 마우스를 올리거나 키보드로 이동하면 인원과 비율이 보입니다.</span>}
+      </div>
       <div class="gbar-rows" role="list" aria-label={caption}>
         {rows.map((r) => {
           const outside = [];
@@ -38,22 +47,26 @@ export function GradeBarChart({ rows, namesOf, tour, caption = '학급별 학교
             const pct = (n / Math.max(1, r.size)) * 100;
             const m = GRADE_META[g];
             const isPicked = picked && picked.classId === r.classId && picked.grade === g;
+            const current = active && active.classId === r.classId && active.grade === g;
+            const segment = { classId: r.classId, grade: g };
             const tip = `${r.label} · ${m.num} ${m.name} · ${n}명(${Math.round(pct)}%)`;
             if (pct < INSIDE_MIN_PCT) outside.push({ g, n });
             segs.push(
               <button
-                key={g} type="button" class={`gbar-seg ${m.cls}${isPicked ? ' is-picked' : ''}`} style={{ flex: `${n} 1 0` }}
+                key={g} type="button" class={`gbar-seg ${m.cls}${active && !current ? ' is-muted' : ''}${isPicked ? ' is-picked' : ''}`} style={{ flex: `${n} 1 0` }}
                 title={tip} aria-label={tip} aria-pressed={!!isPicked}
+                onMouseEnter={() => setHover(segment)} onMouseLeave={() => setHover(null)}
+                onFocus={() => setFocus(segment)} onBlur={() => setFocus(null)}
                 onClick={() => setPicked(isPicked ? null : { classId: r.classId, grade: g })}
               >
-                {pct >= INSIDE_MIN_PCT ? <span aria-hidden="true">{m.sym.length > 1 && pct < 14 ? '' : `${m.sym} `}{show(n, r.size)}</span> : null}
+                {pct >= INSIDE_MIN_PCT ? <span aria-hidden="true"><span class="segment-symbol">{m.sym} </span><RollingNumber value={show(n, r.size)} /></span> : null}
               </button>,
             );
           }
           return (
             <div class="gbar-row" role="listitem" key={r.classId}>
               <span class="gbar-label">{r.label}</span>
-              <div class="gbar-track">{segs}</div>
+              <div class="gbar-track" style={{ width: mode === 'ratio' ? '100%' : (r.size * 100 / maxSize) + '%' }}>{segs}</div>
               <span class="gbar-total">{r.size}명</span>
               {outside.length ? (
                 <div class="gbar-out" aria-hidden="true">

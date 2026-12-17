@@ -1,3 +1,4 @@
+import { Icon } from './common.jsx';
 // StatusBanner.jsx — 상태를 한 문장으로 알려 주는 배너 모음
 //   OneClickStatus : 원클릭 편성 준비·결과 문장(05 §4.3 표의 문장 그대로)
 //   StaleBanner    : 입력이나 설정이 바뀌어 편성안을 다시 봐야 할 때
@@ -5,7 +6,7 @@
 import { preflightIssueLines, blockedRunText, solverConflictText, GENERIC_RUN_ERROR_TEXT, RUN_INPUT_CHANGED_TEXT, RUN_RESULT_OUTDATED_TEXT, incompatiblePlanText } from '../state/teacherText.mjs';
 
 function Sentence({ kind, children, extra }) {
-  return <div class={`banner banner--${kind}`} role="status" data-tour="s3-status-banner"><p class="banner-title">{children}</p>{extra}</div>;
+  return <div class={`banner banner--${kind}`} role="status" data-tour="s3-status-banner"><p class="banner-title status-title"><Icon name={kind === 'ok' ? 'ok' : kind === 'warn' ? 'worse' : kind === 'error' ? 'blocked' : 'info'} />{children}</p>{extra}</div>;
 }
 
 export function OneClickStatus({ dash, run, classLabel, studentName, targetName, onRetryLonger, readyText }) {

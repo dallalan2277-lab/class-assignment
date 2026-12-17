@@ -1,11 +1,11 @@
 // S5 — 직접 고치기: 새 반 열 보드에서 학생을 골라 맞교환·이동. 바꾸기 전에 오른쪽 미리보기가 먼저 검증한다.
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { actions, selectors } from '../state/appStore.mjs';
+import { actions, selectors, store } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
 import { PreviewPanel } from '../components/PreviewPanel.jsx';
 import { StaleBanner, IncompatibleBanner } from '../components/StatusBanner.jsx';
 import { academicUnitOf, baseMovedHintText } from '../state/teacherText.mjs';
-import { Banner, GradeToken, MiniGradeBar, fmtTime, genderText } from '../components/common.jsx';
+import { Banner, UndoToast, GradeToken, MiniGradeBar, fmtTime, genderText } from '../components/common.jsx';
 import { PlanTabs, confirmedMark } from './S4Dashboard.jsx';
 
 const HIGHLIGHT_MS = 8000;
@@ -37,7 +37,12 @@ export function S5Editor({ state }) {
   const [tgtFilter, setTgtFilter] = useState('');
   const [, tick] = useState(0);
 
+  const [drag, setDrag] = useState(null);
+  const [undoChange, setUndoChange] = useState(null);
   const lc = state.lastChanged;
+  useEffect(() => {
+    if (undoChange && (lc !== undoChange || lc.planId !== state.activePlanId)) setUndoChange(null);
+  }, [lc, state.activePlanId, undoChange]);
   const fresh = !!(ctx && lc && lc.planId === ctx.plan.planId && Date.now() - lc.at < HIGHLIGHT_MS);
   useEffect(() => {
     if (!fresh) return undefined;
@@ -85,6 +90,36 @@ export function S5Editor({ state }) {
   const pv = selectors.preview(state);
   const hist = selectors.history(state);
   const confirmed = ctx.plan.status === 'confirmed';
+  const commit = () => {
+    const result = actions.commitEdit();
+    const change = store.get().lastChanged;
+    if (result.ok && change !== lc) setUndoChange(change);
+  };
+  // 끌기 정보는 화면 안에서만 관리한다. 외부로 학생 정보를 보내지 않는다.
+  const startDrag = (e, id, classId) => {
+    if (confirmed) return;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-class-card', 'move');
+    setDrag({ id, classId, plan: ctx.plan, over: null, target: null });
+  };
+  const overColumn = (e, classId) => {
+    if (!drag || confirmed || drag.plan !== ctx.plan || classId === drag.classId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const target = e.target.closest('.scard')?.dataset.student;
+    if (drag.over !== classId || drag.target !== target) setDrag({ ...drag, over: classId, target });
+  };
+  const drop = (e, classId) => {
+    if (!drag) return;
+    e.preventDefault();
+    setDrag(null);
+    if (confirmed || drag.plan !== ctx.plan || classId === drag.classId) return;
+    const target = e.target.closest('.scard')?.dataset.student;
+    actions.clearSelect();
+    actions.toggleSelect(drag.id);
+    if (target) actions.toggleSelect(target);
+    else actions.setMoveTarget(classId);
+  };
   const aIds = new Set(sel.sideA?.studentIds ?? []);
   const bIds = new Set(sel.sideB?.studentIds ?? []);
   const canPickTarget = !!sel.sideA && !sel.sideB && !confirmed;
@@ -105,14 +140,14 @@ export function S5Editor({ state }) {
 
   return (
     <div class="page page--wide">
-      <div class="page-head">
+      <div class="page-head editor-head">
         <h1>직접 고치기 — {ctx.meta.label}{confirmedMark(ctx)}</h1>
-        <p>학생을 눌러 고르면 오른쪽에서 결과를 먼저 보여 줍니다. 필수 조건에 걸리는 변경은 적용되지 않습니다.</p>
+        <p>{confirmed ? lockedReason : '학생을 누르거나 다른 반으로 끌어 보세요. 학생 위에 놓으면 맞교환, 반 이름이나 빈 곳에 놓으면 이동 결과를 먼저 보여 줍니다. 필수 조건에 걸리는 변경은 적용되지 않습니다.'}</p>
       </div>
       <PlanTabs state={state} />
       <StaleBanner ctx={ctx} classLabel={L.current} onGoCollect={() => actions.go('S3')} />
 
-      <div class="toolbar" role="group" aria-label="찾기와 편집 도구">
+      <div class="toolbar edit-tools" role="group" aria-label="찾기와 편집 도구">
         <div class="field" data-tour="s5-search">
           <label for="s5-q">학생 이름 찾기</label>
           <input id="s5-q" class="input input--mid" value={q} onInput={(e) => setQ(e.currentTarget.value)} autocomplete="off" />
@@ -148,7 +183,12 @@ export function S5Editor({ state }) {
             const isTarget = state.moveTarget === cls.classId;
             const list = filtering ? students.filter((s) => matches(s) || aIds.has(s.studentId) || bIds.has(s.studentId)) : students;
             return (
-              <section class={`board-col${isTarget ? ' is-target' : ''}`} key={cls.classId} aria-label={`${L.target(cls.classId)} ${p?.size ?? students.length}명`}>
+              <section class={`board-col${isTarget ? ' is-target' : ''}${drag?.over === cls.classId ? ' is-drop-over' : ''}`}
+                onDragOver={e => overColumn(e, cls.classId)} onDrop={e => drop(e, cls.classId)}
+                onDragLeave={e => {
+                  if (drag?.over === cls.classId && !e.currentTarget.contains(e.relatedTarget)) setDrag({ ...drag, over: null, target: null });
+                }}
+                key={cls.classId} aria-label={`${L.target(cls.classId)} ${p?.size ?? students.length}명`}>
                 <div class="board-head">
                   <h3><span>{L.target(cls.classId)}</span><span class="num">{p?.size ?? students.length}명</span></h3>
                   <span class="small muted">남 {p?.M ?? 0} · 여 {p?.F ?? 0} · 정원 {cls.minSize === cls.maxSize ? cls.maxSize : `${cls.minSize}~${cls.maxSize}`}</span>
@@ -167,7 +207,9 @@ export function S5Editor({ state }) {
                     return (
                       <li key={id}>
                         <button
-                          type="button" class={`scard${a ? ' is-a' : b ? ' is-b' : ''}${changedIds.has(id) ? ' is-changed' : ''}`}
+                          type="button" class={`scard${a ? ' is-a' : b ? ' is-b' : ''}${changedIds.has(id) ? ' is-changed' : ''}${drag?.id === id ? ' is-dragging' : ''}${drag?.target === id ? ' is-swap-target' : ''}`}
+                          draggable={!confirmed} data-student={id}
+                          onDragStart={e => startDrag(e, id, cls.classId)} onDragEnd={() => setDrag(null)}
                           aria-pressed={a || b} disabled={confirmed}
                           data-tour={id === duetId ? 's5-student-card-duet' : undefined}
                           title={bundled ? `필수 동반 묶음: ${ctx.bundles.membersOf(id).map(L.student).join(' · ')} (함께 움직입니다)` : undefined}
@@ -200,7 +242,7 @@ export function S5Editor({ state }) {
           <PreviewPanel
             ctx={ctx} selection={sel} moveTarget={state.moveTarget} pv={pv}
             className={L.target} studentName={L.studentFull}
-            onCommit={actions.commitEdit} onCancel={actions.clearSelect}
+            onCommit={commit} onCancel={actions.clearSelect}
             onConfirmSwitch={actions.confirmSwitchSel} onCancelSwitch={actions.cancelSwitchSel}
             lockedReason={lockedReason} unit={academicUnitOf(state.collector?.project ?? state.project)}
             repair={selectors.repairPreview(state)}
@@ -208,6 +250,13 @@ export function S5Editor({ state }) {
         </div>
       </div>
 
+      {undoChange && undoChange === lc && lc.planId === ctx.plan.planId && hist.canUndo && !confirmed && (
+        // 공용 알림과 도구 막대의 같은 이름 버튼을 화면 낭독기에서 구별한다.
+        <div class="edit-undo" ref={el => el?.querySelector('.undo-toast button')?.setAttribute('aria-label', '방금 적용한 변경 되돌리기')}>
+          <UndoToast key={lc.version} message="변경 내용을 적용했습니다" durationMs={6000}
+            onUndo={actions.undoEdit} onClose={() => setUndoChange(null)} />
+        </div>
+      )}
       <ChangeLog state={state} planId={ctx.plan.planId} L={L} />
       <div class="row">
         <button type="button" class="btn" onClick={() => actions.go('S4')}>결과 보기로</button>

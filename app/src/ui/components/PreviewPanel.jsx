@@ -1,7 +1,7 @@
 // PreviewPanel.jsx — S5 고정 미리보기. 바꾸기 전에 독립 검증기로 먼저 계산해 보여 주고,
 // 필수 조건에 하나라도 걸리면 [확정] 버튼을 끈다(교사 승인 없이 필수 조건을 풀지 않는다).
 import { comparisonLine } from '../../core/editor/selection.mjs';
-import { MiniGradeBar, fmtGrade, fmt1 } from './common.jsx';
+import { Icon, MiniGradeBar, fmtGrade, fmt1 } from './common.jsx';
 import { warningText } from './MetricsTable.jsx';
 import { academicMeanLabel, criteriaPreviewText, preferPreviewText, repairPreviewResolvedText } from '../state/teacherText.mjs';
 
@@ -14,7 +14,7 @@ const valueOf = (m, key) => (key === 'g3' ? m.grade[3] ?? 0 : key === 'g-3' ? m.
 function Change({ before, after, digits = 0 }) {
   const f = (v) => (digits ? fmt1(v) : v);
   if (before === after || (before == null && after == null)) return <span class="delta-same">{f(before)}</span>;
-  return <span><span class="muted">{f(before)}</span> → <strong>{f(after)}</strong></span>;
+  return <span class="delta-chip"><span class="muted">{f(before)}</span> → <strong>{f(after)}</strong></span>;
 }
 
 /**
@@ -83,10 +83,10 @@ export function PreviewPanel({ ctx, selection, moveTarget, pv, className, studen
 
       {preview ? (
         <>
-          {verdict === 'OK' ? <p class="verdict verdict--ok">{word} 가능 ✔</p> : null}
-          {verdict === 'WORSE' ? <p class="verdict verdict--worse">가능하지만 균형 악화 ⚠</p> : null}
-          {verdict === 'CHECK' ? <p class="verdict verdict--worse">가능하지만 확인할 점이 있습니다 ⚠</p> : null}
-          {verdict === 'BLOCKED' ? <p class="verdict verdict--blocked" role="alert">{word} 불가 ✖</p> : null}
+          {verdict === 'OK' ? <p class="verdict verdict--ok"><Icon name="ok" size={24} />{word} 가능 ✔</p> : null}
+          {verdict === 'WORSE' ? <p class="verdict verdict--worse"><Icon name="worse" size={24} />가능하지만 균형 악화 ⚠</p> : null}
+          {verdict === 'CHECK' ? <p class="verdict verdict--worse"><Icon name="worse" size={24} />가능하지만 확인할 점이 있습니다 ⚠</p> : null}
+          {verdict === 'BLOCKED' ? <p class="verdict verdict--blocked" role="alert"><Icon name="blocked" size={24} />{word} 불가 ✖</p> : null}
 
           {preview.blocking.length ? (
             <div class="stack">

@@ -3,7 +3,7 @@
 //   - 편성안이 없으면 바꿀 수 있고(바꾸면 어떻게 되는지 한 줄 안내), 편성안이 있으면 바꾸지 못한다(이유 안내).
 import { useState } from 'preact/hooks';
 import { actions, selectors } from '../state/appStore.mjs';
-import { ConfirmModal } from './common.jsx';
+import { ConfirmModal, Icon } from './common.jsx';
 import { MODE_LOCKED_TEXT, RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
 
 export const MODE_TEXT = Object.freeze({
@@ -46,7 +46,8 @@ export function ModeChooser({ state }) {
               disabled={(locked || running) && !on} onClick={() => pick(m)}
             >
               <span class="row mode-card-head">
-                <strong>{t.name}{t.tag ? ` (${t.tag})` : ''}</strong>
+                <span class="mode-radio" aria-hidden="true">{on && <Icon name="check" size={16} />}</span>
+                <strong>{t.name}{t.tag ? <> <span class="badge badge--ok">({t.tag})</span></> : ''}</strong>
                 {on ? <span class="badge badge--info">고름</span> : null}
               </span>
               <span>{t.desc}</span>

@@ -1,7 +1,7 @@
 // HeaderNav.jsx — 머리 줄: 역할 표시, 단계 이동, 설명·가이드, 작업 파일 저장/불러오기, 개인정보 안내
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { actions, selectors, readFileBytes } from '../state/appStore.mjs';
-import { FileButton, SecretField } from './common.jsx';
+import { FileButton, SecretField, Icon, SyncCloudBadge } from './common.jsx';
 import { useLiveShare } from '../state/useLiveShare.mjs';
 
 const ROLE_LABEL = { coordinator: '반편성 담당자', homeroom: '담임 선생님' };
@@ -50,6 +50,21 @@ export function HeaderNav({ state }) {
   const [wsOpen, setWsOpen] = useState(false);
   const { role, screen } = state;
   const share = useLiveShare();
+  const steps = useRef(null);
+  useLayoutEffect(() => {
+    const bar = steps.current;
+    const item = bar?.querySelector('[aria-current="step"]');
+    if (!item) return;
+    const center = () => {
+      const rect = item.getBoundingClientRect();
+      bar.scrollLeft += rect.left + rect.width / 2 - bar.getBoundingClientRect().left - bar.clientWidth / 2;
+    };
+    center();
+    const observer = new ResizeObserver(center);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [screen, role]);
+  const stage = COORDINATOR_STEPS.findIndex(([code]) => code === screen);
   const hasPlan = !!state.activePlanId;
   const enabled = { S1: true, S3: !!state.collector, S4: hasPlan, S5: hasPlan, S6: hasPlan, S9: hasPlan };
   const inTutorial = !!state.tutorial?.active;
@@ -66,18 +81,18 @@ export function HeaderNav({ state }) {
       ) : null}
       {role ? <span class="role-tag">{ROLE_LABEL[role] ?? role}</span> : null}
       {role === 'coordinator' ? (
-        <nav aria-label="담당자 작업 단계">
+        <nav ref={steps} aria-label="담당자 작업 단계">
           <ol class="steps">
-            {COORDINATOR_STEPS.map(([code, fullLabel]) => {
+            {COORDINATOR_STEPS.map(([code, fullLabel], i) => {
               // [G2A] 보정 방식에서는 둘째 단계 이름만 '수합·자동 보정'(전체 자동은 지금과 같음)
               const label = code === 'S3' && selectors.mode(state) === 'repair' ? '② 수합·자동 보정' : fullLabel;
               return (
-              <li key={code}>
+              <li key={code} class={i < stage ? 'is-complete' : i === stage ? 'is-here' : ''}>
                 <button
                   type="button" class="step" aria-current={screen === code ? 'step' : undefined} disabled={!enabled[code]}
                   title={enabled[code] ? undefined : (code === 'S3' ? '명단과 설정을 먼저 마쳐 주세요' : '자동 편성으로 안을 먼저 만들어 주세요')}
                   onClick={() => actions.go(code)}
-                >{label}</button>
+                >{label}{i < stage && <Icon name="check" size={14} />}</button>
               </li>
               );
             })}
@@ -85,18 +100,18 @@ export function HeaderNav({ state }) {
         </nav>
       ) : null}
       <div class="header-tools">
-        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서 처리합니다. 담당 선생님이 실시간 현황판 공유를 켰을 때만, 현황판 자료가 암호를 걸어 선생님 구글 계정의 저장소로 올라갑니다.">학생 자료는 이 PC에서 처리 · 현황판 공유 때만 올라감</span>
+        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서 처리합니다. 담당 선생님이 실시간 현황판 공유를 켰을 때만, 현황판 자료가 암호를 걸어 선생님 구글 계정의 저장소로 올라갑니다." tabIndex={0}><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6" /></svg><span>학생 자료는 이 PC에서 처리 · 현황판 공유 때만 올라감</span></span>
         {share.on && role === 'coordinator' ? (
           <button type="button" class="btn btn--ghost" title="지금 편성안이 담임 화면에 올라가고 있습니다. 누르면 현황판 화면으로 갑니다." onClick={() => actions.go('S6')}>
-            <span class="badge badge--ok">현황판 공유 중</span>
+            <SyncCloudBadge status={share.sending ? 'syncing' : share.error ? 'offline' : !hasPlan ? 'idle' : share.lastAt ? 'synced' : 'syncing'} label="현황판 공유 중" />
           </button>
         ) : null}
         {role === 'coordinator' ? (
           <button
-            type="button" class="btn" aria-expanded={inTutorial ? undefined : wsOpen}
+            type="button" class="btn workspace-btn" aria-expanded={inTutorial ? undefined : wsOpen}
             title={inTutorial ? '연습 중에는 작업 파일을 쓰지 않습니다' : undefined}
             onClick={() => (inTutorial ? actions.say('warn', '연습 중에는 작업 파일을 저장하거나 불러오지 않습니다. 연습 자료가 선생님 작업 파일과 섞이지 않게 하려는 것입니다. 연습을 끝내면 다시 쓸 수 있습니다.') : setWsOpen(!wsOpen))}
-          >작업 파일 저장·불러오기</button>
+          ><span>작업 파일 <span class="nowrap">저장·불러오기</span></span></button>
         ) : null}
         <button type="button" class="btn" data-tour="btn-open-help" aria-pressed={state.helpOpen} onClick={() => actions.requestTour('help')}>? 설명 보기</button>
         <button type="button" class="btn" data-tour="btn-open-tutorial" disabled={!!state.busy && !inTutorial} title={state.busy && !inTutorial ? '진행 중인 작업이 끝나면 가이드를 열 수 있습니다' : freeExplore ? '지금 연습 자료 그대로 가이드를 다시 따라갑니다' : undefined} onClick={() => actions.requestTour('tutorial')}>▶ 가이드</button>

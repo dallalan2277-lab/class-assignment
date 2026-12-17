@@ -1,7 +1,7 @@
 // GradeSlider.jsx — 학교생활 종합 등급 세로 슬라이더(위 +3 … 아래 −3, 7칸 스냅).
 // 오른쪽에 7단계 이름과 설명을 항상 같이 보여 준다. 학생당 등급은 하나뿐이다(양·음을 따로 매기지 않는다).
 // 조작: 끌기 · 줄 누르기 · ↑/↓ · Home(+3)/End(−3) · 0 · Enter(확인하고 다음 학생) · Esc(명단으로)
-import { useRef, useState } from 'preact/hooks';
+import { useRef, useState, useLayoutEffect } from 'preact/hooks';
 import { GRADES_DESC, GRADE_META, GradeToken, gradeText } from './common.jsx';
 
 export function GradeSlider({ value = 0, reviewed = false, onChange, onConfirm, onEscape, disabled = false, studentName = '', tour = 's2-grade-slider' }) {
@@ -9,24 +9,60 @@ export function GradeSlider({ value = 0, reviewed = false, onChange, onConfirm, 
   const dragging = useRef(false);
   const [guideOpen, setGuideOpen] = useState(false);
 
+  const last = useRef(null);
+  const settle = useRef();
+  // 한글 줄바꿈으로 각 행 높이가 달라도 실제 눈금 가운데와 손잡이를 맞춘다.
+  useLayoutEffect(() => {
+    const rail = railRef.current;
+    const rows = [...rail.querySelectorAll('.gs-row')];
+    const measure = () => {
+      const centers = rows.map(row => row.offsetTop + row.offsetHeight / 2);
+      const y = centers[3 - value] ?? centers[3];
+      rail.style.setProperty('--start', centers[0] + 'px');
+      rail.style.setProperty('--end', centers[6] + 'px');
+      rail.style.setProperty('--stop', y + 'px');
+      rail.style.setProperty('--zero', centers[3] + 'px');
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    rows.forEach(row => observer.observe(row));
+    return () => observer.disconnect();
+  }, [value]);
+  useLayoutEffect(() => () => clearTimeout(settle.current), []);
+  const tilt = angle => {
+    railRef.current.style.setProperty('--tilt', Math.max(-10, Math.min(10, angle)) + 'deg');
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => railRef.current?.style.setProperty('--tilt', '0deg'), 140);
+  };
   const pick = (g) => {
     if (disabled) return;
+    if (!dragging.current && g !== value) tilt((value - g) * 5);
     if (g !== value || !reviewed) onChange?.(g);
   };
   const gradeAt = (clientY) => {
-    const r = railRef.current.getBoundingClientRect();
-    const i = Math.max(0, Math.min(6, Math.floor(((clientY - r.top) / Math.max(1, r.height)) * 7)));
-    return GRADES_DESC[i];
+    const rows = [...railRef.current.querySelectorAll('.gs-row')];
+    const i = rows.findIndex(row => clientY < row.getBoundingClientRect().bottom);
+    return GRADES_DESC[i === -1 ? 6 : i];
   };
   const onPointerDown = (e) => {
     if (disabled || (e.button !== undefined && e.button !== 0)) return;
     dragging.current = true;
+    last.current = { y: e.clientY, at: e.timeStamp };
     try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* 일부 브라우저 */ }
     e.currentTarget.focus({ preventScroll: true });
     pick(gradeAt(e.clientY));
   };
-  const onPointerMove = (e) => { if (dragging.current) pick(gradeAt(e.clientY)); };
-  const endDrag = () => { dragging.current = false; };
+  const onPointerMove = e => {
+    if (!dragging.current) return;
+    const { y, at } = last.current;
+    tilt(8 * (e.clientY - y) / Math.max(8, e.timeStamp - at));
+    last.current = { y: e.clientY, at: e.timeStamp };
+    pick(gradeAt(e.clientY));
+  };
+  const endDrag = () => {
+    dragging.current = false;
+    railRef.current?.style.setProperty('--tilt', '0deg');
+  };
   const onKeyDown = (e) => {
     if (disabled) return;
     let handled = true;
@@ -51,6 +87,10 @@ export function GradeSlider({ value = 0, reviewed = false, onChange, onConfirm, 
         aria-label={`${studentName ? `${studentName} ` : ''}학교생활 종합 등급`} aria-disabled={disabled}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} onKeyDown={onKeyDown}
       >
+        <span aria-hidden="true" class={`gs-fill${value < 0 ? ' negative' : ''}`} />
+        <span aria-hidden="true" class={`gs-bubble ${reviewed ? GRADE_META[value].cls : 'g-un'}`}>
+          {reviewed ? GRADE_META[value].num : '–'}
+        </span>
         {GRADES_DESC.map((g) => {
           const m = GRADE_META[g];
           const current = g === value;
@@ -76,7 +116,7 @@ export function GradeSlider({ value = 0, reviewed = false, onChange, onConfirm, 
       <div class="stack">
         <p class="small muted">
           학교생활 전체를 보고 <strong>한 단계만</strong> 고릅니다. 좋은 점과 걱정되는 점을 따로 매기지 않습니다.
-          <button type="button" class="btn btn--ghost" aria-expanded={guideOpen} onClick={() => setGuideOpen(!guideOpen)} style={{ minHeight: '32px', padding: '0 8px' }}>
+          <button type="button" class="btn btn--ghost" aria-expanded={guideOpen} onClick={() => setGuideOpen(!guideOpen)} style={{ padding: '0 8px' }}>
             {guideOpen ? '안내 접기' : '안내 전체 보기'}
           </button>
         </p>

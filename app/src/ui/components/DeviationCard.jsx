@@ -1,5 +1,6 @@
 // DeviationCard.jsx — "반 사이에 왜 차이가 남았는가"를 설명하는 카드(D-005). 담당자(호스트) 화면에서만 쓴다.
 // 기본은 한 줄 요약으로 접혀 있고, 펼치면 까닭별로 묶어 보여 준다. 수식·가중치 숫자는 내지 않는다.
+import { Icon } from './common.jsx';
 import { useState } from 'preact/hooks';
 
 const GROUPS = [
@@ -23,10 +24,10 @@ export function DeviationCard({ card, onRequest, onPreview, tour = 's4-deviation
     <section class="devcard" data-tour={tour} aria-label="반 사이 차이 설명">
       <button type="button" class="devcard-toggle" aria-expanded={open} onClick={() => { setOpen(!open); if (!card && !open) onRequest?.(); }}>
         <span><strong>남은 차이 설명</strong> · {summary}</span>
-        <span class="nowrap" aria-hidden="true">{open ? '접기 ▲' : '펼치기 ▼'}</span>
+        <span class="dev-action nowrap" aria-hidden="true"><span>{open ? '접기' : '펼치기'}<span class="sr-only">{open ? ' ▲' : ' ▼'}</span></span><Icon name="down" /></span>
       </button>
       {open ? (
-        <div class="devcard-body">
+        <div class="devcard-body devcard-body--open">
           {!card ? <button type="button" class="btn" onClick={onRequest}>지금 계산하기</button> : null}
           {card?.loading ? <div class="progress" role="progressbar" aria-label="계산 중" /> : null}
           {card?.failed ? (

@@ -152,3 +152,30 @@
   - 저장소 배포는 Astra 6.3 high가 clasp로 수행(저장소 밖 `class-assignment-liveboard-server/`, 주소를 바꾸지 않고 올리는 명령은 그 폴더 README).
   - 교차 리뷰(네온, 지적 20건) 뒤 고친 것: 저장소의 캐시 경합·읽을 때 암호 다시 확인·판 번호 중복·빈 본문 / 공유 켜짐은 기억하지 않음(다시 열면 꺼져 있고 [전에 정한 암호로 공유 다시 켜기]) / 공유 중 자료가 통째로 바뀌면 스스로 끔 / 연습 중에는 켜기·암호 바꾸기·비우기 모두 막음 / 저장소 요청은 한 줄로 차례대로 / 담임 화면 요청 시간 제한 20초·읽을 수 없는 자료 안내·암호가 바뀌면 화면 자료도 지움 / 제외 학생이 낀 관계·범위 밖 값·반 이름 중복.
   - 검증(2026-12-17 총괄 재실행): 단위 366/366(현황판 `liveboard.test.mjs` 10건 + `liveboard_review.test.mjs` 8건, Code.gs를 Node에서 그대로 돌리는 가짜 저장소), E2E `liveboard.spec.mjs` 7/7(공유 → 암호 → 담임 화면 반영 → 되돌리기 → 끊김·복구 → 휴대전화 너비 → 비우기·암호 변경 → 다시 켜기·새로 시작하면 꺼짐), full_flow·repair_flow·tutorial_repair 통과, 고친 Code.gs를 같은 주소로 다시 배포한 뒤 실제 저장소에 합성 자료 왕복(올리기·받기·같음·틀린 암호·비우기) 확인.
+
+---
+
+## 7. Gate 3 — 토스 디자인 시스템 철학 + LucianLabs 기반 UI/UX 전면 개선 (2026-12-17)
+
+- **총괄(오케스트레이터)**: Gemini 4 Neon (High)
+- **워커(교사 지정)**: `GPT-6.3 Astra High` (`codex / gpt-6.3-astra`, `reasoningEffort: high`) 및 `GPT-6.3 Astra Medium` (`reasoningEffort: medium`)
+- **디자인 명세**: `docs/DESIGN_SPEC_TOSS_UI.md`
+- **보존 원칙**: 기존 기능·업무 흐름·데이터 구조·알고리즘·독립 검증기·외부 요청 0건·WCAG AA 4.5:1·E2E 및 튜토리얼 계약 100% 유지.
+- **실행 방식**: T3 `delegate_task` 순차/단계별 위임 + 총괄 직접 재실행 및 실제 브라우저 Before/After 시각 검수.
+
+| 단계 | 워커 | 명세 | 보고 | 상태 |
+|---|---|---|---|---|
+| W1 디자인 시스템 토큰·스타일·공용 컴포넌트 | GPT-6.3 Astra High | `docs/specs/ui-redesign-w1-system.md` | `docs/reports/ui-redesign-w1-system.md` | 완료 (총괄 재실행 확인: 빌드 0오류, 단위 366/366 통과) |
+| W2 핵심 업무 화면(S0~S9·SLiveView·App) 통합 | GPT-6.3 Astra High | `docs/specs/ui-redesign-w2-screens.md` | `docs/reports/ui-redesign-w2-screens.md` | 완료 (총괄 재실행 및 전 화면 캡처 대조 확인) |
+| R1 독립 회귀·브라우저 시각 검수 | GPT-6.3 Astra Medium | `docs/specs/ui-redesign-r1-review.md` | `docs/reports/ui-redesign-r1-review.md` | 완료 — 중요 결함 3건 발견 → 총괄 직접 수정 완료(S2 `.banner--warn` 복원, `DeviationCard` 즉시 노출, `tutorial.css` `scroll-padding-top` 보완 + 1440px S5 5반 열 폭 및 단계 바 간격 다듬기) |
+
+- **Gate 3 최종 검증(2026-12-17 총괄 직접 실행)**:
+  - `npm.cmd run build`: 오류 0건
+  - `npm.cmd test`: **366/366 통과** (`tutorial.test.mjs` I3 외부 요청 0건·J3b WCAG AA 4.5:1 대비·J1~J4 포함)
+  - `node test/e2e/full_flow.spec.mjs`: **14/14 통과** (확인 212개, 외부 요청·콘솔 오류·예외 0건)
+  - `node test/e2e/repair_flow.spec.mjs`: **8/8 통과** (외부 요청·콘솔 오류·예외 0건)
+  - `node test/e2e/tutorial_repair.spec.mjs`: **11/11 통과** (외부 요청·콘솔 오류·예외 0건)
+  - `node test/e2e/liveboard.spec.mjs`: **7/7 통과** (모의 저장소 외 외부 요청·콘솔 오류·예외 0건)
+  - 실제 브라우저 전 화면(S0~S9, 차트·지표) Before/After 시각 대조 완료(1440px S5 5반 보드 가로 넘침 0px, 반응형 32개 조합 가로 넘침 0px).
+  - 미확인: 실제 학교 구글 계정의 Apps Script 저장소 실연동 및 화면 낭독기 실기 테스트. 커밋·푸시 미실행(교사 요청 대기).
+

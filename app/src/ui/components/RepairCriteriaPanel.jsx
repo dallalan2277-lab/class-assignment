@@ -1,6 +1,7 @@
 // RepairCriteriaPanel.jsx — [G2A] 보정 기준: 한 줄 요약 + 접어 둔 "기준 확인·변경".
 //   값은 project.repairSettings 에 저장한다. 반 평균 제한 해제는 limitAcademic:false 로만 저장한다(빈 칸 = 자동). [개정 1]
 //   인원 허용 폭을 바꿔도 새 학급의 꼭 지킬 정원(기초 인원 ±2명)은 바뀌지 않는다.
+import { SlidingSeg } from './common.jsx';
 import { useState } from 'preact/hooks';
 import { actions, selectors } from '../state/appStore.mjs';
 import { criteriaSummaryText, academicSubject, academicWord, genderToleranceNote, criteriaInvalidText, RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
@@ -12,9 +13,8 @@ function Seg({ label, value, options, onPick, disabled }) {
   return (
     <div class="row">
       <span class="strong" style={{ minWidth: '12rem' }}>{label}</span>
-      <div class="seg" role="group" aria-label={label}>
-        {options.map(([v, t]) => <button type="button" class="seg-btn" key={String(v)} aria-pressed={value === v} disabled={disabled} onClick={() => onPick(v)}>{t}</button>)}
-      </div>
+      <SlidingSeg aria-label={label} value={value} onChange={onPick}
+        options={options.map(([value, label]) => ({ value, label, disabled }))} />
     </div>
   );
 }

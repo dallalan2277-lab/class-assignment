@@ -2,7 +2,7 @@
 // 보이는 항목: 이름·성별·기존 반·번호·기초 배정 반·지금 반·학교생활 종합 등급·성적(석차)·관계.
 import { useState } from 'preact/hooks';
 import { byNewClass, oldClassesOf, movedOf, matches, hasGrades, relationsByStudent, GRADE_STEPS } from '../../core/liveboard/snapshot.mjs';
-import { genderText, fmtTime, fmt1, GradeToken, useId } from './common.jsx';
+import { genderText, fmtTime, fmt1, GradeToken, useId, SlidingTabs, SlidingSeg, RollingNumber } from './common.jsx';
 
 const OLD_CLASS_KEY = 'ca.live.oldClass';
 const remembered = () => { try { return localStorage.getItem(OLD_CLASS_KEY) ?? ''; } catch { return ''; } };
@@ -144,11 +144,8 @@ function OldClassTable({ board, query, fresh, rels, graded }) {
   const list = board.students.filter((s) => s.oldClass === cur && matches(s, query));
   return (
     <div class="stack" data-testid="live-old">
-      <div class="seg live-seg" role="group" aria-label="기존 반 고르기">
-        {olds.map((c) => (
-          <button type="button" class="seg-btn" key={c} aria-pressed={c === cur} onClick={() => { setPick(c); remember(c); }}>{c}</button>
-        ))}
-      </div>
+      <SlidingSeg class="live-seg" aria-label="기존 반 고르기" value={cur}
+        options={olds.map(c => ({ value: c, label: c }))} onChange={c => { setPick(c); remember(c); }} />
       {list.length
         ? <StudentTable list={list} board={board} fresh={fresh} rels={rels} graded={graded} lead="no" caption={`${cur} 학생이 간 새 반`} />
         : <p class="live-empty">찾는 학생이 없습니다.</p>}
@@ -209,9 +206,9 @@ export function LiveBoardView({ board, fresh = new Map(), freshAt = null }) {
   return (
     <div class="live-board stack-lg">
       <p class="live-summary live-num">
-        전체 <strong>{board.students.length}명</strong>
-        {board.hasBase ? <> · 기초 배정에서 반이 바뀐 학생 <strong data-testid="live-moved-count">{moved.length}명</strong></> : null}
-        {board.relations.length ? <> · 관계 {board.relations.length}건 가운데 어긋난 것 <strong>{broken}건</strong></> : null}
+        전체 <strong><RollingNumber value={board.students.length} />명</strong>
+        {board.hasBase ? <> · 기초 배정에서 반이 바뀐 학생 <strong data-testid="live-moved-count"><RollingNumber value={moved.length} />명</strong></> : null}
+        {board.relations.length ? <> · 관계 {board.relations.length}건 가운데 어긋난 것 <strong><RollingNumber value={broken} />건</strong></> : null}
       </p>
       {freshList.length ? (
         <p class="live-fresh-note" role="status" aria-live="polite" data-testid="live-fresh-note">
@@ -222,11 +219,8 @@ export function LiveBoardView({ board, fresh = new Map(), freshAt = null }) {
       <ClassCounts rows={rows} board={board} graded={graded} />
       <div class="stack">
         <div class="row live-tools">
-          <div class="tabs" role="tablist" aria-label="현황판 보기 방식">
-            {tabs.map(([id, label]) => (
-              <button type="button" class="tab" role="tab" key={id} aria-selected={id === cur} onClick={() => setTab(id)}>{label}</button>
-            ))}
-          </div>
+          <SlidingTabs aria-label="현황판 보기 방식" value={cur} onChange={setTab}
+            options={tabs.map(([value, label]) => ({ value, label }))} />
           <div class="field row-end live-search">
             <label class="sr-only" for={searchId}>이름으로 찾기</label>
             <input id={searchId} class="input input--mid" type="search" value={query} placeholder="이름으로 찾기" autocomplete="off" onInput={(e) => setQuery(e.currentTarget.value)} />

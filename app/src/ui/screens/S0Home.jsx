@@ -1,7 +1,7 @@
 // S0 — 처음 화면: 역할 고르기, 가상 학생 체험, 작업 파일 불러오기
 import { useState } from 'preact/hooks';
 import { actions, readFileBytes } from '../state/appStore.mjs';
-import { FileButton, SecretField } from '../components/common.jsx';
+import { FileButton, Icon, SecretField } from '../components/common.jsx';
 
 // 가이드 없이 연습 자료로 자유롭게 살펴보기(S0 연습 구역): [단추 글자, 화면 읽기 이름, 트랙]
 const FREE_PRACTICE = [
@@ -21,9 +21,14 @@ export function S0Home({ state }) {
   };
   return (
     <div class="page">
-      <div class="page-head">
-        <h1>중학교 반편성</h1>
-        <p>담임 선생님이 자기 반을 입력하면 자동으로 모아 한 번에 반을 나누고, 학년 선생님들이 함께 보며 고쳐 확정합니다. 설치 없이 이 창에서 바로 쓰고, 학생 자료는 이 PC 안에서 처리합니다. 실시간 현황판 공유를 켰을 때만 현황판 자료가 암호를 걸어 올라갑니다.</p>
+      <div class="page-head home-intro">
+        <div class="row">
+          <h1>중학교 반편성</h1>
+          <span class="badge badge--info"><Icon name="check" size={16} />설치 없이 바로 사용</span>
+          <span class="badge"><Icon name="check" size={16} />이 PC에서 자료 처리</span>
+        </div>
+        <p>담임 선생님의 입력을 모아 반을 나누고, 학년 선생님들과 함께 검토해 확정하세요.</p>
+        <p class="small">실시간 현황판 공유를 켤 때만 현황판 자료가 올라가며, 암호를 입력해야 볼 수 있습니다.</p>
       </div>
 
       {state.project || state.homeroom ? (
@@ -40,11 +45,17 @@ export function S0Home({ state }) {
         <h2 id="s0-role">어떤 일을 하시나요?</h2>
         <div class="role-grid">
           <button type="button" class="role-card" data-tour="s0-role-coordinator" onClick={() => actions.setRole('coordinator')}>
-            <strong>반편성 담당자</strong>
-            <span>기초 반편성 엑셀(또는 명단)을 불러와 담임에게 나눠 주고, 제출을 모아 기존 반편성안을 보정하거나 자동으로 반을 나눈 뒤 함께 살펴보고 확정합니다.</span>
+            <strong class="row">
+              <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3zM3 9h18M9 9v11M15 9v11" /></svg>
+              반편성 담당자<Icon name="down" class="row-end" />
+            </strong>
+            <span>기초 반편성 엑셀이나 명단을 불러와 담임에게 배포합니다. 제출을 모아 기존 안을 보정하거나 새로 편성합니다.</span>
           </button>
           <button type="button" class="role-card" data-tour="s0-role-homeroom" onClick={() => actions.setRole('homeroom')}>
-            <strong>담임 선생님</strong>
+            <strong class="row">
+              <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 10l2 2 4-5" /></svg>
+              담임 선생님<Icon name="down" class="row-end" />
+            </strong>
             <span>담당자에게 받은 우리 반 파일을 열어 학생별 등급과 관계를 입력하고 제출 파일을 만듭니다.</span>
           </button>
         </div>
@@ -53,8 +64,8 @@ export function S0Home({ state }) {
       <div class="grid-2">
         <section class="panel" aria-labelledby="s0-try">
           <h2 id="s0-try">가상 학생 136명으로 튜토리얼 체험</h2>
-          <p class="muted">실제 학생 자료 없이 가짜 학생 136명으로 처음부터 끝까지 눌러 볼 수 있습니다. 체험을 끝내면 하던 작업은 그대로 돌아옵니다.</p>
-          <p class="muted">담당자 연습은 두 가지 편성 방식 가운데 하나를 고릅니다. 처음이라면 기초 반편성안을 그대로 두고 문제만 고치는 보정 연습을 권합니다.</p>
+          <p class="muted">실제 학생 자료 없이 연습합니다. 체험을 끝내면 하던 작업으로 돌아옵니다.</p>
+          <p class="muted">처음이라면 기존 배정을 최대한 유지하며 문제를 고치는 보정 연습부터 해 보세요.</p>
           <div class="row">
             <button type="button" class="btn btn--primary" data-tour="btn-start-repair-tour" onClick={() => actions.requestTour('repair')}>기존 반편성안 보정 연습 (추천)</button>
           </div>

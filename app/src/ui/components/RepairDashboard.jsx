@@ -4,8 +4,8 @@
 // 근거는 검증기 reasons 에서만 만들고, 등급·석차 값은 문장에 넣지 않는다(표의 반 평균은 숫자로만 보여 준다).
 import { violationLines, preferBrokenText, studentReasonTexts, counterpartText, EXCHANGE_KIND_TEXT, criteriaViolationText, academicWord, repairMinimalityLines, SOFT_TIME_LIMIT_TEXT, repairEditedNote, meanChangeCell } from '../state/teacherText.mjs';
 import { actions } from '../state/appStore.mjs';
-import { warningText } from './MetricsTable.jsx';
-import { GRADES_ASC, fmtGrade } from './common.jsx';
+import { ComparisonRail, warningText } from './MetricsTable.jsx';
+import { GRADES_ASC, fmtGrade, RollingNumber } from './common.jsx';
 
 const pct = (r) => `${(Math.round(r * 1000) / 10).toFixed(1)}%`;
 
@@ -206,6 +206,14 @@ export function RepairDashboard({ compare, ctx, L }) {
     <>
       <section class="panel" aria-labelledby="s4-repair-sum" data-tour="s4-repair-summary">
         <h2 id="s4-repair-sum">기초 배정안과 비교</h2>
+        <dl class="repair-kpis">
+          {[
+            ['전체 학생', cmp.total, '명'], ['기초 배정 유지', cmp.kept, '명'],
+            ['변경 학생', cmp.moved, '명'], ['유지율', pct(cmp.keptRatio).slice(0, -1), '%'],
+          ].map(([label, value, unit]) => (
+            <div key={label}><dt>{label}</dt><dd><RollingNumber value={value} />{unit}</dd></div>
+          ))}
+        </dl>
         <p>전체 <strong>{cmp.total}명</strong> 중 <strong>{cmp.kept}명</strong>은 기초 배정 그대로, <strong>{cmp.moved}명</strong>을 바꿨습니다(유지 {pct(cmp.keptRatio)}).</p>
         <KeepBar kept={cmp.kept} moved={cmp.moved} />
         <p class="small muted">막대: 진한 부분 = 기초 배정 그대로({cmp.kept}명), 옅은 부분 = 바꾼 학생({cmp.moved}명).{edited ? ' 자동 보정 뒤 직접 고친 결과까지 포함한 숫자입니다.' : ''}</p>
@@ -219,6 +227,8 @@ export function RepairDashboard({ compare, ctx, L }) {
         <h3>무엇이 문제였는가</h3>
         <p class="small muted">'지도 부담이 몰린 반'은 −3 학생이나 음(−) 등급 학생이 고르게 나눴을 때보다 많은 반입니다.</p>
         <ProblemTable cmp={cmp} />
+        <ComparisonRail title="기초 배정의 학급 간 균형 비교" rows={cmp.perClass.map(p => p.before)}
+          className={L.target} acad={!!unit} unit={unit} />
       </section>
 
       <section class="panel" aria-labelledby="s4-repair-who" data-tour="s4-repair-exchanges">

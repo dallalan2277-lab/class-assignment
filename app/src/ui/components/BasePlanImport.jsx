@@ -4,7 +4,7 @@
 import { useState } from 'preact/hooks';
 import { actions, readFileBytes } from '../state/appStore.mjs';
 import { BASE_PLAN_FIELDS, BASE_PLAN_FIELD_LABELS } from '../../core/importers/basePlan.mjs';
-import { Banner, ConfirmModal, FileButton } from './common.jsx';
+import { Banner, ConfirmModal, FileButton, SlidingSeg, Dropzone } from './common.jsx';
 import { RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
 
 const TABLE_ACCEPT = '.xlsx,.xls,.csv,.tsv,.txt';
@@ -70,11 +70,8 @@ function MappingTable({ imp, open }) {
         <p class="small muted">프로그램이 머리글을 보고 맞춘 결과입니다. 틀렸으면 고른 뒤 [이 맞춤으로 다시 읽기]를 눌러 주세요. '반'처럼 현재 반인지 배정 반인지 알 수 없는 열은 짐작하지 않습니다.</p>
         <div class="row">
           <span class="strong">파일 양식</span>
-          <div class="seg" role="group" aria-label="파일 양식">
-            {[['auto', '자동으로 알아내기'], ['single', '한 시트'], ['perSheet', '반별 시트']].map(([k, t]) => (
-              <button type="button" class="seg-btn" key={k} aria-pressed={layout === k} onClick={() => setLayout(k)}>{t}</button>
-            ))}
-          </div>
+          <SlidingSeg aria-label="파일 양식" value={layout} onChange={setLayout}
+            options={[['auto', '자동으로 알아내기'], ['single', '한 시트'], ['perSheet', '반별 시트']].map(([value, label]) => ({ value, label }))} />
         </div>
         <div class="grid-auto">
           {BASE_PLAN_FIELDS.map((f) => (
@@ -191,13 +188,8 @@ function MeasureChoice({ imp, locked }) {
   const effective = imp.needMeasureChoice ? null : chosen ?? (m.rankColumn ? 'rank' : 'score');
   const options = [...(m.rankColumn ? ['rank'] : []), ...(m.scoreColumn ? ['score'] : []), 'none'];
   const buttons = (
-    <div class="seg" role="group" aria-label="반 평균에 쓸 값">
-      {options.map((k) => (
-        <button type="button" class="seg-btn" key={k} aria-pressed={effective === k} disabled={locked} onClick={() => pick(k)}>
-          {k === 'none' ? '쓰지 않음' : `${MEASURE_LABEL[k]}로`}
-        </button>
-      ))}
-    </div>
+    <SlidingSeg aria-label="반 평균에 쓸 값" value={effective} onChange={pick}
+      options={options.map(k => ({ value: k, disabled: locked, label: k === 'none' ? '쓰지 않음' : `${MEASURE_LABEL[k]}로` }))} />
   );
   if (imp.needMeasureChoice) {
     return (
@@ -283,11 +275,13 @@ export function BasePlanImport({ state, tour, names = null, idPrefix = 'bp', loc
 
   return (
     <div class="stack" data-tour={tour}>
-      <div class="row">
-        <FileButton label="기초 반편성 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} primary={!result} disabled={locked} />
-        <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 예시 줄은 지우고 쓰세요. 학교에서 쓰던 파일도 열 이름이 비슷하면 그대로 읽습니다." onClick={() => actions.downloadTemplate('basePlan')}>기초 반편성 양식 내려받기</button>
-        <span class="muted">{result?.fileName ?? ''}</span>
-      </div>
+      <Dropzone onFiles={onFile} disabled={locked}>
+        <div class="row">
+          <FileButton label="기초 반편성 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} primary={!result} disabled={locked} />
+          <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 예시 줄은 지우고 쓰세요. 학교에서 쓰던 파일도 열 이름이 비슷하면 그대로 읽습니다." onClick={() => actions.downloadTemplate('basePlan')}>기초 반편성 양식 내려받기</button>
+          <span class="muted">{result?.fileName ?? ''}</span>
+        </div>
+      </Dropzone>
       <div class="field">
         <label for={`${idPrefix}-paste`}>또는 엑셀에서 복사해 붙여 넣기</label>
         <textarea id={`${idPrefix}-paste`} class="textarea" value={paste} onInput={(e) => setPaste(e.currentTarget.value)} placeholder={'반\t번호\t이름\t성별\t석차\t배정 반\n1\t1\t…'} />

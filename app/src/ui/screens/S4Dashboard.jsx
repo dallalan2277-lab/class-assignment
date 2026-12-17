@@ -8,7 +8,7 @@ import { MetricsTable } from '../components/MetricsTable.jsx';
 import { DeviationCard } from '../components/DeviationCard.jsx';
 import { StaleBanner, IncompatibleBanner } from '../components/StatusBanner.jsx';
 import { RepairDashboard } from '../components/RepairDashboard.jsx';
-import { Banner, fmt1 } from '../components/common.jsx';
+import { Banner, SlidingTabs, RollingNumber, fmt1 } from '../components/common.jsx';
 import { repairPlanSummaryText, academicMeanLabel, academicUnitOf } from '../state/teacherText.mjs';
 
 const PLAN_STATUS = {
@@ -25,19 +25,13 @@ export const confirmedMark = (ctx, short = false) => (ctx?.plan.status !== 'conf
 
 export function PlanTabs({ state, tour }) {
   if (state.planOrder.length < 2) return null;
-  return (
-    <div class="tabs" role="tablist" aria-label="편성안 고르기" data-tour={tour}>
-      {state.planOrder.map((id) => {
-        const p = state.plans[id];
-        const c = p?.status === 'confirmed' ? selectors.ctx(state, id) : null;
-        return (
-          <button type="button" role="tab" class="tab" key={id} aria-selected={id === state.activePlanId} onClick={() => actions.selectPlan(id)}>
-            {state.planMeta[id]?.label ?? id}{c ? confirmedMark(c, true) : p?.status === 'confirmed' ? ' · 확정' : ''}{p?.version ? ` · 고침 ${p.version}번` : ''}
-          </button>
-        );
-      })}
-    </div>
-  );
+  const options = state.planOrder.map(id => {
+    const p = state.plans[id];
+    const c = p?.status === 'confirmed' ? selectors.ctx(state, id) : null;
+    const mark = c ? confirmedMark(c, true) : p?.status === 'confirmed' ? ' · 확정' : '';
+    return { value: id, label: `${state.planMeta[id]?.label ?? id}${mark}${p?.version ? ` · 고침 ${p.version}번` : ''}` };
+  });
+  return <SlidingTabs aria-label="편성안 고르기" data-tour={tour} value={state.activePlanId} options={options} onChange={actions.selectPlan} />;
 }
 
 function CompareTable({ state, L }) {
@@ -167,7 +161,12 @@ export function S4Dashboard({ state }) {
     <div class="page">
       <div class="page-head">
         <h1>결과 보기 — {ctx.meta.label}{confirmedMark(ctx)}</h1>
-        <p>{planStatusText(ctx.meta)}{editedText(ctx)} 아래 숫자는 독립 검증기가 다시 계산한 값입니다.</p>
+        <div class="row">
+          <span class="badge badge--info">편성 대상 <RollingNumber value={rows.reduce((n, row) => n + row.size, 0)} />명</span>
+          <span class="badge">새 학급 <RollingNumber value={rows.length} />개 반</span>
+          <span class="small muted">아래 숫자는 독립 검증기가 다시 계산한 값입니다.</span>
+        </div>
+        <p>{planStatusText(ctx.meta)}{editedText(ctx)}</p>
       </div>
       <PlanTabs state={state} />
       <StaleBanner ctx={ctx} classLabel={L.current} onGoCollect={() => actions.go('S3')} />
@@ -196,7 +195,7 @@ export function S4Dashboard({ state }) {
 
       <FromTable report={report} project={state.project} L={L} />
 
-      <section class="panel" aria-labelledby="s4-next">
+      <section class="panel next-actions" aria-labelledby="s4-next">
         <h2 id="s4-next">다음에 할 일</h2>
         {running ? (
           <div class="banner banner--info" role="status" aria-live="polite">
@@ -207,12 +206,12 @@ export function S4Dashboard({ state }) {
         ) : null}
         {state.run.status === 'done' && state.run.mode === 'multi' && !running ? <p class="muted">비교할 안 {state.run.candidateCount}개를 만들었습니다. 위쪽에서 안을 바꿔 가며 볼 수 있습니다.</p> : null}
         <div class="row">
-          <button type="button" class="btn btn--primary" disabled={confirmed} onClick={() => actions.go('S5')}>직접 고치기</button>
+          <button type="button" class={confirmed ? 'btn' : 'btn btn--primary'} disabled={confirmed} onClick={() => actions.go('S5')}>직접 고치기</button>
           {repair
             ? <button type="button" class="btn" disabled={running} onClick={() => actions.go('S3')}>다시 점검·보정</button>
             : <button type="button" class="btn" data-tour="s4-btn-more-candidates" disabled={running || ctx.stale} onClick={() => actions.generate({ mode: 'multi', candidateCount: 3 })}>비교할 안 더 만들기(2~3안)</button>}
           <button type="button" class="btn" onClick={() => actions.go('S6')}>실시간 현황판으로</button>
-          <button type="button" class="btn" onClick={() => actions.go('S9')}>최종 확정으로</button>
+          <button type="button" class={confirmed ? 'btn btn--primary' : 'btn'} onClick={() => actions.go('S9')}>최종 확정으로</button>
         </div>
         <p class="small muted">{repair ? '[다시 점검·보정]은 수합 화면으로 가서 보정 기준을 확인하고 다시 보정합니다. 지금 안과 고친 내용은 그대로 남습니다.' : '[비교할 안 더 만들기]는 무엇을 더 고르게 할지 기준을 달리한 안을 2~3개 더 만듭니다. 지금 안과 고친 내용은 그대로 남습니다.'}</p>
       </section>

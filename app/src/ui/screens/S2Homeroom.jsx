@@ -1,11 +1,11 @@
 // S2 — 담임 입력: 배포 파일 열기 → 왼쪽 명단 + 오른쪽 고정 패널(등급 슬라이더·관계 등록) → 제출 파일 만들기
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { actions, readFileBytes } from '../state/appStore.mjs';
 import { pkgLookups } from '../state/lookups.mjs';
 import { RELATION_TYPES, MAX_RELATION_REASON_LENGTH } from '../../core/schema/schema.mjs';
 import { searchStudents } from '../../core/collect/collector.mjs';
 import { GradeSlider } from '../components/GradeSlider.jsx';
-import { Banner, ConfirmModal, FileButton, GradeToken, GRADES_DESC, GRADE_META, SecretField, genderText } from '../components/common.jsx';
+import { ActionButton, UnsavedSaveBar, UndoToast, Banner, ConfirmModal, FileButton, GradeToken, GRADES_DESC, GRADE_META, SecretField, genderText } from '../components/common.jsx';
 
 function OpenFile({ state }) {
   const [file, setFile] = useState(null);
@@ -27,7 +27,7 @@ function OpenFile({ state }) {
   );
 }
 
-function RelationPanel({ hr, L, selectedId, locked = false }) {
+function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
   const { pkg, draft } = hr;
   const [q, setQ] = useState('');
   const [type, setType] = useState('must_separate');
@@ -91,7 +91,7 @@ function RelationPanel({ hr, L, selectedId, locked = false }) {
           {mine.map((r) => (
             <li key={r.relationId} class="dev-line">
               <span><strong>{RELATION_TYPES[r.relationType]?.label ?? r.relationType}</strong>: {r.studentIds.map(L.studentFull).join(' · ')}{r.relationReason ? ` — ${r.relationReason}` : ''}</span>
-              <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.removeHomeroomRelation(r.relationId)}>지우기</button>
+              <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.removeHomeroomRelation(rememberRemoval(r))}>지우기</button>
             </li>
           ))}
         </ul>
@@ -100,11 +100,55 @@ function RelationPanel({ hr, L, selectedId, locked = false }) {
   );
 }
 
+// 관계를 다시 등록하면 내부 번호가 바뀔 수 있으므로 입력 내용과 같은 관계의 개수를 비교한다.
+function relationCounts(relations) {
+  const counts = new Map();
+  for (const { relationType, studentIds, relationReason } of relations) {
+    const key = JSON.stringify([relationType, studentIds, relationReason ?? '']);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function S2Homeroom({ state }) {
   const hr = state.homeroom;
   const [key, setKey] = useState('');
   const [bulk, setBulk] = useState(false);
   const [resume, setResume] = useState(false);
+  const [removed, setRemoved] = useState(null);
+  const [saving, setSaving] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const detail = useRef(null);
+  const previous = useRef(null);
+  const index = hr?.pkg.ownStudents.findIndex(s => s.studentId === hr.selectedId) ?? -1;
+  useLayoutEffect(() => {
+    const from = previous.current;
+    previous.current = index;
+    if (!detail.current || index < 0) return;
+    detail.current.scrollTop = 0;
+    if (from == null || from < 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const motion = detail.current.animate([
+      { transform: `translateY(${index > from ? 7 : -7}px)`, opacity: 0.76 },
+      { transform: 'translateY(0)', opacity: 1 },
+    ], { duration: 160, easing: 'ease-out' });
+    return () => motion.cancel();
+  }, [index]);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(null), 1800);
+    return () => clearTimeout(timer);
+  }, [saved]);
+  useEffect(() => { setRemoved(null); }, [hr?.pkg]);
+  useEffect(() => { if (hr?.savedNote) setRemoved(null); }, [hr?.savedNote]);
+  // 등급은 학생별로, 관계는 추가·삭제한 건별로 센다. 화면에 다시 들어오면 저장 전 원본을 추측하지 않는다.
+  const baseline = useRef(null);
+  useLayoutEffect(() => {
+    if (!hr?.dirty) baseline.current = hr ? {
+      pkg: hr.pkg,
+      grades: new Map(hr.draft.evaluations.map(e => [e.studentId, [e.reviewed, e.schoolLifeGrade]])),
+      relations: relationCounts(hr.draft.relations),
+    } : null;
+  }, [hr?.pkg, hr?.dirty, hr?.savedNote]);
   const info = useMemo(() => {
     if (!hr) return null;
     const evalBy = new Map(hr.draft.evaluations.map((e) => [e.studentId, e]));
@@ -142,6 +186,36 @@ export function S2Homeroom({ state }) {
   const submitted = draft.status === 'submitted';
   // 파일을 만드는(암호화하는) 동안에는 등급·관계 입력을 잠근다 — 내려받는 파일과 화면 내용이 어긋나지 않게.
   const locked = !!state.busy;
+  const selectAt = i => {
+    const student = pkg.ownStudents[i];
+    if (student) actions.selectHomeroomStudent(student.studentId);
+  };
+  const save = async submit => {
+    setSaving(submit);
+    setSaved(null);
+    try {
+      const result = await actions.exportHomeroom(key, { submit });
+      if (result.ok && result.unchanged) setSaved({ submit });
+    } finally { setSaving(null); }
+  };
+  const goToSave = submit => {
+    const section = document.getElementById('s2-finish').closest('section');
+    const target = submit ? section : section.querySelector('input');
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+  };
+  const base = baseline.current;
+  let changes = 0;
+  if (hr.dirty && base?.pkg === pkg) {
+    for (const e of draft.evaluations) {
+      const before = base.grades.get(e.studentId);
+      if (before?.[0] !== e.reviewed || before?.[1] !== e.schoolLifeGrade) changes++;
+    }
+    const current = relationCounts(draft.relations);
+    for (const key of new Set([...base.relations.keys(), ...current.keys()])) {
+      changes += Math.abs((base.relations.get(key) ?? 0) - (current.get(key) ?? 0));
+    }
+  }
   const listRef = () => document.querySelector('[data-tour="s2-student-list"] tr.is-selected .rowbtn')?.focus();
 
   return (
@@ -150,8 +224,20 @@ export function S2Homeroom({ state }) {
         <h1>{pkg.classLabel} 입력</h1>
         <p>학생을 누르면 오른쪽에서 등급과 관계를 입력합니다. 검토한 학생 <strong>{done}/{total}명</strong> · 등록한 관계 {draft.relations.length}건 · 입력 버전 v{draft.submissionVersion}{submitted ? ' (제출 파일을 만든 상태)' : ''}</p>
       </div>
+      <progress class="completion" aria-label="우리 반 검토 진행률" max={total || 1} value={done} />
       {hr.savedNote ? <Banner kind="ok"><p>{hr.savedNote.submit ? '제출 파일' : '임시 저장 파일'} <strong>{hr.savedNote.fileName}</strong> 을(를) 내려받았습니다.{hr.savedNote.submit ? ' 이 파일을 담당 선생님께 전달하면 끝입니다. 고칠 것이 생기면 여기에서 고치고 다시 제출 파일을 만들면 됩니다(새 버전이 됩니다).' : ''}</p></Banner> : null}
-      {hr.dirty && !hr.savedNote ? <Banner kind="warn"><p>아직 파일로 저장하지 않은 입력이 있습니다. 창을 닫기 전에 [임시 저장]이나 [제출 파일 만들기]를 눌러 주세요.</p></Banner> : null}
+      {hr.dirty && !hr.savedNote ? (
+        <>
+          <Banner kind="warn"><p>아직 파일로 저장하지 않은 입력이 있습니다. 창을 닫기 전에 [임시 저장]이나 [제출 파일 만들기]를 눌러 주세요.</p></Banner>
+          <UnsavedSaveBar live={false} message={changes ? `저장하지 않은 입력 ${changes}건` : '저장하지 않은 입력이 있습니다'}
+            secondaryLabel="임시 저장으로 이동" onSecondary={() => goToSave(false)}
+            primaryLabel="제출 준비로 이동" onPrimary={() => goToSave(true)} />
+        </>
+      ) : saved && hr.savedNote ? <UnsavedSaveBar saved message={saved.submit ? '제출 파일을 만들었습니다' : '임시 저장했습니다'} /> : null}
+      {removed && removed.pkg === pkg && !locked && (
+        <UndoToast key={removed.at} message="관계를 지웠습니다" durationMs={5000}
+          onUndo={() => actions.addHomeroomRelation(removed.relation)} onClose={() => setRemoved(null)} />
+      )}
 
       <div class="split">
         <div class="stack-lg">
@@ -168,14 +254,20 @@ export function S2Homeroom({ state }) {
                 <caption class="sr-only">{pkg.classLabel} 학생 명단과 입력 상태</caption>
                 <thead><tr><th scope="col" class="num">번호</th><th scope="col">이름</th><th scope="col">성별</th><th scope="col">등급</th><th scope="col" class="num">관계</th></tr></thead>
                 <tbody>
-                  {pkg.ownStudents.map((s) => {
+                  {pkg.ownStudents.map((s, i) => {
                     const e = info.evalBy.get(s.studentId);
                     const selected = s.studentId === hr.selectedId;
                     return (
                       <tr key={s.studentId} class={`is-clickable${selected ? ' is-selected' : ''}`} onClick={() => actions.selectHomeroomStudent(s.studentId)}>
                         <td class="num">{s.currentNumber}</td>
                         <td>
-                          <button type="button" class="rowbtn" aria-current={selected ? 'true' : undefined} data-tour={s.studentId === firstUnreviewed ? 's2-first-unreviewed' : undefined}>
+                          <button type="button" class="rowbtn" onKeyDown={event => {
+                            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                            event.preventDefault();
+                            const next = i + (event.key === 'ArrowUp' ? -1 : 1);
+                            selectAt(next);
+                            event.currentTarget.closest('tbody').querySelectorAll('.rowbtn')[next]?.focus();
+                          }} aria-current={selected ? 'true' : undefined} data-tour={s.studentId === firstUnreviewed ? 's2-first-unreviewed' : undefined}>
                             {s.name}
                           </button>
                         </td>
@@ -190,7 +282,7 @@ export function S2Homeroom({ state }) {
             </div>
           </section>
 
-          <section class="panel" aria-labelledby="s2-finish">
+          <section class="panel" tabIndex={-1} aria-labelledby="s2-finish">
             <h2 id="s2-finish">저장과 제출</h2>
             {info.unreviewed.length ? (
               <Banner kind="warn">
@@ -203,8 +295,8 @@ export function S2Homeroom({ state }) {
             ) : <Banner kind="ok"><p>모든 학생을 검토했습니다. 제출 파일을 만들 수 있습니다.</p></Banner>}
             <SecretField label="파일 비밀번호(담당 선생님께 받은 우리 반 비밀번호)" value={key} onInput={setKey} hint="담당 선생님이 이 비밀번호로 제출 파일을 엽니다. 받은 비밀번호를 그대로 써 주세요." narrow />
             <div class="row">
-              <button type="button" class="btn" disabled={key.length < 8 || !!state.busy} onClick={() => actions.exportHomeroom(key, { submit: false })}>임시 저장(파일로 내려받기)</button>
-              <button type="button" class="btn btn--primary btn--lg" data-tour="s2-btn-submit" disabled={info.unreviewed.length > 0 || key.length < 8 || !!state.busy} onClick={() => actions.exportHomeroom(key, { submit: true })}>검토 완료 — 제출 파일 만들기</button>
+              <ActionButton loading={saving === false} done={saved?.submit === false} class="btn" disabled={key.length < 8 || !!state.busy} onClick={() => save(false)}>임시 저장(파일로 내려받기)</ActionButton>
+              <ActionButton loading={saving === true} done={saved?.submit === true} class="btn btn--primary btn--lg" data-tour="s2-btn-submit" disabled={info.unreviewed.length > 0 || key.length < 8 || !!state.busy} onClick={() => save(true)}>검토 완료 — 제출 파일 만들기</ActionButton>
             </div>
             <div class="row">
               <button type="button" class="btn btn--ghost" aria-expanded={resume} onClick={() => setResume(!resume)}>전에 저장한 파일 이어서 열기</button>
@@ -213,7 +305,12 @@ export function S2Homeroom({ state }) {
           </section>
         </div>
 
-        <aside class="panel split-side" aria-label="고른 학생 입력">
+        <aside ref={detail} class="panel split-side student-detail" aria-label="고른 학생 입력">
+          <div class="row student-pager">
+            <button type="button" class="btn" disabled={index <= 0} onClick={() => selectAt(index - 1)}>◀ 이전</button>
+            <strong aria-live="polite">{index + 1} / {total}</strong>
+            <button type="button" class="btn" disabled={index >= total - 1} onClick={() => selectAt(index + 1)}>다음 ▶</button>
+          </div>
           {sel ? (
             <>
               <div class="row">
@@ -232,7 +329,11 @@ export function S2Homeroom({ state }) {
                 <button type="button" class="btn btn--primary" disabled={locked} onClick={() => actions.confirmGrade(sel.studentId, { advance: true })}>이 등급으로 확인 · 다음 학생</button>
                 {selEval.reviewed ? <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.unreviewGrade(sel.studentId)}>미검토로 되돌리기</button> : null}
               </div>
-              <RelationPanel hr={hr} L={L} selectedId={sel.studentId} key={sel.studentId} locked={locked} />
+              <RelationPanel hr={hr} L={L} selectedId={sel.studentId} key={sel.studentId} locked={locked}
+                rememberRemoval={({ relationId, relationType, studentIds, relationReason }) => {
+                  setRemoved({ pkg, at: Date.now(), relation: { relationType, studentIds, relationReason } });
+                  return relationId;
+                }} />
             </>
           ) : (
             <div class="empty">

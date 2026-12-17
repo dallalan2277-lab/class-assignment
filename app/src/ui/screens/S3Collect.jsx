@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { actions, selectors, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
 import { RELATION_TYPES, splitMemberKey } from '../../core/schema/schema.mjs';
-import { Banner, Dropzone, FileButton, SecretField, fmtDateTime } from '../components/common.jsx';
+import { ActionButton, Icon, RollingNumber, SlidingSeg, Banner, Dropzone, FileButton, SecretField, fmtDateTime } from '../components/common.jsx';
 import { OneClickStatus } from '../components/StatusBanner.jsx';
 import { BasePlanImport } from '../components/BasePlanImport.jsx';
 import { BaseDiagnosis } from '../components/BaseDiagnosis.jsx';
@@ -52,10 +52,8 @@ function KeysPanel({ state }) {
       <p class="small muted">비밀번호는 이 창이 열려 있는 동안만 기억하고, 작업 파일에도 저장하지 않습니다. 작업 파일을 불러온 뒤에는 다시 적어 주세요.</p>
       {open || missing ? (
         <div class="stack">
-          <div class="seg" role="group" aria-label="비밀번호 방식">
-            <button type="button" class="seg-btn" aria-pressed={state.keyMode === 'perClass'} onClick={() => actions.setKeyMode('perClass')}>반마다 다른 비밀번호</button>
-            <button type="button" class="seg-btn" aria-pressed={state.keyMode === 'common'} onClick={() => actions.setKeyMode('common')}>학년 공통 비밀번호 하나</button>
-          </div>
+          <SlidingSeg aria-label="비밀번호 방식" value={state.keyMode} onChange={actions.setKeyMode}
+            options={[{ value: 'perClass', label: '반마다 다른 비밀번호' }, { value: 'common', label: '학년 공통 비밀번호 하나' }]} />
           {state.keyMode === 'common'
             ? <SecretField label="학년 공통 비밀번호" value={state.commonKey} onInput={actions.setCommonKey} minLength={MIN_PASSWORD_LENGTH} narrow />
             : <div class="grid-auto">{classes.map((c) => <SecretField key={c.currentClassId} label={`${c.label} 비밀번호`} value={state.classKeys[c.currentClassId] ?? ''} onInput={(v) => actions.setClassKey(c.currentClassId, v)} minLength={MIN_PASSWORD_LENGTH} />)}</div>}
@@ -104,9 +102,10 @@ function ImportSection({ state, L }) {
           </div>
           <ul class="stack" style={{ listStyle: 'none', padding: 0, gap: '6px' }}>
             {rep.report.map((r, i) => (
-              <li key={`${r.file}-${i}`} class="dev-line">
+              <li key={`${r.file}-${i}`} class={`dev-line import-result ${r.accepted ? 'is-ok' : r.code === 'NEEDS_PASSWORD' ? 'is-warn' : 'is-error'}`}>
+                <Icon name={r.accepted ? 'ok' : r.code === 'NEEDS_PASSWORD' ? 'worse' : 'blocked'} />
                 <span>
-                  <strong>{r.accepted ? '✔' : r.code === 'NEEDS_PASSWORD' ? '⚠' : '✖'} {r.file}</strong>
+                  <strong><span class="sr-only" aria-hidden="true">{r.accepted ? '✔' : r.code === 'NEEDS_PASSWORD' ? '⚠' : '✖'} </span>{r.file}</strong>
                   {r.currentClassId ? ` — ${L.current(r.currentClassId)}${r.submissionVersion ? ` v${r.submissionVersion}` : ''}` : ''} · {r.message}
                   {(r.notices ?? []).map((n, k) => <span key={k} class="small"> ({n.message})</span>)}
                 </span>
@@ -124,8 +123,13 @@ function CollectTable({ dash }) {
     <section class="section" aria-labelledby="s3-table">
       <div class="section-head">
         <h2 id="s3-table">2. 수합 현황</h2>
-        <span class="muted">제출 완료 <strong>{dash.submittedCount}/{dash.totalClasses}반</strong> · 모은 관계 {dash.relationCount}건</span>
+        <span class="summary-strip">
+          <span>제출 완료 <strong><RollingNumber value={dash.submittedCount} />/{dash.totalClasses}반</strong></span>
+          <span>모은 관계 <strong><RollingNumber value={dash.relationCount} />건</strong></span>
+          <span>정해야 할 충돌 <strong><RollingNumber value={dash.conflicts.filter(c => c.status === 'open').length} />건</strong></span>
+        </span>
       </div>
+      <progress class="completion" aria-label="제출 완료율" max={dash.totalClasses || 1} value={dash.submittedCount} />
       <div class="table-wrap" data-tour="s3-collect-table">
         <table class="table">
           <caption class="sr-only">반별 제출 현황</caption>
@@ -211,7 +215,7 @@ function ConflictItem({ c, relByKey, L, resolver, setResolver }) {
   }
 
   return (
-    <li class="subblock">
+    <li class="subblock conflict-decision">
       <div class="row">
         <strong>{c.studentIds.map(L.studentFull).join(' ↔ ')}</strong>
         <span class="badge badge--warn">정해야 함</span>
@@ -222,10 +226,9 @@ function ConflictItem({ c, relByKey, L, resolver, setResolver }) {
         {c.relationKeys.map((k) => (
           <li key={k} class="row">
             <span style={{ flex: '1 1 320px' }}>{relText(k)} <span class="muted small">({srcText(k)} 입력)</span></span>
-            <span class="seg" role="group" aria-label={`${relText(k)} 처리`}>
-              <button type="button" class="seg-btn" aria-pressed={choice[k] === 'keep'} onClick={() => { setChoice({ ...choice, [k]: 'keep' }); setError(null); }}>남김</button>
-              <button type="button" class="seg-btn" aria-pressed={choice[k] === 'drop'} onClick={() => { setChoice({ ...choice, [k]: 'drop' }); setError(null); }}>뺌</button>
-            </span>
+            <SlidingSeg aria-label={`${relText(k)} 처리`} value={choice[k]}
+              options={[{ value: 'keep', label: '남김' }, { value: 'drop', label: '뺌' }]}
+              onChange={value => { setChoice({ ...choice, [k]: value }); setError(null); }} />
           </li>
         ))}
       </ul>
@@ -322,9 +325,9 @@ function RunSection({ state, dash, L }) {
         </Banner>
       ) : null}
       <div class="row">
-        <button type="button" class="btn btn--primary btn--lg" data-tour="s3-btn-oneclick" disabled={!dash.readyForOneClick || running || state.projectErrors.length > 0} onClick={() => actions.generate({ mode: 'single' })}>
+        <ActionButton loading={running} done={run.status === 'done' && run.mode === 'single' && run.candidateCount > 0} class="btn btn--primary btn--lg" data-tour="s3-btn-oneclick" disabled={!dash.readyForOneClick || state.projectErrors.length > 0} onClick={() => actions.generate({ mode: 'single' })}>
           {hasPlans ? '자동 반편성 다시 생성' : '자동 반편성 생성'}
-        </button>
+        </ActionButton>
         {hasPlans ? <button type="button" class="btn" onClick={() => actions.go('S4')}>만든 편성안 보기</button> : null}
       </div>
       {hasPlans ? <p class="small muted">다시 생성해도 지금까지 만든 안과 직접 고친 내용은 지워지지 않고, 새 안이 목록에 더해집니다.</p> : null}
@@ -484,9 +487,9 @@ function RepairSection({ state, dash, L }) {
             </Banner>
           ) : null}
           <div class="row">
-            <button type="button" class="btn btn--primary btn--lg" data-tour="s3-btn-repair" disabled={!diag?.ready || running || state.projectErrors.length > 0} onClick={() => actions.runRepair()}>
+            <ActionButton loading={running} done={run.status === 'done' && run.kind === 'repair' && ['REPAIRED', 'NO_CHANGE_NEEDED'].includes(run.resultStatus)} class="btn btn--primary btn--lg" data-tour="s3-btn-repair" disabled={!diag?.ready || state.projectErrors.length > 0} onClick={() => actions.runRepair()}>
               {repairPlans.length ? '다시 점검·보정' : '자동 보정'}
-            </button>
+            </ActionButton>
             {state.planOrder.length ? <button type="button" class="btn" onClick={() => actions.go('S4')}>만든 안 보기</button> : null}
           </div>
           <p class="small muted">자동 보정은 기초 배정안에서 꼭 고쳐야 할 문제를 되도록 적은 학생만 옮겨 풀고, 정해 둔 한도 안에서 권장 조건도 덜어 봅니다. 필수 조건은 어떤 경우에도 스스로 풀지 않고, 보정 기준도 선생님이 바꾸기 전에는 넓히지 않습니다.{repairPlans.length ? ' 다시 보정해도 지금까지 만든 안과 직접 고친 내용은 지워지지 않습니다.' : ''}</p>

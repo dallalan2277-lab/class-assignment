@@ -6,7 +6,7 @@ import { actions, selectors, readFileBytes, MIN_PASSWORD_LENGTH } from '../state
 import { lookupsOf } from '../state/lookups.mjs';
 import { projectErrorLines, START_OVER_CONFIRM_TEXT, RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
 import { ROSTER_FIELDS, ROSTER_REQUIRED_FIELDS, ROSTER_FIELD_LABELS } from '../../core/importers/roster.mjs';
-import { Banner, ConfirmModal, FileButton, SecretField, fmtDateTime } from '../components/common.jsx';
+import { ActionButton, Dropzone, RollingNumber, SlidingSeg, Banner, ConfirmModal, FileButton, SecretField, fmtDateTime } from '../components/common.jsx';
 import { ModeChooser } from '../components/ModeChooser.jsx';
 import { BasePlanImport } from '../components/BasePlanImport.jsx';
 
@@ -56,11 +56,14 @@ function RosterSection({ state, title = '① 명단 가져오기', bare = false 
       {bare ? null : <h2 id="s1-roster">{title}</h2>}
       <p class="muted">학년 전체 명단(엑셀 또는 CSV)을 고르거나, 엑셀에서 복사해 아래 칸에 붙여 넣으세요. 이름·성별·반·번호 열이 있어야 합니다. 전출 학생은 '제외' 열에 표시하면 편성에서 빠집니다.</p>
       <div class="stack" data-tour="s1-import-roster">
-        <div class="row">
-          <FileButton label="명단 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} primary={!state.project} />
-          <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 예시 줄은 지우고 쓰세요." onClick={() => actions.downloadTemplate('roster')}>명단 양식 내려받기</button>
-          <span class="muted">{imp?.fileName ?? ''}</span>
-        </div>
+        <Dropzone onFiles={onFile} disabled={!!state.busy}>
+          <strong>명단 파일을 여기에 끌어다 놓으세요.</strong>
+          <div class="row">
+            <FileButton disabled={!!state.busy} label="명단 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} primary={!state.project} />
+            <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 예시 줄은 지우고 쓰세요." onClick={() => actions.downloadTemplate('roster')}>명단 양식 내려받기</button>
+            <span class="muted">{imp?.fileName ?? ''}</span>
+          </div>
+        </Dropzone>
         <div class="field">
           <label for="s1-paste">또는 엑셀에서 복사해 붙여 넣기</label>
           <textarea id="s1-paste" class="textarea" value={paste} onInput={(e) => setPaste(e.currentTarget.value)} placeholder={'반\t번호\t이름\t성별\n1\t1\t…'} />
@@ -131,7 +134,12 @@ function RosterSummary({ project }) {
   return (
     <section class="panel" data-tour="s1-roster-summary" aria-labelledby="s1-summary">
       <h2 id="s1-summary">지금 명단</h2>
-      <p><strong>편성 대상 {info.active.length}명</strong> (남 {male}명 · 여 {info.active.length - male}명) · 현재 {project.currentClasses.length}개 반{info.excluded ? ` · 제외 ${info.excluded}명` : ''}</p>
+      <div class="summary-strip roster-totals">
+        <span>편성 대상 <strong><RollingNumber value={info.active.length} />명</strong></span>
+        <span>남 <strong><RollingNumber value={male} />명</strong> · 여 <strong><RollingNumber value={info.active.length - male} />명</strong></span>
+        <span>현재 <strong><RollingNumber value={project.currentClasses.length} />개 반</strong></span>
+      </div>
+      {info.excluded ? <p class="muted">제외 {info.excluded}명</p> : null}
       <div class="table-wrap">
         <table class="table">
           <caption class="sr-only">현재 반별 인원</caption>
@@ -156,6 +164,7 @@ function ScoresSection({ state }) {
   // 새 성적표를 읽을 때는 앞 성적표에서 고른 과목을 버린다(과목 구성이 다르면 없는 과목을 찾다가 오류가 난다).
   const read = (input, fileName) => { setSubjects(null); return actions.importScoresInput(input, { fileName, subjects: null, direction }); };
   const reread = (nextSubjects, nextDirection) => { if (imp) actions.importScoresInput(imp.input, { fileName: imp.fileName, subjects: nextSubjects, direction: nextDirection }); };
+  const onFile = async (files) => read(await readFileBytes(files[0]), files[0].name);
   const chosen = subjects ?? result?.academicSettings?.subjects ?? result?.subjectCandidates ?? [];
 
   return (
@@ -176,11 +185,14 @@ function ScoresSection({ state }) {
         <div class="subblock">
           <h3>{enabled ? '성적표 다시 가져오기' : '성적표 가져오기'}</h3>
           <p class="muted">학번 또는 반·번호(또는 이름) 열과 과목별 점수 열이 있는 표를 고르거나 붙여 넣으세요.</p>
-          <div class="row">
-            <FileButton label="성적표 파일 고르기" accept={TABLE_ACCEPT} onFiles={async (files) => read(await readFileBytes(files[0]), files[0].name)} />
-            <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 과목 열은 학교에 맞게 바꾸고, 예시 줄은 지우고 쓰세요." onClick={() => actions.downloadTemplate('scores')}>성적표 양식 내려받기</button>
-            <span class="muted">{imp?.fileName ?? ''}</span>
-          </div>
+          <Dropzone onFiles={onFile} disabled={!!state.busy}>
+            <strong>성적표 파일을 여기에 끌어다 놓으세요.</strong>
+            <div class="row">
+              <FileButton disabled={!!state.busy} label="성적표 파일 고르기" accept={TABLE_ACCEPT} onFiles={onFile} />
+              <button type="button" class="btn btn--ghost" title="머리글과 예시 줄이 들어 있는 엑셀 파일을 내려받습니다. 과목 열은 학교에 맞게 바꾸고, 예시 줄은 지우고 쓰세요." onClick={() => actions.downloadTemplate('scores')}>성적표 양식 내려받기</button>
+              <span class="muted">{imp?.fileName ?? ''}</span>
+            </div>
+          </Dropzone>
           <div class="field">
             <label for="s1-score-paste">또는 붙여 넣기</label>
             <textarea id="s1-score-paste" class="textarea" value={paste} onInput={(e) => setPaste(e.currentTarget.value)} />
@@ -203,10 +215,9 @@ function ScoresSection({ state }) {
               ) : null}
               <div class="row">
                 <span class="strong">값의 뜻</span>
-                <div class="seg" role="group" aria-label="성적 값의 뜻">
-                  <button type="button" class="seg-btn" aria-pressed={direction === 'higher_better'} onClick={() => { setDirection('higher_better'); reread(subjects, 'higher_better'); }}>점수(높을수록 좋음)</button>
-                  <button type="button" class="seg-btn" aria-pressed={direction === 'lower_better'} onClick={() => { setDirection('lower_better'); reread(subjects, 'lower_better'); }}>석차(낮을수록 좋음)</button>
-                </div>
+                <SlidingSeg aria-label="성적 값의 뜻" value={direction}
+                  options={[{ value: 'higher_better', label: '점수(높을수록 좋음)' }, { value: 'lower_better', label: '석차(낮을수록 좋음)' }]}
+                  onChange={value => { setDirection(value); reread(subjects, value); }} />
               </div>
               {result.summary?.rows !== undefined ? <p>성적표 {result.summary.rows}줄 가운데 명단과 맞은 학생 {result.summary.matched}명, 못 찾은 줄 {result.summary.unmatched}줄 · 성적 있음 {result.summary.validScore}명, 성적 없음 {result.summary.missingScore}명.</p> : null}
               <IssueList issues={result.issues} max={8} />
@@ -281,10 +292,9 @@ function GenderRuleSettings({ project, disabled = false }) {
   const setRule = (g, key, v) => actions.setGenderRule({ ...rule, perClass: { ...rule.perClass, [g]: { ...rule.perClass[g], [key]: v } } });
   return (
     <>
-      <div class="seg" role="group" aria-label="남녀 수 조건">
-        <button type="button" class="seg-btn" aria-pressed={!rule} disabled={disabled} onClick={() => actions.setGenderRule(null)}>되도록 비슷하게(권장)</button>
-        <button type="button" class="seg-btn" aria-pressed={!!rule} disabled={disabled} onClick={() => { if (!rule) actions.setGenderRule(defaultRule()); }}>범위를 꼭 지키기(필수)</button>
-      </div>
+      <SlidingSeg aria-label="남녀 수 조건" value={!!rule}
+        options={[{ value: false, label: '되도록 비슷하게(권장)', disabled }, { value: true, label: '범위를 꼭 지키기(필수)', disabled }]}
+        onChange={required => { if (required !== !!rule) actions.setGenderRule(required ? defaultRule() : null); }} />
       {rule ? (
         <div class="row">
           <span>반마다 남학생</span>
@@ -403,11 +413,9 @@ function ClassSettings({ state }) {
         {PRIORITY_ROWS.filter(([key]) => key !== 'academic' || acad).map(([key, label]) => (
           <div class="row" key={key}>
             <span style={{ minWidth: '17rem' }}>{label}</span>
-            <div class="seg" role="group" aria-label={label}>
-              {LEVELS.map(([lv, text]) => (
-                <button type="button" class="seg-btn" key={lv} aria-pressed={(pr[key] ?? 'normal') === lv} onClick={() => actions.setPriorities({ ...pr, [key]: lv })}>{text}</button>
-              ))}
-            </div>
+            <SlidingSeg aria-label={label} value={pr[key] ?? 'normal'}
+              options={LEVELS.map(([value, label]) => ({ value, label }))}
+              onChange={value => actions.setPriorities({ ...pr, [key]: value })} />
           </div>
         ))}
       </div>
@@ -464,22 +472,26 @@ function FixedSection({ state }) {
 function DistributeSection({ state, no = '④' }) {
   const { project, keyMode, classKeys, commonKey, packs } = state;
   const blocked = state.projectErrors.length > 0;
+  const [build, setBuild] = useState('idle');
+  const distribute = async () => {
+    setBuild('loading');
+    const result = await actions.buildPacks();
+    setBuild(result.ok ? 'done' : 'idle');
+  };
   const keysOk = keyMode === 'common' ? commonKey.length >= MIN_PASSWORD_LENGTH : project.currentClasses.every((c) => (classKeys[c.currentClassId] ?? '').length >= MIN_PASSWORD_LENGTH);
   return (
     <section class="panel" aria-labelledby="s1-dist">
       <h2 id="s1-dist">{no} 학급별 배포 파일 만들기</h2>
       <p class="muted">담임 선생님마다 자기 반 파일 하나를 드립니다. 파일은 비밀번호로 잠기고, 다른 반 학생은 이름·반·번호만 들어 있습니다. 비밀번호는 파일과 다른 길(전화·메신저)로 알려 주세요.</p>
-      <div class="seg" role="group" aria-label="비밀번호 방식">
-        <button type="button" class="seg-btn" aria-pressed={keyMode === 'perClass'} onClick={() => actions.setKeyMode('perClass')}>반마다 다른 비밀번호(권장)</button>
-        <button type="button" class="seg-btn" aria-pressed={keyMode === 'common'} onClick={() => actions.setKeyMode('common')}>모든 반 같은 비밀번호</button>
-      </div>
+      <SlidingSeg aria-label="비밀번호 방식" value={keyMode} onChange={actions.setKeyMode}
+        options={[{ value: 'perClass', label: '반마다 다른 비밀번호(권장)' }, { value: 'common', label: '모든 반 같은 비밀번호' }]} />
       {keyMode === 'common'
         ? <SecretField label="공통 비밀번호(8자 이상)" value={commonKey} onInput={actions.setCommonKey} narrow />
         : <div class="grid-auto">{project.currentClasses.map((c) => <SecretField key={c.currentClassId} label={`${c.label} 비밀번호`} value={classKeys[c.currentClassId] ?? ''} onInput={(v) => actions.setClassKey(c.currentClassId, v)} />)}</div>}
       <p class="small muted">비밀번호는 이 창이 열려 있는 동안에만 기억하고, 작업 파일에도 저장하지 않습니다. 제출 파일을 받을 때 다시 쓰이니 따로 적어 두세요.</p>
       {blocked ? <Banner kind="error"><p>설정에 고칠 곳이 있어 배포 파일을 만들 수 없습니다.</p><ul>{projectErrorLines(state.projectErrors, project, { student: lookupsOf(project).studentFull }).map((t, i) => <li key={i}>{t}</li>)}</ul></Banner> : null}
       <div class="row">
-        <button type="button" class="btn btn--primary btn--lg" data-tour="s1-btn-distribute" disabled={blocked || !keysOk || !!state.busy} onClick={() => actions.buildPacks()}>학급별 배포 파일 만들기</button>
+        <ActionButton loading={build === 'loading'} done={build === 'done'} class="btn btn--primary btn--lg" data-tour="s1-btn-distribute" disabled={blocked || !keysOk || !!state.busy} onClick={distribute}>학급별 배포 파일 만들기</ActionButton>
         {!keysOk && !blocked ? <span class="muted">비밀번호를 모두 8자 이상으로 넣으면 만들 수 있습니다.</span> : null}
       </div>
       {packs.length ? (

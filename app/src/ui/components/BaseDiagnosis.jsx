@@ -26,7 +26,7 @@ export function BaseDiagnosis({ diag, names }) {
       {d.counts.hard
         ? <div class="banner banner--warn" role="status"><p class="banner-title">기초 배정안에 꼭 고쳐야 할 문제(필수 조건 위반)가 {d.counts.hard}건 있습니다.</p><Lines items={hard} empty="" /></div>
         : <div class="banner banner--ok" role="status"><p class="banner-title">기초 배정안에 꼭 고쳐야 할 문제가 없습니다.</p></div>}
-      <div class="grid-2">
+      <div class="grid-2 diagnosis-grid">
         <div class="stack">
           <p class="row"><strong>권장 조건 충돌</strong><span class={`badge ${d.counts.prefer ? 'badge--warn' : 'badge--ok'}`}>{d.counts.prefer}건</span></p>
           <Lines items={prefer} empty="되도록 떨어뜨리거나 함께 두어 달라는 요청은 모두 지켜지고 있습니다." />

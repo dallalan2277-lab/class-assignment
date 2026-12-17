@@ -1,10 +1,10 @@
 // LiveSharePanel — 담당자 화면(⑤ 현황판)의 본문: 저장소 연결 → 암호 정하고 공유 켜기 → 담임에게 보이는 화면 미리보기.
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { liveActions, previewBoard, viewerLink, LIVE_PASSWORD_MIN } from '../state/liveShare.mjs';
 import { useLiveShare } from '../state/useLiveShare.mjs';
 import { readBoard } from '../../core/liveboard/snapshot.mjs';
 import { LiveBoardView } from './LiveBoardView.jsx';
-import { Banner, ConfirmModal, SecretField, fmtTime, useId } from './common.jsx';
+import { ActionButton, Icon, SyncCloudBadge, Banner, ConfirmModal, SecretField, fmtTime, useId } from './common.jsx';
 import serverCode from '../../core/liveboard/Code.gs?raw';
 import '../styles/liveboard.css';
 
@@ -14,12 +14,19 @@ async function copyText(text) {
 
 function CopyButton({ text, label, primary = false, testid }) {
   const [state, setState] = useState('');
+  const reset = useRef();
+  useEffect(() => {
+    setState('');
+    return () => clearTimeout(reset.current);
+  }, [text]);
   const onClick = async () => {
     setState((await copyText(text)) ? 'ok' : 'fail');
-    setTimeout(() => setState(''), 2500);
+    clearTimeout(reset.current);
+    reset.current = setTimeout(() => setState(''), 2500);
   };
   return (
     <button type="button" class={`btn${primary ? ' btn--primary' : ''}`} data-testid={testid} onClick={onClick}>
+      <Icon key={state} name={state === 'ok' ? 'check' : 'copy'} class={state === 'ok' ? 'copied-check' : ''} />
       {state === 'ok' ? '복사했습니다' : state === 'fail' ? '복사하지 못했습니다' : label}
     </button>
   );
@@ -102,7 +109,7 @@ function SharePanel({ share, hasPlan, practice }) {
         <>
           {share.key ? (
             <div class="row">
-              <button type="button" class={`btn btn--primary${busy ? ' is-loading' : ''}`} disabled={busy} data-testid="live-resume" onClick={() => run(() => liveActions.resume())}>전에 정한 암호로 공유 다시 켜기</button>
+              <ActionButton loading={busy} class="btn btn--primary" disabled={busy} data-testid="live-resume" onClick={() => run(() => liveActions.resume())}>전에 정한 암호로 공유 다시 켜기</ActionButton>
               <span class="muted">암호를 새로 정하려면 아래 칸에 넣어 주세요.</span>
             </div>
           ) : null}
@@ -111,7 +118,7 @@ function SharePanel({ share, hasPlan, practice }) {
             hint="담임 선생님들에게 링크와 함께 알려 줄 암호입니다. 선생님이 정합니다." onEnter={() => { if (pwOk && !busy) start(); }}
           />
           <div class="row">
-            <button type="button" class={`btn${share.key ? '' : ' btn--primary'}${busy ? ' is-loading' : ''}`} disabled={!pwOk || busy} data-testid="live-start" onClick={start}>공유 켜기</button>
+            <ActionButton loading={busy} class={`btn${share.key ? '' : ' btn--primary'}`} disabled={!pwOk || busy} data-testid="live-start" onClick={start}>공유 켜기</ActionButton>
             <button type="button" class="btn btn--danger" disabled={busy || !share.key} title={share.key ? undefined : '이 브라우저가 암호를 기억하고 있을 때만 비울 수 있습니다. 먼저 공유를 켜 주세요.'} onClick={() => setWiping(true)}>현황판 비우기</button>
           </div>
         </>
@@ -120,7 +127,7 @@ function SharePanel({ share, hasPlan, practice }) {
       {!practice && share.on ? (
         <>
           <div class="row" data-testid="live-share-status">
-            <span class="badge badge--ok">공유 중</span>
+            <SyncCloudBadge status={share.sending ? 'syncing' : share.error ? 'offline' : !hasPlan ? 'idle' : share.lastAt ? 'synced' : 'syncing'} label="공유 중" />
             <span role="status" class={share.lastAt ? 'live-num' : 'muted'}>
               {share.lastAt
                 ? `마지막으로 올린 시각 ${fmtTime(share.lastAt)}${share.lastLabel ? ` · ${share.lastLabel}` : ''}`
@@ -142,7 +149,7 @@ function SharePanel({ share, hasPlan, practice }) {
                 hint="암호를 바꾸면 담임 선생님들은 새 암호를 다시 넣어야 합니다." onEnter={() => { if (pwOk && !busy) change(); }}
               />
               <div class="row">
-                <button type="button" class={`btn btn--primary${busy ? ' is-loading' : ''}`} disabled={!pwOk || busy} onClick={change}>암호 바꾸기</button>
+                <ActionButton loading={busy} class="btn btn--primary" disabled={!pwOk || busy} onClick={change}>암호 바꾸기</ActionButton>
                 <button type="button" class="btn" onClick={() => { setPw(''); setChanging(false); liveActions.dismissError(); }}>취소</button>
               </div>
             </div>

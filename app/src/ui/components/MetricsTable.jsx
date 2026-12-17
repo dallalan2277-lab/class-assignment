@@ -35,6 +35,7 @@ export function MetricsTable({ report, hard, className, tour, compact = false, u
 
   return (
     <div class="stack" data-tour={tour}>
+      {!compact && <ComparisonRail rows={rows} className={className} acad={acad} unit={unit} />}
       <div class="table-wrap">
         <table class="table">
           <caption class="sr-only">새 반별 인원·성비·학교생활 등급{acad ? '·성적' : ''} 지표</caption>
@@ -122,5 +123,46 @@ export function MetricsTable({ report, hard, className, tour, compact = false, u
         </div>
       ) : null}
     </div>
+  );
+}
+
+// 지표마다 최솟값과 최댓값을 양 끝에 놓는다. 같은 값은 한 점에 묶어 모든 반을 읽을 수 있게 한다.
+export function ComparisonRail({ rows, className, acad, unit, title = '학급 간 균형 비교' }) {
+  const metrics = [['size', '인원'], ['M', '남'], ['F', '여'], ['pos', '양(+) 학생 수'],
+    ['neg', '음(−) 학생 수'], ['P', '양의 합계'], ['N', '음의 강도 합계']];
+  if (acad) metrics.push(['acadMean', academicMeanLabel(unit)]);
+  return (
+    <details class="balance-rails">
+      <summary>{title}</summary>
+      <p class="small muted">항목마다 가장 작은 값은 왼쪽, 가장 큰 값은 오른쪽입니다. 모두 같으면 가운데에 모입니다. 점에 마우스를 올리거나 키보드로 이동해 반별 값을 보세요.</p>
+      {metrics.map(([key, label]) => {
+        const groups = new Map();
+        const format = v => key === 'acadMean' ? fmt1(v) : v;
+        for (const r of rows) {
+          if (!Number.isFinite(r[key])) continue;
+          const displayed = Number(format(r[key]));
+          if (!groups.has(displayed)) groups.set(displayed, []);
+          groups.get(displayed).push(className(r.classId));
+        }
+        if (!groups.size) return null;
+        const min = Math.min(...groups.keys()), max = Math.max(...groups.keys());
+        return (
+          <div class="balance-line" key={key}>
+            <strong>{label}</strong><span class="num">{format(min)}</span>
+            <div class="balance-track">
+              {[...groups].sort(([a], [b]) => a - b).map(([v, names]) => {
+                const pos = max === min ? 50 : (v - min) * 100 / (max - min);
+                const text = `${names.join(' · ')}  ${label} ${format(v)}`;
+                return <span key={v} class="balance-mark" tabIndex={0} role="img" aria-label={text}
+                  style={{ left: pos + '%', '--align': -pos + '%' }}>
+                  <span class="balance-tip" aria-hidden="true">{text}</span>
+                </span>;
+              })}
+            </div>
+            <span>{format(max)}</span>
+          </div>
+        );
+      })}
+    </details>
   );
 }

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { readBoard, changedKeys } from '../../core/liveboard/snapshot.mjs';
 import { fetchBoard, boardKeyOf, BOARD_ERRORS } from '../../transport/liveBoard.mjs';
 import { LiveBoardView } from '../components/LiveBoardView.jsx';
-import { Banner, SecretField, fmtTime } from '../components/common.jsx';
+import { Banner, SyncCloudBadge, SecretField, fmtTime } from '../components/common.jsx';
 import '../styles/liveboard.css';
 
 export const LIVE_POLL_MS = 4000;
@@ -123,8 +123,8 @@ export function SLiveView({ boardId }) {
           <div class="row row-end live-status" data-testid="live-status">
             <span role="status" class="row live-status">
               {net.ok
-                ? <span class="badge badge--ok">실시간</span>
-                : <span class="badge badge--warn">연결이 끊겼습니다. 다시 시도하는 중</span>}
+                ? <SyncCloudBadge status="synced" label="실시간" />
+                : <SyncCloudBadge status="offline" label="연결이 끊겼습니다. 다시 시도하는 중" />}
               {board ? <span class="muted live-num">바뀐 시각 {fmtTime(board.at)}</span> : null}
             </span>
             <button type="button" class="btn btn--ghost" onClick={forget}>암호 다시 넣기</button>

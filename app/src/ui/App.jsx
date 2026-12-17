@@ -6,6 +6,7 @@
 //   store.setTourHandler(fn) 로 가로채지 않으면 내장 동작(화면별 설명 펼치기·가상 자료 체험)을 한다.
 import { useEffect, useState } from 'preact/hooks';
 import { useStore, store, actions } from './state/useStore.mjs';
+import { Icon } from './components/common.jsx';
 import { HeaderNav } from './components/HeaderNav.jsx';
 import { S0Home } from './screens/S0Home.jsx';
 import { S1Setup } from './screens/S1Setup.jsx';
@@ -88,6 +89,7 @@ export function App({ tourSlot = null }) {
       {state.busy ? <div class="busy-bar" role="status" aria-live="polite">{state.busy}</div> : null}
       {n ? (
         <div class={`notice-bar banner banner--${n.kind === 'error' ? 'error' : n.kind === 'warn' ? 'warn' : n.kind === 'ok' ? 'ok' : 'info'}`} role={n.kind === 'error' ? 'alert' : 'status'}>
+          <Icon name={n.kind === 'error' ? 'blocked' : n.kind === 'warn' ? 'worse' : n.kind === 'ok' ? 'ok' : 'info'} />
           <p>{n.text}</p>
           <button type="button" class="btn btn--ghost" onClick={actions.clearNotice}>닫기</button>
         </div>
@@ -96,7 +98,7 @@ export function App({ tourSlot = null }) {
         {state.helpOpen && help ? (
           <aside class="help" aria-label="이 화면 설명">
             <div class="row">
-              <h2>이 화면에서 하는 일</h2>
+              <Icon name="info" /><h2>이 화면에서 하는 일</h2>
               <button type="button" class="btn btn--ghost row-end" onClick={actions.toggleHelp}>설명 닫기</button>
             </div>
             <ul>{help.map((t, i) => <li key={i}>{t}</li>)}</ul>
