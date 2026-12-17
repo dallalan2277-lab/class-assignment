@@ -1,6 +1,6 @@
 // LiveSharePanel — 담당자 화면(⑤ 현황판)의 본문: 저장소 연결 → 암호 정하고 공유 켜기 → 담임에게 보이는 화면 미리보기.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { liveActions, previewBoard, viewerLink, LIVE_PASSWORD_MIN } from '../state/liveShare.mjs';
+import { liveActions, previewBoard, previewClassBoard, viewerLink, LIVE_PASSWORD_MIN } from '../state/liveShare.mjs';
 import { useLiveShare } from '../state/useLiveShare.mjs';
 import { readBoard } from '../../core/liveboard/snapshot.mjs';
 import { LiveBoardView } from './LiveBoardView.jsx';
@@ -183,8 +183,8 @@ function SharePanel({ share, hasPlan, practice }) {
 export function LiveSharePanel({ state, direct=false }) {
   const share = useLiveShare();
   const practice = !!state.tutorial?.active;
-  const raw = previewBoard(state);
-  const board = raw ? readBoard(raw) : null;
+  const raw = state.roomOpen ? previewClassBoard(state) : previewBoard(state);
+  const board = raw ? readBoard(raw, { classRoom: state.roomOpen }) : null;
   return (
     <>
       {direct ? <details class="panel"><summary>별도 보기 전용 링크로 공유하기 · 구글 저장소 사용</summary>
@@ -196,7 +196,8 @@ export function LiveSharePanel({ state, direct=false }) {
         <SharePanel share={share} hasPlan={!!board} practice={practice} />
       </>}
       <section class="panel" aria-labelledby="live-preview" data-tour="s6-live-preview">
-        <h2 id="live-preview">담임 선생님에게 보이는 화면</h2>
+        <h2 id="live-preview">{state.roomOpen ? '공동 입력 현황판' : '담임 선생님에게 보이는 화면'}</h2>
+        {state.roomOpen && <p class="muted">‘관계’에서 학년 담임과 공유한 메모(사유)를 볼 수 있습니다. 별도 보기 전용 링크에는 메모가 포함되지 않습니다.</p>}
         {board ? <LiveBoardView board={board} /> : <p class="muted">편성안을 만들면 여기에 미리 보입니다.</p>}
       </section>
     </>

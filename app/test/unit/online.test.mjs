@@ -8,7 +8,7 @@ import { createRepairDemoData } from '../../src/ui/state/demoData.mjs';
 import { packWorkspace, packClasspack } from '../../src/core/crypto/crypto_pack.mjs';
 import { usePeer, leaveClass } from '../../src/ui/state/classSession.mjs';
 import { newCode, mailbox } from '../../src/transport/classRoom.mjs';
-import { previewBoard } from '../../src/ui/state/liveShare.mjs';
+import { previewBoard, previewClassBoard, currentBoard } from '../../src/ui/state/liveShare.mjs';
 import { readBoard } from '../../src/core/liveboard/snapshot.mjs';
 
 async function setup(withPlan=false) {
@@ -131,6 +131,36 @@ test('학급 권한, 검토 상태, 동시 수정, 잠금 검증',async()=>{
   assert.equal(c.latest.get(id).submission.status,'submitted');
   assert.equal(store.get().changeLog.length,2);
 });
+test('공동 입력 현황판에만 새 메모를 반별로 표시하고 재제출한 기존 메모는 제외', async () => {
+  const c = await setup(true);
+  const [a,b] = c.classIds;
+  const pair = [a,b].map(id => message(c,id).input.evaluations[0].studentId);
+  for (const id of c.classIds) {
+    const m = message(c,id);
+    m.input.relations = [];
+    if (id === a || id === b) {
+      const rel = {relationId:id+'-r1', sourceClassId:id, studentIds:pair, relationType:'must_separate'};
+      if (id === a) m.input.relations.push({...rel, relationId:id+'-old', relationReason:'기존 가상 사유'});
+      m.input.relations.push({...rel, relationReason:'공유 가상 사유 '+id, shareReasonWithGrade:true});
+    }
+    assert.ok(actions.saveInput(id,m).ok);
+  }
+  assert.ok(actions.saveInput(a,message(c,a)).ok);
+  const check = () => {
+    const raw = previewClassBoard();
+    assert.ok(!JSON.stringify(raw).includes('기존 가상 사유'));
+    const board = readBoard(raw,{classRoom:true});
+    assert.deepEqual(board.relations[0].notes.map(n=>n[1]).sort(), [a,b].map(id=>'공유 가상 사유 '+id).sort());
+    assert.equal(readBoard(raw).relations[0].notes,undefined);
+    assert.ok(currentBoard());
+    for (const board of [currentBoard(),previewBoard()]) assert.ok(!JSON.stringify(board).includes('가상 사유'));
+  };
+  check();
+  const key = newCode();
+  assert.ok((await actions.loadWorkspace(await packWorkspace(c.toWorkspace(),key),key)).ok);
+  check();
+});
+
 test('담임 의견 충돌은 담당자가 해소할 때까지 확정 차단, 재접속에도 이력 유지',async()=>{
   const c = await setup(true);
   const [a,b] = c.classIds;

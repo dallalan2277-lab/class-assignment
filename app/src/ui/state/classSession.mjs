@@ -1,7 +1,7 @@
 import { store, actions, selectors } from './appStore.mjs';
 import { classData } from '../../core/collect/online.mjs';
 import { newCode, mailbox, checkServer, listen } from '../../transport/classRoom.mjs';
-import { previewBoard } from './liveShare.mjs';
+import { previewClassBoard } from './liveShare.mjs';
 import { boardKey, readBoard } from '../../core/liveboard/snapshot.mjs';
 
 const listeners = new Set();
@@ -71,7 +71,7 @@ function attach(peer,id,local) {
       signature = key;
       peer.send({kind:'data',...classData(s.collector,id),locked,final,reply});
     }
-    const board = previewBoard(s);
+    const board = previewClassBoard(s);
     const pending = !!selectors.ctx(s)?.stale;
     const version = JSON.stringify([pending,boardKey(board)]);
     if (lastBoard !== version) {
@@ -135,7 +135,7 @@ export function usePeer(peer,local=false) {
   peer.onmessage = msg => {
     if (closed) return;
     if (msg.kind === 'board') {
-      board = msg.board ? readBoard(msg.board) : null;
+      board = msg.board ? readBoard(msg.board, { classRoom: true }) : null;
       warning = msg.pending;
       actions.updateOnline({board,warning});
       return;

@@ -2,7 +2,7 @@
 // 올리는 항목: 이름·성별·기존 반·번호·기초 배정 반·지금 반 + 학교생활 종합 등급·성적(또는 석차)·관계.
 // 담임들이 회의에서 함께 보는 자료라 등급·성적·관계도 넣는다(사용자 결정). 암호가 맞아야 받을 수 있다.
 // 순수 ESM: 브라우저·Node 공통.
-import { activeStudents, RELATION_TYPES } from '../schema/schema.mjs';
+import { activeStudents, MAX_RELATION_REASON_LENGTH, RELATION_TYPES } from '../schema/schema.mjs';
 
 export const BOARD_VERSION = 2;
 export const GRADE_STEPS = Object.freeze([3, 2, 1, 0, -1, -2, -3]);
@@ -15,13 +15,14 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
  * @param {object} input
  * @param {object} input.project      담당자 원본(명단·성적·학급 설정·기초 배정)
  * @param {object} [input.snapshot]   통합 입력(등급 evaluations · 관계 relations). 없으면 등급·관계 없이 만든다.
+ * @param {Map} [input.classInputs]   공동 입력 전용. 각 반의 최신 제출 자료.
  * @param {Record<string,string>} input.assignment  학생 → 지금 반
  * @returns {{ v:number, at:string, plan:{label:string, final:boolean}, hasBase:boolean, unit:'rank'|'score'|null,
- *   classes:string[], students:Array<Array>, relations:Array<[string, string[]]> }}
+ *   classes:string[], students:Array<Array>, relations:Array<[string, string[], [string, string][]?]> }}
  *   students 한 줄 = [학생 열쇠, 이름, 성별(M|F), 기존 반, 기존 번호, 기초 배정 반 순번(-1 = 없음), 지금 반 순번, 등급(-3~3 | null), 성적·석차(숫자 | null)]
- *   relations 한 줄 = [관계 종류, [학생 열쇠…]]
+ *   relations 한 줄 = [관계 종류, [학생 열쇠…]]. 공동 입력에서만 세 번째 칸에 반별 공유 메모를 붙인다.
  */
-export function buildBoard({ project, snapshot = null, assignment, planLabel = '', final = false, at = new Date().toISOString() }) {
+export function buildBoard({ project, snapshot = null, assignment, planLabel = '', final = false, at = new Date().toISOString(), classInputs }) {
   const classIds = [...(project?.targetClassSettings?.classIds ?? [])];
   const names = new Map((project?.targetClassSettings?.classes ?? []).map((c) => [c.classId, c.name || c.classId]));
   const current = new Map((project?.currentClasses ?? []).map((c) => [c.currentClassId, c.label]));
@@ -48,7 +49,23 @@ export function buildBoard({ project, snapshot = null, assignment, planLabel = '
   for (const r of snapshot?.relations ?? []) {
     if (r.status !== 'active' || !Object.hasOwn(RELATION_TYPES, r.relationType)) continue;
     const members = r.studentIds.filter((id) => onBoard.has(id));
-    if (members.length >= 2) relations.push([r.relationType, members]);
+    if (members.length < 2) continue;
+    const row = [r.relationType, members];
+    // 보기 전용 링크에는 원본 제출 자료를 넘기지 않는다. 예전 메모와 제외된 학생의 사유도 내보내지 않는다.
+    if (classInputs && members.length === r.studentIds.length) {
+      const notes = [];
+      for (const source of r.sources ?? []) {
+        const { sourceClassId, submissionVersion, relationId } = source;
+        const submission = classInputs.get(sourceClassId)?.submission;
+        if (!submission || submission.submissionVersion !== submissionVersion) continue;
+        const entry = submission.relations.find(item => item.relationId === relationId);
+        if (entry?.shareReasonWithGrade === true && entry.relationReason) {
+          notes.push([current.get(sourceClassId) ?? sourceClassId, entry.relationReason]);
+        }
+      }
+      if (notes.length) row.push(notes);
+    }
+    relations.push(row);
   }
   return {
     v: BOARD_VERSION, at, plan: { label: String(planLabel ?? ''), final: !!final },
@@ -67,9 +84,9 @@ export function boardKey(board) {
  * 보는 쪽: 받은 자료를 화면에서 쓰기 좋은 모양으로 푼다. 모양이 맞지 않으면 null.
  * @returns {null | { at:string, plan:{label:string, final:boolean}, hasBase:boolean, unit:'rank'|'score'|null, classes:string[],
  *   students:Array<{ key:string, name:string, gender:string, oldClass:string, oldNo:number|string, base:string|null, now:string, moved:boolean, grade:number|null, score:number|null }>,
- *   relations:Array<{ type:string, label:string, family:string, must:boolean, members:object[], ok:boolean }> }}
+ *   relations:Array<{ type:string, label:string, family:string, must:boolean, members:object[], ok:boolean, notes?:[string, string][] }> }}
  */
-export function readBoard(raw) {
+export function readBoard(raw, { classRoom = false } = {}) {
   if (!raw || typeof raw !== 'object' || raw.v !== BOARD_VERSION) return null;
   if (!Array.isArray(raw.classes) || !Array.isArray(raw.students)) return null;
   const classes = raw.classes.map(String);
@@ -95,7 +112,11 @@ export function readBoard(raw) {
     const members = meta && Array.isArray(rel[1]) ? rel[1].map((k) => byKey.get(String(k))) : [];
     if (!meta || members.length < 2 || members.some((m) => !m)) continue;
     const distinct = new Set(members.map((m) => m.nowIdx)).size;
+    const notes = classRoom && Array.isArray(rel[2]) ? rel[2].filter(n =>
+      Array.isArray(n) && typeof n[0] === 'string' && typeof n[1] === 'string' && n[1].length <= MAX_RELATION_REASON_LENGTH
+    ) : [];
     relations.push({
+      ...(notes.length ? { notes } : {}),
       type: rel[0], label: meta.label, family: meta.family, must: meta.strength === 'must', members,
       ok: meta.family === 'separate' ? distinct === members.length : distinct === 1,
     });

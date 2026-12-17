@@ -40,7 +40,7 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
   const hits = q.trim() ? searchStudents(pkg, q).filter((s) => !all.includes(s.studentId)).slice(0, 8) : [];
   const enough = isGroup ? all.length >= 3 : all.length === 2;
   const add = () => {
-    const r = actions.addHomeroomRelation({ relationType: type, studentIds: all, relationReason: reason });
+    const r = actions.addHomeroomRelation({ relationType: type, studentIds: all, relationReason: reason, shareReasonWithGrade: true });
     if (r.ok) { setMembers([]); setReason(''); setQ(''); }
   };
   const mine = draft.relations.filter((r) => !selectedId || r.studentIds.includes(selectedId));
@@ -79,9 +79,9 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
           </p>
         ) : null}
         <div class="field">
-          <label for="s2-rel-reason">메모(선택, {MAX_RELATION_REASON_LENGTH}자까지)</label>
-          <input id="s2-rel-reason" disabled={locked} class="input" maxLength={MAX_RELATION_REASON_LENGTH} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />
-          <p class="field-hint">{reason.length}/{MAX_RELATION_REASON_LENGTH}자 · {hr.online ? '우리 반과 담당자만 봅니다.' : '담당자만 봅니다.'} 꼭 필요한 만큼만 적어 주세요.</p>
+          <label for="s2-rel-reason">메모(사유) <span class="muted">선택 · {MAX_RELATION_REASON_LENGTH}자까지</span></label>
+          <input id="s2-rel-reason" aria-describedby="s2-rel-hint" disabled={locked} class="input" maxLength={MAX_RELATION_REASON_LENGTH} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />
+          <p id="s2-rel-hint" class="field-hint">{reason.length}/{MAX_RELATION_REASON_LENGTH}자 · 편성 후 공동 입력 현황판에서 같은 학년 담임 전원과 담당자가 봅니다. 자세한 사건 내용은 적지 마세요.</p>
         </div>
         <div class="row"><button type="button" class="btn" disabled={!enough || locked} onClick={add}>관계 등록</button></div>
       </div>
@@ -91,7 +91,7 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
         <ul class="stack" style={{ listStyle: 'none', padding: 0 }}>
           {mine.map((r) => (
             <li key={r.relationId} class="dev-line">
-              <span><strong>{RELATION_TYPES[r.relationType]?.label ?? r.relationType}</strong>: {r.studentIds.map(L.studentFull).join(' · ')}{r.relationReason ? ` — ${r.relationReason}` : ''}</span>
+              <span><strong>{RELATION_TYPES[r.relationType]?.label ?? r.relationType}</strong>: {r.studentIds.map(L.studentFull).join(' · ')}{r.relationReason ? ` — ${r.relationReason} (${r.shareReasonWithGrade ? '학년 공유' : '현황판 비공개'})` : ''}</span>
               <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.removeHomeroomRelation(rememberRemoval(r))}>지우기</button>
             </li>
           ))}
@@ -104,8 +104,8 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
 // 관계를 다시 등록하면 내부 번호가 바뀔 수 있으므로 입력 내용과 같은 관계의 개수를 비교한다.
 function relationCounts(relations) {
   const counts = new Map();
-  for (const { relationType, studentIds, relationReason } of relations) {
-    const key = JSON.stringify([relationType, studentIds, relationReason ?? '']);
+  for (const { relationType, studentIds, relationReason, shareReasonWithGrade } of relations) {
+    const key = JSON.stringify([relationType, studentIds, relationReason ?? '', !!shareReasonWithGrade]);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
@@ -338,9 +338,9 @@ export function S2Homeroom({ state }) {
                 {selEval.reviewed ? <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.unreviewGrade(sel.studentId)}>미검토로 되돌리기</button> : null}
               </div>
               <RelationPanel hr={hr} L={L} selectedId={sel.studentId} key={sel.studentId} locked={locked}
-                rememberRemoval={({ relationId, relationType, studentIds, relationReason }) => {
-                  setRemoved({ pkg, at: Date.now(), relation: { relationType, studentIds, relationReason } });
-                  return relationId;
+                rememberRemoval={(relation) => {
+                  setRemoved({ pkg, at: Date.now(), relation });
+                  return relation.relationId;
                 }} />
             </>
           ) : (

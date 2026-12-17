@@ -169,6 +169,9 @@ function RelationTable({ board, query, fresh }) {
                 <ul class="live-rel-members">
                   {r.members.map((m) => <li key={m.key}><strong>{m.name}</strong> <span class="live-seat live-num">{oldSeat(m)}</span> → {m.now}</li>)}
                 </ul>
+                {r.notes?.map(([label, reason], j) => (
+                  <p key={j} class="live-rel-note"><strong>메모(사유) · {label}</strong> {reason}</p>
+                ))}
               </td>
               <td>{r.ok ? <span class="badge badge--ok">지켜짐</span> : <span class={`badge ${r.must ? 'badge--err' : 'badge--warn'}`}>{r.must ? '어긋남(필수)' : '어긋남(권장)'}</span>}</td>
             </tr>

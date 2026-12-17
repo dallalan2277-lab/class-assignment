@@ -497,7 +497,7 @@ export function validateWorkspace(ws) {
  *   currentClassId, submissionVersion (1부터 단조 증가), status:'in_progress'|'submitted',
  *   savedAt, submittedAt|null,
  *   evaluations:[{studentId,currentClassId,schoolLifeGrade,reviewed}],
- *   relations:[{relationId,studentIds:[...],relationType,sourceClassId,relationReason?}],
+ *   relations:[{relationId,studentIds:[...],relationType,sourceClassId,relationReason?,shareReasonWithGrade?}],
  *   reviewedCount (참고용 — 수합기가 다시 계산하며 이 값을 믿지 않음) }
  * 구조만 검사한다. 명단·버전·학급 소속 대조는 collector.mjs 가 한다.
  */
@@ -551,7 +551,10 @@ export function validateRelationShape(r, path = 'relation') {
   if (r.relationReason !== undefined && (typeof r.relationReason !== 'string' || r.relationReason.length > MAX_RELATION_REASON_LENGTH)) {
     errors.push(err('SCHEMA_INVALID', `관계 메모는 ${MAX_RELATION_REASON_LENGTH}자 이하 글자만 허용합니다(상세 사건 서술 금지).`, path));
   }
-  const extra = Object.keys(r).filter((k) => !['relationId', 'studentIds', 'relationType', 'sourceClassId', 'relationReason'].includes(k));
+  if (r.shareReasonWithGrade !== undefined && (r.shareReasonWithGrade !== true || !r.relationReason)) {
+    errors.push(err('SCHEMA_INVALID', '공동 입력 현황판에 공유할 메모를 확인해 주세요.', path));
+  }
+  const extra = Object.keys(r).filter((k) => !['relationId', 'studentIds', 'relationType', 'sourceClassId', 'relationReason', 'shareReasonWithGrade'].includes(k));
   if (extra.length) errors.push(err('UNEXPECTED_FIELD', `관계에 허용되지 않은 항목: ${extra.join(', ')}`, path));
   return errors;
 }

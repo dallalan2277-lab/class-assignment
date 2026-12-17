@@ -81,7 +81,7 @@ export function searchStudents(pkg, query) {
     .map((s) => pick(s, OTHER_CLASS_FIELDS));
 }
 
-export function addRelation(draft, { relationType, studentIds, relationReason }) {
+export function addRelation(draft, { relationType, studentIds, relationReason, shareReasonWithGrade }) {
   const relation = {
     relationId: `${draft.currentClassId}-r${draft.relations.length + 1}`,
     studentIds: [...studentIds],
@@ -89,6 +89,7 @@ export function addRelation(draft, { relationType, studentIds, relationReason })
     sourceClassId: draft.currentClassId,
   };
   if (relationReason !== undefined) relation.relationReason = relationReason;
+  if (relationReason && shareReasonWithGrade === true) relation.shareReasonWithGrade = true;
   draft.relations.push(relation);
   return relation;
 }

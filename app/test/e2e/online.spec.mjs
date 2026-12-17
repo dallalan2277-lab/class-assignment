@@ -62,6 +62,7 @@ try {
   await btn(host,'공동 입력 시작').click();
   const link = await host.getByLabel('공통 접속 링크').inputValue();
   const code = await host.locator('.room-list code').first().textContent();
+  const otherCode = await host.locator('.room-list code').nth(1).textContent();
   await checkWidth(host);
   if (process.env.CAPTURE_ROOM) await host.screenshot({path:process.env.CAPTURE_ROOM+'-host.png', mask:[host.getByLabel('공통 접속 링크')]});
   await teacher.goto(link);
@@ -91,18 +92,37 @@ try {
   await edit(-3);
   await host.waitForFunction(()=>window.testStore.get().changeLog.at(-1)?.changes[0]?.to===-3);
   assert.equal(await host.evaluate(()=>window.testStore.selectors.ctx().stale),false);
-  await teacher.evaluate(async()=>{
-    const {actions,store} = await import('/src/ui/state/appStore.mjs');
-    const {draft,selectedId:x,online:{board}} = store.get().homeroom;
-    const candidate = draft.evaluations.map(e=>e.studentId).find(id=>id!==x);
-    if (board) actions.addHomeroomRelation({relationType:'must_separate',studentIds:[x,candidate]});
+  const other = await page(390);
+  await other.goto(link);
+  await other.getByLabel('접속 번호').selectOption('2');
+  await other.locator('input[type=password]').fill(otherCode);
+  await btn(other,'우리 반 열기').click();
+  await btn(other,'학년 현황판 보기').click({timeout:25000});
+  const candidate = await teacher.evaluate(async()=>{
+    const {store} = await import('/src/ui/state/appStore.mjs');
+    const {pkg,selectedId} = store.get().homeroom;
+    return pkg.ownStudents.find(s=>s.studentId!==selectedId).name;
   });
+  await teacher.fill('#s2-rel-q',candidate);
+  await teacher.locator('ul[aria-label="찾은 학생"] button').first().click();
+  const note = '가상 협의 메모'.padEnd(100,'가');
+  await teacher.getByLabel(/메모\(사유\)/).fill(note);
+  await teacher.getByText(/같은 학년 담임 전원과 담당자/).waitFor();
+  await btn(teacher,'관계 등록').click();
   await host.waitForFunction(()=>window.testStore.get().changeLog.at(-1)?.added.length===1);
+  await host.evaluate(()=>window.testStore.actions.go('S6'));
+  for (const p of [other,host]) {
+    await p.getByRole('tab',{name:/^관계/}).click();
+    await p.locator('.live-rel-note').filter({hasText:note}).waitFor();
+    await checkWidth(p);
+  }
   await teacher.evaluate(async()=>{
     const {actions,store} = await import('/src/ui/state/appStore.mjs');
     actions.removeHomeroomRelation(store.get().homeroom.draft.relations.at(-1).relationId);
   });
   await host.waitForFunction(()=>window.testStore.get().changeLog.at(-1)?.removed.length===1);
+  await other.locator('.live-rel-note').filter({hasText:note}).waitFor({state:'detached'});
+  await host.evaluate(()=>window.testStore.actions.go('S3'));
   await btn(host,'담임 입력 잠그기').click();
   await teacher.getByText('입력 잠김 · 읽기 전용',{exact:true}).waitFor();
   await btn(host,'입력 잠금 해제').click();

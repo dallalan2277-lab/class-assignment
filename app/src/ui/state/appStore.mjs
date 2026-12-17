@@ -937,11 +937,11 @@ function confirmAllUnreviewed() {
   finishHomeroom(hr);
   return n;
 }
-function addHomeroomRelation({ relationType, studentIds, relationReason }) {
+function addHomeroomRelation({ relationType, studentIds, relationReason, shareReasonWithGrade }) {
   const hr = editableHomeroom();
   if (!hr) return { ok: false, code: state.busy ? 'BUSY' : 'NO_HOMEROOM' };
   const reason = String(relationReason ?? '').trim();
-  const rel = addRelation(hr.draft, { relationType, studentIds, relationReason: reason || undefined });
+  const rel = addRelation(hr.draft, { relationType, studentIds, relationReason: reason || undefined, shareReasonWithGrade });
   // 지웠다가 다시 넣어도 관계 ID 가 겹치지 않게 한다
   const used = new Set(hr.draft.relations.filter((r) => r !== rel).map((r) => r.relationId));
   let n = hr.draft.relations.length;

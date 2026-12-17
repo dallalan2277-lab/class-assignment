@@ -62,12 +62,21 @@ const projectOf = (state) => state?.collector?.project ?? state?.project ?? null
 
 /** 지금 보고 있는 편성안으로 만든 현황판 자료(미리보기용, 연습 자료도 만든다). 편성안이 없으면 null. */
 export function previewBoard(state = store.get()) {
+  return makePreview(state);
+}
+
+/** 공동 입력으로 직접 연결된 담임과 담당자 화면에서만 사용한다. */
+export function previewClassBoard(state = store.get()) {
+  return makePreview(state, state?.collector?.latest);
+}
+
+function makePreview(state, classInputs) {
   if (!state) return null;
   const c = store.selectors.ctx(state);
   const project = projectOf(state);
   if (!c || c.incompatible || !project) return null;
   const snapshot = c.stale && c.plan.status === 'draft' ? state.collector.merge() : c.snapshot;
-  return buildBoard({ project, snapshot, assignment: c.plan.assignment, planLabel: c.meta?.label ?? '', final: c.plan.status === 'confirmed' });
+  return buildBoard({ project, snapshot, classInputs, assignment: c.plan.assignment, planLabel: c.meta?.label ?? '', final: c.plan.status === 'confirmed' });
 }
 
 /** 저장소에 올릴 자료. 연습(가상 자료) 중이면 null. */
