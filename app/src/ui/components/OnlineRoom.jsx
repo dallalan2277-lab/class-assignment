@@ -155,7 +155,7 @@ export function JoinPage({room,state}) {
 export function Teacher({state}) {
   const {online:o,dirty,draft} = state.homeroom;
   const [show,setShow] = useState(false);
-  const status = o.disconnected ? '연결이 끊겼습니다. 다시 접속해 주세요.' : o.error || (o.final ? '최종 확정 · 읽기 전용' : o.locked ? '입력 잠김 · 읽기 전용' : dirty || o.sending ? '담당자에게 저장 중…' : draft.status === 'submitted' ? '검토 완료 · 변경 시 자동 반영' : '담당자 PC에 자동 저장');
+  const status = o.disconnected ? '연결이 끊겼습니다. 다시 접속해 주세요.' : o.error || (o.final ? '최종 확정 · 읽기 전용' : o.locked ? '입력 잠김 · 읽기 전용' : dirty || o.sending ? (o.cloud ? '드라이브에 저장 중…' : '담당자에게 저장 중…') : draft.status === 'submitted' ? '검토 완료 · 변경 시 자동 반영' : o.cloud ? '드라이브에 자동 저장' : '담당자 PC에 자동 저장');
   return <div class="page">
     <div class="row room-bar"><strong role="status">{status}</strong>
       {o.board && <button class="btn" onClick={()=>setShow(!show)}>{show ? '우리 반 입력으로' : '학년 현황판 보기'}</button>}

@@ -144,7 +144,7 @@ export function usePeer(peer,local=false) {
     received = true;
     const h = hr(), sent = pending;
     if (msg.reply) pending = null;
-    const flags = {local,board,warning,locked:msg.locked,final:msg.final,sending:false};
+    const flags = {local,cloud:!!peer.cloud,board,warning,locked:msg.locked,final:msg.final,sending:false};
     if (msg.reply?.error === 'busy' && !msg.locked) {
       clearTimeout(timer);
       timer = setTimeout(() => flush(!h.dirty),1200);

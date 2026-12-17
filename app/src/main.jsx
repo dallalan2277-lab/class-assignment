@@ -6,5 +6,8 @@ import './ui/styles/base.css';
 import './ui/styles/components.css';
 import { App } from './ui/App.jsx';
 import { TourHost } from './ui/TourHost.jsx';
+import { demoEndpoint } from './transport/cloudDemo.mjs';
+import { CloudDemo } from './ui/screens/CloudDemo.jsx';
 
-render(<App tourSlot={(api) => <TourHost api={api} />} />, document.getElementById('app'));
+const demo = demoEndpoint(location.hash);
+render(demo ? <CloudDemo demo={demo} /> : <App tourSlot={(api) => <TourHost api={api} />} />, document.getElementById('app'));

@@ -321,7 +321,7 @@ export function S2Homeroom({ state }) {
               </Banner>
             ) : <Banner kind="ok"><p>모든 학생을 검토했습니다.{!hr.online && ' 제출 파일을 만들 수 있습니다.'}</p></Banner>}
             {hr.online ? <>
-              <p>등급과 관계를 고치면 담당자 PC에 자동으로 저장됩니다. 검토 완료 후에도 고칠 수 있으며, 학생 배정은 그대로 유지됩니다.</p>
+              <p>등급과 관계를 고치면 {hr.online.cloud ? '연습용 구글 드라이브' : '담당자 PC'}에 자동으로 저장됩니다. 검토 완료 후에도 고칠 수 있으며, 학생 배정은 그대로 유지됩니다.</p>
               <button type="button" class="btn btn--primary btn--lg" disabled={locked || submitted || hr.dirty || hr.online.sending || !!info.unreviewed.length} onClick={submitClass}>
                 {submitted ? '검토 완료됨' : '검토 완료 · 담당자에게 제출'}
               </button>
