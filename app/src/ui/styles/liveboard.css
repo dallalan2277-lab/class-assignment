@@ -1,6 +1,29 @@
 /* liveboard.css — 실시간 현황판(담임 보기 화면 + 담당자 미리보기). 색·간격은 tokens.css 값만 쓴다. */
 
 .live-page { min-height: 100vh; background: var(--bg); }
+.practice-board {
+  width: min(1200px, 96vw); max-width: none; max-height: 94dvh;
+  margin: auto; padding: 0; border: 0; border-radius: var(--radius-lg);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); overscroll-behavior: contain;
+}
+.practice-board::backdrop { background: rgba(26, 31, 43, .5); }
+.practice-board-head {
+  position: sticky; top: 0; z-index: 5; padding: var(--sp-3) var(--sp-4);
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.practice-board-body { padding: var(--sp-4); }
+.practice-board details td { white-space: nowrap; }
+@media (max-width: 700px) {
+  .practice-board .live-relations thead { position: absolute; clip-path: inset(50%); }
+  .practice-board .live-relations tbody tr {
+    display: grid; grid-template-columns: 1fr auto; align-items: center;
+    padding: var(--sp-3); gap: var(--sp-2); border-bottom: 1px solid var(--line);
+  }
+  .practice-board .live-relations tbody tr:last-child { border: 0; }
+  .practice-board .live-relations tbody :is(th, td) { padding: 0; border: 0; white-space: normal; }
+  .practice-board .live-relations td:first-of-type { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
+  .practice-board .live-rel-members li { white-space: normal; }
+}
 .live-head {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;

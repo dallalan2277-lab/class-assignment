@@ -23,7 +23,9 @@
 import {
   FORMAT_VERSION, memberKey, relationKey, defaultRepairSettings, REPAIR_CAPACITY_SLACK,
 } from '../../core/schema/schema.mjs';
-import { buildClassPackage, createDraftSubmission, addRelation, markSubmitted } from '../../core/collect/collector.mjs';
+import { Collector, buildClassPackage, createDraftSubmission, addRelation, markSubmitted } from '../../core/collect/collector.mjs';
+import { acceptInput } from '../../core/collect/online.mjs';
+import { buildBoard, readBoard } from '../../core/liveboard/snapshot.mjs';
 import { makeBaseAssignment, academicSettingsFor, RANK_SUBJECT } from '../../core/importers/basePlan.mjs';
 
 export const TUTORIAL_TRACKS = Object.freeze(['repair', 'coordinator', 'homeroom']);
@@ -385,6 +387,24 @@ function createRepairSandbox() {
       },
     },
   };
+}
+
+// 같은 가상 명단의 기초 배정에 연습 중인 반의 입력만 덧씌운다. 실제 작업·공유 연결은 사용하지 않는다.
+export function homeroomPracticeBoard(draft) {
+  if (draft?.projectId !== 'tutorial-sandbox' || draft.currentClassId !== HOMEROOM_CLASS) return null;
+  const { project, submissions } = createRepairSandbox();
+  const collector = new Collector(project);
+  collector.ingestMany(submissions.filter(s => s.currentClassId !== HOMEROOM_CLASS));
+  const result = acceptInput(collector, HOMEROOM_CLASS, { base: null, input: draft }, 'teacher');
+  if (result.error) return null;
+  const raw = buildBoard({
+    project: { ...project, baseAssignment: null }, assignment: project.baseAssignment.assignment, snapshot: collector.merge(),
+    classInputs: collector.latest, planLabel: '연습용 기초 배정',
+  });
+  const board = readBoard(raw, { classRoom: true });
+  // 연습에서는 방금 적은 메모가 있는 관계부터 보여 준다.
+  board.relations.sort((a,b) => Number(!!b.notes) - Number(!!a.notes));
+  return board;
 }
 
 function createHomeroomSandbox() {

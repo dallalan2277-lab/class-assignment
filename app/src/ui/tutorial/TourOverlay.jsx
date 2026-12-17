@@ -271,7 +271,8 @@ export function CoachOverlay(props) {
     setCompleted(false);
     setAlreadyDone(false);
     setTocOpen(false);
-    setFolded(false);
+    // 작은 화면에서 긴 설명이 관계 검색과 현황판 버튼을 가리지 않게 시작한다.
+    setFolded(beats[n].stepId === 'home-05-relation' && window.innerWidth <= 700);
     setStatus(st.status);
   };
   // 채워진 준비를 적어 둔다: 사용자가 직접 해냈거나 통합 쪽에 한 번 요청한 준비는 다시 요청하지 않는다
@@ -565,7 +566,7 @@ export function CoachOverlay(props) {
           )}
 
           {/* 목차를 펼친 동안에는 설명 글을 접어 둔다(좁은 바 안에서 둘이 겹쳐 잘리지 않게) */}
-          {folded && !tocOpen ? <p class="tcoach-folded-title">{beat.title}</p> : null}
+          {folded && !tocOpen ? <p class="tcoach-folded-title">{beat.stepId === 'home-05-relation' ? '교우관계를 등록하고 학년 현황판에서 확인해 보세요.' : beat.title}</p> : null}
           <div class="tcoach-text" aria-live="polite" hidden={tocOpen || folded}>
             {startNote && <p class="tcoach-note is-nudge tcoach-start-note">{startNote}</p>}
             {praise && <p class="tcoach-praise">{praise}</p>}

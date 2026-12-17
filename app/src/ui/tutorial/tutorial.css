@@ -590,6 +590,12 @@ html.tour-coach-active {
 
 /* ------------------------------------------------------------------ 좁은 화면 */
 
+@media (max-width: 700px) {
+  /* 학년 현황판에서 돌아왔을 때 마지막 관계도 안내 위까지 올려서 고칠 수 있게 한다. */
+  .tour-coach-active .app-main:has(.s2-registered) { padding-bottom: min(60vh, 520px); }
+  .tour-coach-active .s2-registered button { scroll-margin-bottom: 35vh; }
+}
+
 @media (max-width: 560px) {
   .tcoach {
     bottom: 8px;

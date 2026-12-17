@@ -6,6 +6,8 @@ import { pkgLookups } from '../state/lookups.mjs';
 import { RELATION_TYPES, MAX_RELATION_REASON_LENGTH } from '../../core/schema/schema.mjs';
 import { searchStudents } from '../../core/collect/collector.mjs';
 import { GradeSlider } from '../components/GradeSlider.jsx';
+import { LiveBoardView } from '../components/LiveBoardView.jsx';
+import { homeroomPracticeBoard } from '../tutorial/tourSandbox.mjs';
 import { ActionButton, UnsavedSaveBar, UndoToast, Banner, ConfirmModal, FileButton, GradeToken, GRADES_DESC, GRADE_META, SecretField, genderText } from '../components/common.jsx';
 
 function OpenFile({ state }) {
@@ -28,7 +30,26 @@ function OpenFile({ state }) {
   );
 }
 
-function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
+function PracticeBoard({ draft, onClose }) {
+  const dialog = useRef(null);
+  const board = useMemo(() => homeroomPracticeBoard(draft), [draft]);
+  useLayoutEffect(() => { dialog.current.showModal(); }, []);
+  return (
+    <dialog ref={dialog} role="dialog" class="practice-board" aria-labelledby="practice-board-title" onClose={onClose}>
+      <div class="row practice-board-head">
+        <h2 id="practice-board-title">학년 현황판</h2>
+        <button type="button" class="btn row-end" onClick={() => dialog.current.close()}>우리 반 입력으로</button>
+      </div>
+      <div class="stack practice-board-body">
+        <p>연습용 반 배정은 그대로 두고 등급과 관계만 반영합니다. 다른 사람에게 전송되지 않습니다.</p>
+        {board ? <LiveBoardView board={board} practice /> : <Banner kind="warn">연습 자료를 불러오지 못했습니다. 우리 반 입력으로 돌아가 다시 열어 주세요.</Banner>}
+      </div>
+    </dialog>
+  );
+}
+
+function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false, practice }) {
+  const [showBoard, setShowBoard] = useState(false);
   const { pkg, draft } = hr;
   const [q, setQ] = useState('');
   const [type, setType] = useState('must_separate');
@@ -55,7 +76,7 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
         </select>
         <p class="field-hint">{isGroup ? '세 명 이상을 한 묶음으로 등록합니다.' : '이 학생과 다른 학생 한 명을 고릅니다.'}{meta.strength === 'must' ? ' 필수 조건은 자동으로 풀리지 않습니다.' : ' 권장은 되도록 지키지만 다른 균형 때문에 어긋날 수 있습니다.'}</p>
       </div>
-      {/* 가이드(담임 5단계)는 검색 칸부터 [관계 등록] 버튼까지를 한 덩어리로 짚는다 — 찾은 학생을 눌러 등록까지 해 볼 수 있게 */}
+      {/* 담임 가이드에서도 등록과 현황판 확인, 삭제를 이어서 연습할 수 있게 한다. */}
       <div class="stack" data-tour="s2-relation-search">
         <div class="field">
           <label for="s2-rel-q">상대 학생 찾기(이름)</label>
@@ -83,20 +104,23 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
           <input id="s2-rel-reason" aria-describedby="s2-rel-hint" disabled={locked} class="input" maxLength={MAX_RELATION_REASON_LENGTH} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />
           <p id="s2-rel-hint" class="field-hint">{reason.length}/{MAX_RELATION_REASON_LENGTH}자 · 편성 후 공동 입력 현황판에서 같은 학년 담임 전원과 담당자가 봅니다. 자세한 사건 내용은 적지 마세요.</p>
         </div>
-        <div class="row"><button type="button" class="btn" disabled={!enough || locked} onClick={add}>관계 등록</button></div>
+        <div class="row">
+          <button type="button" class="btn" disabled={!enough || locked} onClick={add}>관계 등록</button>
+          {practice && <button type="button" class="btn" aria-haspopup="dialog" onClick={() => setShowBoard(true)}>학년 현황판 보기</button>}
+        </div>
+        {practice && showBoard && <PracticeBoard draft={draft} onClose={() => setShowBoard(false)} />}
+        <h4>{selectedId ? '이 학생의 관계' : '등록한 관계'} {mine.length}건</h4>
+        {mine.length ? (
+          <ul class="stack s2-registered" style={{ listStyle: 'none', padding: 0 }}>
+            {mine.map((r) => (
+              <li key={r.relationId} class="dev-line">
+                <span><strong>{RELATION_TYPES[r.relationType]?.label ?? r.relationType}</strong>: {r.studentIds.map(L.studentFull).join(' · ')}{r.relationReason ? ` — ${r.relationReason} (${r.shareReasonWithGrade ? '학년 공유' : '현황판 비공개'})` : ''}</span>
+                <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.removeHomeroomRelation(rememberRemoval(r))}>지우기</button>
+              </li>
+            ))}
+          </ul>
+        ) : <p class="small muted">등록한 관계가 없습니다. 없으면 비워 두어도 됩니다.</p>}
       </div>
-
-      <h4>{selectedId ? '이 학생의 관계' : '등록한 관계'} {mine.length}건</h4>
-      {mine.length ? (
-        <ul class="stack" style={{ listStyle: 'none', padding: 0 }}>
-          {mine.map((r) => (
-            <li key={r.relationId} class="dev-line">
-              <span><strong>{RELATION_TYPES[r.relationType]?.label ?? r.relationType}</strong>: {r.studentIds.map(L.studentFull).join(' · ')}{r.relationReason ? ` — ${r.relationReason} (${r.shareReasonWithGrade ? '학년 공유' : '현황판 비공개'})` : ''}</span>
-              <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.removeHomeroomRelation(rememberRemoval(r))}>지우기</button>
-            </li>
-          ))}
-        </ul>
-      ) : <p class="small muted">등록한 관계가 없습니다. 없으면 비워 두어도 됩니다.</p>}
     </div>
   );
 }
@@ -113,6 +137,7 @@ function relationCounts(relations) {
 
 export function S2Homeroom({ state }) {
   const hr = state.homeroom;
+  const practice = state.tutorial?.active && state.tutorial.track === 'homeroom' && !hr?.online;
   const [key, setKey] = useState('');
   const [bulk, setBulk] = useState(false);
   const [resume, setResume] = useState(false);
@@ -223,6 +248,7 @@ export function S2Homeroom({ state }) {
     <div class="page">
       <div class="page-head">
         <h1>{pkg.classLabel} 입력</h1>
+        {practice && <p>교우관계에서 메모를 적고 ‘관계 등록’을 누른 뒤 ‘학년 현황판 보기’로 확인해 보세요.</p>}
         <p>학생을 선택해 등급과 관계를 입력하세요. 검토한 학생 <strong>{done}/{total}명</strong> · 등록한 관계 {draft.relations.length}건 · 입력 버전 v{draft.submissionVersion}{submitted ? (hr.online ? ' (검토 완료)' : ' (제출 파일을 만든 상태)') : ''}</p>
       </div>
       <progress class="completion" aria-label="우리 반 검토 진행률" max={total || 1} value={done} />
@@ -338,6 +364,7 @@ export function S2Homeroom({ state }) {
                 {selEval.reviewed ? <button type="button" class="btn btn--ghost" disabled={locked} onClick={() => actions.unreviewGrade(sel.studentId)}>미검토로 되돌리기</button> : null}
               </div>
               <RelationPanel hr={hr} L={L} selectedId={sel.studentId} key={sel.studentId} locked={locked}
+                practice={practice}
                 rememberRemoval={(relation) => {
                   setRemoved({ pkg, at: Date.now(), relation });
                   return relation.relationId;

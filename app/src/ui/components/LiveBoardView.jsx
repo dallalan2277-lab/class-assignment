@@ -158,7 +158,7 @@ function RelationTable({ board, query, fresh }) {
   if (!list.length) return <p class="live-empty">찾는 학생이 들어 있는 관계가 없습니다.</p>;
   return (
     <div class="table-wrap">
-      <table class="table" data-testid="live-relations">
+      <table class="table live-relations" data-testid="live-relations">
         <caption class="sr-only">관계와 지금 지켜지는지</caption>
         <thead><tr><th scope="col">종류</th><th scope="col">학생(기존 반·번호 → 지금 반)</th><th scope="col">지금 상태</th></tr></thead>
         <tbody>
@@ -188,9 +188,9 @@ function RelationTable({ board, query, fresh }) {
  * @param {Map<string,string>} [p.fresh]  방금 반이 바뀐 학생: 열쇠 → 바뀌기 전 반
  * @param {string|number|null} [p.freshAt]  방금 바뀐 시각
  */
-export function LiveBoardView({ board, fresh = new Map(), freshAt = null }) {
+export function LiveBoardView({ board, fresh = new Map(), freshAt = null, practice = false }) {
   const searchId = useId('live-q');
-  const [tab, setTab] = useState(board.hasBase ? 'moved' : 'new');
+  const [tab, setTab] = useState(practice ? 'rel' : board.hasBase ? 'moved' : 'new');
   const [query, setQuery] = useState('');
   const rows = byNewClass(board);
   const moved = movedOf(board);
@@ -200,7 +200,7 @@ export function LiveBoardView({ board, fresh = new Map(), freshAt = null }) {
   const tabs = [
     ...(board.hasBase ? [['moved', `바뀐 학생 ${moved.length}명`]] : []),
     ['new', '새 반별'], ['old', '기존 반별'],
-    ...(board.relations.length ? [['rel', `관계 ${board.relations.length}건${broken ? ` · 어긋남 ${broken}` : ''}`]] : []),
+    ...(board.relations.length ? [['rel', practice ? '관계' : `관계 ${board.relations.length}건${broken ? ` · 어긋남 ${broken}` : ''}`]] : []),
   ];
   const cur = tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
   const freshList = board.students.filter((s) => fresh.has(s.key));
@@ -211,7 +211,7 @@ export function LiveBoardView({ board, fresh = new Map(), freshAt = null }) {
       <p class="live-summary live-num">
         전체 <strong><RollingNumber value={board.students.length} />명</strong>
         {board.hasBase ? <> · 기초 배정에서 반이 바뀐 학생 <strong data-testid="live-moved-count"><RollingNumber value={moved.length} />명</strong></> : null}
-        {board.relations.length ? <> · 관계 {board.relations.length}건 가운데 어긋난 것 <strong><RollingNumber value={broken} />건</strong></> : null}
+        {board.relations.length ? <> · 관계 {board.relations.length}건{practice ? ' · 어긋남 ' : ' 가운데 어긋난 것 '}<strong><RollingNumber value={broken} />건</strong></> : null}
       </p>
       {freshList.length ? (
         <p class="live-fresh-note" role="status" aria-live="polite" data-testid="live-fresh-note">
@@ -219,7 +219,12 @@ export function LiveBoardView({ board, fresh = new Map(), freshAt = null }) {
           {freshList.map((s) => <span key={s.key}>{s.name} {fresh.get(s.key)} → {s.now}</span>)}
         </p>
       ) : null}
-      <ClassCounts rows={rows} board={board} graded={graded} />
+      {practice ? (
+        <details>
+          <summary>반별 인원과 등급 분포</summary>
+          <ClassCounts rows={rows} board={board} graded={graded} />
+        </details>
+      ) : <ClassCounts rows={rows} board={board} graded={graded} />}
       <div class="stack">
         <div class="row live-tools">
           <SlidingTabs aria-label="현황판 보기 방식" value={cur} onChange={setTab}
