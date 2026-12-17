@@ -28,7 +28,7 @@ function RelMark({ rels }) {
   if (!rels?.length) return null;
   const broken = rels.filter((r) => !r.ok).length;
   const title = rels.map((r) => `${r.label}: ${r.members.map((m) => m.name).join(' · ')}${r.ok ? '' : ' (지금 어긋남)'}`).join('\n');
-  return <span class={`badge ${broken ? 'badge--warn' : ''}`} title={title}>관계 {rels.length}{broken ? ` · 어긋남 ${broken}` : ''}</span>;
+  return <span class={`badge ${broken ? 'badge--warn' : ''}`} title={title}>관계 {rels.length}건{broken ? ` · 어긋남 ${broken}건` : ''}</span>;
 }
 
 function ClassCounts({ rows, board, graded }) {
@@ -121,7 +121,7 @@ function NewClassGrid({ rows, board, query, fresh, rels, graded }) {
                   {graded ? <Grade s={s} /> : null}
                   {board.unit && s.score !== null ? <span class="live-seat live-num">{scoreWord(board.unit)} {scoreText(s, board.unit)}</span> : null}
                   <RelMark rels={rels.get(s.key)} />
-                  {s.moved ? <span class="live-from">기초 {s.base}</span> : null}
+                  {s.moved ? <span class="live-from">기초 {s.base}에서 옮김</span> : null}
                   <FreshBadge on={fresh.has(s.key)} />
                 </li>
               ))}
