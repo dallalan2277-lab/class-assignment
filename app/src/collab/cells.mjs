@@ -22,6 +22,40 @@ export const FIELD_KEYS = Object.freeze(FIELDS.map((f) => f.key));
 export const META_KEYS = Object.freeze(['updatedBy', 'updatedAt', 'updatedField']);
 export const fieldOf = (key) => FIELDS.find((f) => f.key === key) ?? null;
 
+/**
+ * 기초 반(기초 배정안의 반). 표 8칸과 따로 둔다: 담임은 못 고치고(보안 규칙), 담당자가 가져오기로만 넣는다.
+ * 선택 필드라 운영 저장소의 예전 학생 문서에는 없다(없음 = null).
+ */
+export const BASE_FIELD = Object.freeze({ key: 'baseClass', label: '기초 반', kind: 'int', min: 1, max: LIMITS.classMax, hint: '1~30 사이 숫자' });
+
+// ── 관계(rooms/main/relations/{id}) — 보안 규칙의 모양 검사와 같게 맞춘다 ──
+export const RELATION_TYPES = Object.freeze(['must_separate', 'must_together', 'prefer_separate', 'prefer_together', 'fixed']);
+export const RELATION_LABELS = Object.freeze({
+  must_separate: '꼭 다른 반', must_together: '꼭 같은 반', prefer_separate: '되도록 다른 반', prefer_together: '되도록 같은 반', fixed: '새 반 고정',
+});
+export const RELATION_LIMITS = Object.freeze({ mustMin: 2, mustMax: 6, noteMax: 200 });
+
+/**
+ * 관계 한 건의 모양 검사(저장 전 화면 방어용, 보안 규칙과 같은 기준). 문제가 없으면 null, 있으면 쉬운 문장.
+ * @param {{type, members, classNo?, note?}} rel
+ */
+export function relationProblem(rel) {
+  if (!rel || !RELATION_TYPES.includes(rel.type)) return '관계 종류를 골라 주세요.';
+  const m = rel.members;
+  if (!Array.isArray(m) || m.some((x) => typeof x !== 'string' || x.length < 1 || x.length > 128)) return '학생을 다시 골라 주세요.';
+  if (new Set(m).size !== m.length) return '같은 학생을 두 번 고를 수 없습니다.';
+  const note = rel.note ?? '';
+  if (typeof note !== 'string' || note.length > RELATION_LIMITS.noteMax) return `메모는 ${RELATION_LIMITS.noteMax}자 이하로 적어 주세요.`;
+  if (rel.type === 'fixed') {
+    if (m.length !== 1) return '새 반 고정은 학생 한 명에게만 정합니다.';
+    if (!Number.isInteger(rel.classNo) || rel.classNo < 1 || rel.classNo > LIMITS.classMax) return '고정할 새 반 번호(1~30)를 골라 주세요.';
+    return null;
+  }
+  if (rel.classNo != null) return '새 반 번호는 새 반 고정에만 적습니다.';
+  if (rel.type.startsWith('prefer_')) return m.length === 2 ? null : '‘되도록’ 관계는 학생 두 명 사이에만 정합니다.';
+  return m.length >= RELATION_LIMITS.mustMin && m.length <= RELATION_LIMITS.mustMax ? null : '‘꼭’ 관계는 학생 2~6명 사이에 정합니다.';
+}
+
 export const GENDERS = Object.freeze(['남', '여', '']);
 export const GRADE_VALUES = Object.freeze([3, 2, 1, 0, -1, -2, -3]);
 
@@ -103,6 +137,8 @@ export function isValidStudent(s) {
     if (f.kind === 'gender' && !GENDERS.includes(v)) return false;
     if (f.kind === 'grade' && !(v === null || (Number.isInteger(v) && v >= -3 && v <= 3))) return false;
   }
+  const b = s[BASE_FIELD.key];
+  if (!(b === undefined || b === null || (Number.isInteger(b) && b >= BASE_FIELD.min && b <= BASE_FIELD.max))) return false;
   return true;
 }
 
@@ -142,4 +178,45 @@ export function demoStudents(seed = 20261216) {
     name: `${s.name}(가상)`,
     gender: s.gender === 'M' ? '남' : s.gender === 'F' ? '여' : '',
   }));
+}
+
+/**
+ * 보정 연습용 가상 표: demoStudents 136명 + 가상 기초 반(새 반 = 기초 반으로 시작) + 가상 관계 몇 건.
+ * - 기초 반: 남·여를 따로 이전 반·번호 순으로 돌려 나눈 가상 배정(5반, 28·27·27·27·27명, 남녀 고르게).
+ * - 관계: 일부러 기초 반과 어긋나게 두어 '새 반 보기'에서 고칠 문제가 보이게 한다
+ *   (꼭 다른 반 1건이 같은 반, 꼭 같은 반 1건이 갈라짐, 되도록 다른 반 1건이 같은 반, 지켜진 꼭 같은 반 1건, 새 반 고정 1건).
+ * 등급은 비워 둔다(담임이 입력하는 연습). 관계 members 는 students 배열의 자리 번호(memberIdx)로 준다 — 문서 id 는 저장할 때 정해진다.
+ * @returns {{ students: object[], relations: {type, memberIdx:number[], classNo?, note}[], classCount:number }}
+ */
+export function demoSheet(seed = 20261216) {
+  const students = demoStudents(seed);
+  const k = new Set(students.map((s) => s.prevClass)).size;
+  const order = students.map((s, i) => i).sort((a, b) => compareStudents(students[a], students[b]));
+  let turn = 0;
+  for (const g of ['남', '여']) {
+    for (const i of order) {
+      if (students[i].gender !== g) continue;
+      students[i].baseClass = (turn % k) + 1;
+      students[i].newClass = students[i].baseClass;
+      turn += 1;
+    }
+  }
+  for (const s of students) if (s.baseClass === undefined) { s.baseClass = (turn % k) + 1; s.newClass = s.baseClass; turn += 1; }
+  const idx = students.map((_, i) => i);
+  const find = (pred, skip = []) => {
+    for (const a of idx) for (const b of idx) if (a < b && !skip.includes(a) && !skip.includes(b) && pred(students[a], students[b])) return [a, b];
+    return null;
+  };
+  const used = [];
+  const pick = (pred) => { const p = find(pred, used); if (p) used.push(...p); return p; };
+  const note = '연습용 예시(가상)';
+  const relations = [];
+  const add = (type, memberIdx, extra = {}) => { if (memberIdx) relations.push({ type, memberIdx, note, ...extra }); };
+  add('must_separate', pick((a, b) => a.baseClass === b.baseClass && a.prevClass !== b.prevClass && a.number > 3 && b.number > 3));
+  add('must_together', pick((a, b) => a.baseClass !== b.baseClass && a.gender === b.gender && a.prevClass === b.prevClass && a.number > 5));
+  add('must_together', pick((a, b) => a.baseClass === b.baseClass && a.prevClass !== b.prevClass && a.number > 8));
+  add('prefer_separate', pick((a, b) => a.baseClass === b.baseClass && a.prevClass === b.prevClass && a.number > 10));
+  const fixed = idx.find((i) => !used.includes(i) && students[i].number === 15);
+  if (fixed !== undefined) { used.push(fixed); add('fixed', [fixed], { classNo: students[fixed].baseClass }); }
+  return { students, relations, classCount: k };
 }

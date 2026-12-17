@@ -7,15 +7,34 @@ import {
   getAuth, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithCredential, signOut as fbSignOut, onAuthStateChanged,
 } from 'firebase/auth';
 import {
-  getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocFromServer, getDocs, setDoc, updateDoc, deleteDoc,
-  onSnapshot, serverTimestamp, writeBatch,
+  getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocFromServer, getDocs, getDocsFromServer, setDoc, updateDoc, deleteDoc,
+  onSnapshot, serverTimestamp, writeBatch, query, where, runTransaction,
 } from 'firebase/firestore';
 import { ROOM_ID, EMULATOR, isEmulatorMode, emulatorLoginEmail, activeFirebaseConfig } from './config.mjs';
-import { FIELD_KEYS, emptyStudent, demoStudents } from './cells.mjs';
+import { FIELD_KEYS, LIMITS, BASE_FIELD, emptyStudent, demoSheet, relationProblem } from './cells.mjs';
+
+const BATCH_MAX = 400; // writeBatch 는 한 번에 500건까지 — 여유를 둔다
+const chunks = (list, n = BATCH_MAX) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
+const okClass = (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= LIMITS.classMax);
+/** 화면에 그대로 보여 줄 쉬운 문장을 가진 오류(friendlyError 가 문장을 그대로 돌려준다). */
+const friendly = (message, cause, extra = {}) => Object.assign(new Error(message), { code: 'friendly', friendly: true, cause, ...extra });
+const MUST_TYPES = ['must_separate', 'must_together'];
+
+/** 관계 문서 모양(보안 규칙과 같은 필드만). createdBy·createdAt 은 쓰는 쪽에서 붙인다. */
+function relationData(rel) {
+  const problem = relationProblem(rel);
+  if (problem) throw Object.assign(new Error(problem), { code: 'invalid-relation' });
+  return {
+    type: rel.type, members: rel.members.slice(), note: String(rel.note ?? ''),
+    ...(rel.type === 'fixed' ? { classNo: rel.classNo } : {}),
+  };
+}
 
 /** 오류를 쉬운 말로. */
 export function friendlyError(e) {
   const code = e?.code ?? '';
+  if (e?.friendly) return String(e.message);
+  if (code === 'invalid-relation') return String(e.message); // relationProblem 의 쉬운 문장
   if (code.endsWith('permission-denied')) return '권한이 없습니다. 담당 선생님께 초대를 확인해 주세요.';
   if (code.endsWith('not-found')) return '이 학생 행은 다른 선생님이 지웠습니다. 방금 고친 내용은 저장되지 않았습니다.';
   if (code.endsWith('unavailable')) return '저장소에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.';
@@ -46,6 +65,9 @@ export function connectBackend(loc = globalThis.location) {
   const roomRef = doc(db, 'rooms', ROOM_ID);
   const membersCol = collection(db, 'rooms', ROOM_ID, 'members');
   const studentsCol = collection(db, 'rooms', ROOM_ID, 'students');
+  const relationsCol = collection(db, 'rooms', ROOM_ID, 'relations');
+  /** 마지막으로 받은 학생 사본(subscribeStudents) — 바뀐 학생만 쓰거나, 그사이 등급이 들어온 학생을 건너뛸 때 쓴다. */
+  let lastStudents = null;
   const myEmail = () => String(auth.currentUser?.email ?? '').toLowerCase();
 
   // ── 저장 상태: 서버가 확인(updateDoc 등의 Promise 가 풀림)해야 "저장됨" ──
@@ -60,6 +82,67 @@ export function connectBackend(loc = globalThis.location) {
   async function track(promise) {
     status.pending += 1; status.lastError = null; emit();
     try { return await promise; } catch (e) { status.lastError = friendlyError(e); throw e; } finally { status.pending -= 1; emit(); }
+  }
+
+  // ── 여러 건 쓰기 도우미 ──
+  // 한 batch 는 전부 되거나 전부 안 된다. 400건이 넘어 나눠 보낼 때만 "앞부분만 된" 상태가 생길 수 있어서,
+  // 그때는 어디까지 됐는지 알리거나(다시 하면 이어서 되는 일) 넣던 것을 되돌린다(새로 만드는 일).
+  /** 나눠 쓰기. write(part) 는 commit Promise. 중간에 실패하면 done/total 을 붙인 쉬운 오류. */
+  async function inParts(items, write, what, size = BATCH_MAX) {
+    let done = 0;
+    for (const part of chunks(items, size)) {
+      try { await track(write(part)); } catch (e) {
+        if (!done) throw e;
+        throw friendly(`${what} ${items.length}건 가운데 ${done}건까지만 저장됐습니다. 인터넷 연결을 확인하고 같은 일을 한 번 더 해 주세요(이미 된 것은 건너뜁니다).`, e, { done, total: items.length });
+      }
+      done += part.length;
+    }
+    return done;
+  }
+  /** 문서 지우기(여러 번 해도 결과가 같다). */
+  function removeRefs(refs, what = '지우기') {
+    return inParts(refs, (part) => { const b = writeBatch(db); for (const ref of part) b.delete(ref); return b.commit(); }, what);
+  }
+  /** 새 문서 만들기 [[ref, data]]. 400건 이하는 한 번에(전부 아니면 전무). 나눠 보내다 실패하면 넣던 것을 되돌린다. */
+  async function createAll(writes, what) {
+    const made = [];
+    try {
+      for (const part of chunks(writes)) {
+        const b = writeBatch(db);
+        for (const [ref, data] of part) b.set(ref, data);
+        await track(b.commit());
+        made.push(...part.map(([ref]) => ref));
+      }
+    } catch (e) {
+      if (!made.length) throw e;
+      const undone = await removeRefs(made).then(() => true, () => false);
+      throw friendly(undone
+        ? `${what} 중간에 멈춰서, 넣던 것을 모두 되돌렸습니다. 인터넷 연결을 확인하고 다시 해 주세요.`
+        : `${what} 중간에 멈췄고, 먼저 들어간 ${made.length}건이 표에 남아 있을 수 있습니다. 인터넷 연결을 확인한 뒤 남은 줄을 지우고 다시 해 주세요.`, e, { done: undone ? 0 : made.length, total: writes.length });
+    }
+    return writes.length;
+  }
+  const stampCreate = () => ({ updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'create' });
+  /** 서버가 한 번 답하기 전의 사본(메모리에 남은 값)은 넘기지 않는 구독. */
+  function serverFirst(target, onNext, onError) {
+    let serverSeen = false;
+    return onSnapshot(target, { includeMetadataChanges: true }, (snap) => {
+      if (!snap.metadata.fromCache) serverSeen = true;
+      if (serverSeen) onNext(snap);
+    }, (e) => onError?.(e));
+  }
+  /** 학생 하나를 지울 때 그 학생이 든 관계를 정리하는 쓰기 묶음(관계마다 한 묶음 = 지우기 + 필요하면 다시 만들기). */
+  function relationCleanup(studentId, docs) {
+    return docs.map((d) => (b) => {
+      b.delete(d.ref);
+      const r = d.data();
+      const rest = Array.isArray(r.members) ? r.members.filter((m) => m !== studentId) : [];
+      // '꼭' 관계에 두 명 이상 남으면 남은 학생끼리의 조건은 그대로 지킨다(관계는 수정이 없어 새로 만든다).
+      if (!MUST_TYPES.includes(r.type) || rest.length < 2) return;
+      let data;
+      try { data = relationData({ type: r.type, members: rest, note: r.note }); } catch { return; }
+      b.set(doc(relationsCol), { ...data, createdBy: myEmail(), createdAt: serverTimestamp() });
+    });
   }
 
   const backend = {
@@ -106,6 +189,43 @@ export function connectBackend(loc = globalThis.location) {
     createRoom(title) {
       return track(setDoc(roomRef, { title: String(title).slice(0, 100), owner: myEmail(), createdAt: serverTimestamp() }));
     },
+    /** 방 문서 실시간 구독(제목·담당자·편성 설정). cb(room|null) */
+    subscribeRoom(cb, onError) {
+      return serverFirst(roomRef, (snap) => cb(snap.exists() ? snap.data({ serverTimestamps: 'estimate' }) : null), onError);
+    },
+    /** 편성 설정 저장(담당자만 — 보안 규칙이 모양을 검사한다). */
+    updateSettings(settings) {
+      const s = settings ?? {};
+      const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
+      const repair = s.repair ? pick(s.repair, ['sizeTolerance', 'genderTolerance', 'limitAcademic', 'softMoveBudget', 'resolvePreferred', 'relieveBurden']) : null;
+      const clean = { ...pick(s, ['classCount', 'mode', 'scoreKind']), ...(repair ? { repair } : {}) };
+      return track(updateDoc(roomRef, { settings: clean }));
+    },
+
+    // ── 관계(꼭/되도록 같은 반·다른 반, 새 반 고정) ──
+    /** 실시간 구독. cb(relations:[{ id, type, members, classNo?, note, createdBy, createdAt }]) */
+    subscribeRelations(cb, onError) {
+      return serverFirst(relationsCol, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))), onError);
+    },
+    /** 관계 하나 만들기(구성원 누구나). @returns {Promise<string>} 새 관계 id */
+    addRelation(rel) {
+      let data;
+      try { data = relationData(rel); } catch (e) { return Promise.reject(e); }
+      const ref = doc(relationsCol);
+      return track(setDoc(ref, { ...data, createdBy: myEmail(), createdAt: serverTimestamp() })).then(() => ref.id);
+    },
+    /** 관계 지우기(만든 사람 또는 담당자). */
+    deleteRelation(id) { return track(deleteDoc(doc(relationsCol, String(id)))); },
+    /** 관계 바꾸기 = 한 batch 로 지우고 새로 만들기(관계는 수정하지 않는다). @returns {Promise<string>} 새 관계 id */
+    replaceRelation(id, rel) {
+      let data;
+      try { data = relationData(rel); } catch (e) { return Promise.reject(e); }
+      const batch = writeBatch(db);
+      const ref = doc(relationsCol);
+      batch.delete(doc(relationsCol, String(id)));
+      batch.set(ref, { ...data, createdBy: myEmail(), createdAt: serverTimestamp() });
+      return track(batch.commit()).then(() => ref.id);
+    },
 
     // ── 구성원(담임 허용 명단) ──
     subscribeMembers(cb, onError) {
@@ -127,10 +247,9 @@ export function connectBackend(loc = globalThis.location) {
         if (!snap.metadata.fromCache) { status.everServer = true; serverSeen = true; }
         emit();
         if (!serverSeen) return;
-        cb({
-          students: snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }), _local: d.metadata.hasPendingWrites })),
-          fromCache: snap.metadata.fromCache,
-        });
+        const students = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }), _local: d.metadata.hasPendingWrites }));
+        lastStudents = new Map(students.map((s) => [s.id, s]));
+        cb({ students, fromCache: snap.metadata.fromCache });
       }, (e) => onError?.(e));
     },
     /** 칸 하나 저장: 그 필드 하나 + updatedBy·updatedAt(서버 시각)·updatedField 만 updateDoc. */
@@ -144,24 +263,150 @@ export function connectBackend(loc = globalThis.location) {
       const ref = doc(studentsCol);
       return track(setDoc(ref, { ...emptyStudent(), ...cells, updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'create' })).then(() => ref.id);
     },
-    deleteStudent(studentId) { return track(deleteDoc(doc(studentsCol, studentId))); },
-    /** 연습용 가상 명단 채우기(합성 자료 136명). writeBatch 는 한 번에 500건까지라 나눠 보낸다. */
-    async fillDemo() {
-      const list = demoStudents();
-      for (let i = 0; i < list.length; i += 400) {
+    /**
+     * 학생 행 지우기(담당자). 그 학생이 든 관계도 함께 정리한다(보통 한 batch).
+     * - 지울 관계는 서버에서 읽는다(끊긴 동안의 사본으로 정하지 않는다). 읽지 못하면 아무것도 지우지 않는다.
+     * - '꼭 같은 반·꼭 다른 반'에 두 명 이상 남으면 남은 학생끼리의 관계로 다시 만든다.
+     * - 지우는 사이 다른 선생님이 이 학생에게 건 관계는 지운 뒤 한 번 더 찾아 정리한다.
+     */
+    async deleteStudent(studentId) {
+      const q = query(relationsCol, where('members', 'array-contains', studentId));
+      const rels = await track(getDocsFromServer(q)); // 못 읽으면 저장 상태 줄에 이유가 뜬다
+      const units = [...relationCleanup(studentId, rels.docs), (b) => b.delete(doc(studentsCol, studentId))]; // 학생은 맨 끝 묶음에서
+      await inParts(units, (part) => { const b = writeBatch(db); for (const u of part) u(b); return b.commit(); }, '학생 지우기', BATCH_MAX / 2);
+      try {
+        const late = await getDocsFromServer(q);
+        if (late.size) await inParts(relationCleanup(studentId, late.docs), (part) => { const b = writeBatch(db); for (const u of part) u(b); return b.commit(); }, '관계 정리', BATCH_MAX / 2);
+      } catch { /* 학생은 이미 지워졌다. 남은 관계는 계산에서 건너뛰고 화면이 알려 준다 */ }
+    },
+    /**
+     * 새 반 칸 한꺼번에 쓰기(자동 편성 결과 반영 등). { [studentId]: classNo|null }.
+     * 마지막으로 받은 표와 값이 같은 학생은 건너뛰고, 문서마다 newClass 한 칸만 쓴다(batch 400건씩).
+     * @returns {Promise<number>} 실제로 쓴 학생 수
+     */
+    async applyNewClasses(map) {
+      // 표를 받은 뒤라면: 그사이 지워진 학생은 빼고(없는 문서를 고치면 묶음 전체가 실패한다), 값이 같은 학생도 뺀다.
+      const entries = Object.entries(map ?? {}).filter(([id, v]) => okClass(v)
+        && !(lastStudents && !lastStudents.has(id))
+        && !(lastStudents?.has(id) && lastStudents.get(id).newClass === v));
+      await inParts(entries, (part) => {
         const batch = writeBatch(db);
-        for (const s of list.slice(i, i + 400)) batch.set(doc(studentsCol), { ...s, updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'create' });
+        for (const [id, v] of part) batch.update(doc(studentsCol, id), { newClass: v, updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'newClass' });
+        return batch.commit();
+      }, '새 반 반영');
+      return entries.length;
+    },
+    /**
+     * 등급을 안 본(빈칸) 학생을 '0 일반'으로. 서버에서 다시 읽어 그사이 다른 선생님이 등급을 넣은 학생은 건너뛴다(트랜잭션).
+     * @returns {Promise<number>} 0으로 바꾼 학생 수
+     */
+    async markGradeZero(studentIds) {
+      let changed = 0;
+      const ids = [...new Set(studentIds ?? [])];
+      let seen = 0;
+      for (const part of chunks(ids)) {
+        const tracked = track(runTransaction(db, async (tx) => {
+          const refs = part.map((id) => doc(studentsCol, id));
+          const snaps = [];
+          for (const ref of refs) snaps.push(await tx.get(ref));
+          let n = 0;
+          snaps.forEach((snap, i) => {
+            if (!snap.exists() || snap.data().grade !== null) return;
+            tx.update(refs[i], { grade: 0, updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'grade' });
+            n += 1;
+          });
+          return n;
+        }));
+        try { changed += await tracked; } catch (e) {
+          if (!seen) throw e;
+          throw friendly(`등급 확인 ${ids.length}명 가운데 ${seen}명까지만 처리됐습니다. 인터넷 연결을 확인하고 한 번 더 눌러 주세요(이미 된 학생은 건너뜁니다).`, e, { done: seen, total: ids.length });
+        }
+        seen += part.length;
+      }
+      return changed;
+    },
+    /**
+     * 명단 가져오기(담당자). rows = [{ prevClass, number, name, gender, score?, baseClass?, newClass? }] (importSheet.parseForSheet 결과 줄).
+     * replace=true 면 지금 있는 학생·관계를 새 명단으로 바꾼다. 기초 반이 있으면 새 반도 기초 반으로 시작한다.
+     * 원래 자료를 잃지 않는 순서로 한다:
+     *  - 가져올 줄을 먼저 다 만들고(여기서 틀리면 아무것도 안 건드림), 지울 대상은 서버에서 읽는다(못 읽으면 시작 안 함).
+     *  - 지우기 + 만들기가 400건 이하면 한 batch(전부 아니면 전무).
+     *  - 더 크면 새 명단을 먼저 다 넣은 뒤에야 이전 자료를 지운다. 넣다가 실패하면 넣던 것을 되돌린다.
+     * @returns {Promise<number>} 만든 학생 수
+     */
+    async importStudents(rows, { replace = false } = {}) {
+      const list = (rows ?? []).map((r) => {
+        const baseClass = okClass(r.baseClass ?? null) ? (r.baseClass ?? null) : null;
+        const newClass = okClass(r.newClass ?? null) && r.newClass != null ? r.newClass : baseClass;
+        return {
+          ...emptyStudent(),
+          prevClass: r.prevClass ?? null, number: r.number ?? null, name: String(r.name ?? ''), gender: r.gender ?? '',
+          score: typeof r.score === 'number' ? r.score : null,
+          ...(baseClass != null ? { [BASE_FIELD.key]: baseClass } : {}),
+          newClass,
+        };
+      });
+      const fresh = list.map((s) => [doc(studentsCol), { ...s, ...stampCreate() }]);
+      if (!replace) { await createAll(fresh, '명단 가져오기'); return list.length; }
+
+      const [snap, rels] = await track(Promise.all([getDocsFromServer(studentsCol), getDocsFromServer(relationsCol)]));
+      const old = [...rels.docs, ...snap.docs].map((d) => d.ref);
+      if (old.length + fresh.length <= BATCH_MAX) {
+        if (!old.length && !fresh.length) return 0;
+        const batch = writeBatch(db);
+        for (const ref of old) batch.delete(ref);
+        for (const [ref, data] of fresh) batch.set(ref, data);
         await track(batch.commit());
+        return list.length;
+      }
+      await createAll(fresh, '명단 가져오기'); // 실패하면 여기서 끝 — 이전 명단은 그대로
+      try { await removeRefs(old); } catch {
+        try { await removeRefs(old); } catch (e) {
+          throw friendly('새 명단은 모두 저장했지만 이전 명단 일부를 지우지 못해, 지금 표에 이전 학생이 섞여 있습니다. 인터넷 연결을 확인한 뒤 \'모두 지우기\'를 누르고 명단을 다시 가져와 주세요.', e, { leftover: true });
+        }
       }
       return list.length;
     },
-    async clearAll() {
-      const snap = await getDocs(studentsCol);
-      for (let i = 0; i < snap.docs.length; i += 400) {
+    /**
+     * 기초 배정 반영(담당자): 이미 있는 학생에 기초 반·새 반(·성적)을 넣는다. updatedField 'import'.
+     * @param {{ id, baseClass, newClass, score? }[]} updates
+     */
+    async applyBaseRows(updates) {
+      const list = (updates ?? []).filter((u) => u && typeof u.id === 'string' && !(lastStudents && !lastStudents.has(u.id)));
+      await inParts(list, (part) => {
         const batch = writeBatch(db);
-        for (const d of snap.docs.slice(i, i + 400)) batch.delete(d.ref);
-        await track(batch.commit());
-      }
+        for (const u of part) {
+          batch.update(doc(studentsCol, u.id), {
+            [BASE_FIELD.key]: u.baseClass ?? null, newClass: u.newClass ?? null,
+            ...(u.score !== undefined ? { score: u.score } : {}),
+            updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'import',
+          });
+        }
+        return batch.commit();
+      }, '기초 배정 반영');
+      return list.length;
+    },
+    /**
+     * 연습용 가상 명단 채우기(합성 자료 136명 + 가상 기초 반 + 가상 관계 몇 건 — 보정 연습용, cells.demoSheet).
+     * 학생과 관계를 한 batch 로 넣는다(전부 아니면 전무).
+     */
+    async fillDemo() {
+      const { students: list, relations } = demoSheet();
+      const refs = list.map(() => doc(studentsCol));
+      const writes = [
+        ...list.map((s, i) => [refs[i], { ...s, ...stampCreate() }]),
+        ...relations.map((r) => [doc(relationsCol), {
+          ...relationData({ type: r.type, members: r.memberIdx.map((i) => refs[i].id), classNo: r.classNo, note: r.note }),
+          createdBy: myEmail(), createdAt: serverTimestamp(),
+        }]),
+      ];
+      await createAll(writes, '연습용 명단 채우기');
+      return list.length;
+    },
+    /** 모두 지우기(담당자): 학생과 관계. 지울 대상은 서버에서 읽는다(못 읽으면 아무것도 안 지움). @returns {Promise<number>} 지운 학생 수 */
+    async clearAll() {
+      const [snap, rels] = await track(Promise.all([getDocsFromServer(studentsCol), getDocsFromServer(relationsCol)]));
+      await removeRefs([...rels.docs, ...snap.docs].map((d) => d.ref), '모두 지우기');
       return snap.size;
     },
 
@@ -181,6 +426,9 @@ export function connectBackend(loc = globalThis.location) {
         updateStudent: await run(() => updateDoc(doc(studentsCol, studentId), { note: '외부인', updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'note' })),
         listMembers: await run(() => getDocs(membersCol)),
         addSelf: await run(() => setDoc(doc(membersCol, myEmail() || 'nobody@example.com'), { name: '외부인', addedAt: serverTimestamp() })),
+        listRelations: await run(() => getDocs(relationsCol)),
+        addRelation: await run(() => setDoc(doc(relationsCol), { type: 'must_separate', members: [studentId, `${studentId}-2`], note: '', createdBy: myEmail(), createdAt: serverTimestamp() })),
+        updateSettings: await run(() => updateDoc(roomRef, { settings: { classCount: 5, mode: 'full', scoreKind: 'score' } })),
       };
     };
   }

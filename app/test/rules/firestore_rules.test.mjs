@@ -188,6 +188,143 @@ test('그 밖의 경로는 담당자도 거부', async () => {
   await assertFails(hr().doc('rooms/main/secret/x').get());
 });
 
+// ── 반편성 기능(설계 03 2절): 기초 반·가져오기 반영·편성 설정·관계 ──
+const HOMEROOM2 = 'homeroom.c@example.com';
+const hr2 = () => as('u-c2', HOMEROOM2);
+const rel = (by, extra = {}) => ({ type: 'must_separate', members: ['s1', 's2'], note: '', createdBy: by, createdAt: TS(), ...extra });
+const SETTINGS = { classCount: 5, mode: 'repair', scoreKind: 'rank', repair: { sizeTolerance: 0, genderTolerance: 1, limitAcademic: true, softMoveBudget: null, resolvePreferred: true, relieveBurden: false } };
+
+test('기초 반: 담당자는 만들 때 넣을 수 있고, 기초 반 없는 예전 문서의 칸 수정은 그대로 된다', async () => {
+  await assertSucceeds(owner().doc(`rooms/main/members/${HOMEROOM2}`).set({ name: '3반 담임', addedAt: TS() }));
+  await assertSucceeds(owner().doc('rooms/main/students/b1').set(student(OWNER, { number: 11, baseClass: 2, newClass: 2 })));
+  await assertSucceeds(owner().doc('rooms/main/students/b2').set(student(OWNER, { number: 12, baseClass: null })));
+  await assertFails(owner().doc('rooms/main/students/b3').set(student(OWNER, { number: 13, baseClass: 31 })));
+  await assertFails(owner().doc('rooms/main/students/b3').set(student(OWNER, { number: 13, baseClass: 0 })));
+  await assertFails(owner().doc('rooms/main/students/b3').set(student(OWNER, { number: 13, baseClass: '2' })));
+  // 기초 반 필드가 아예 없는 예전 문서(s1)와 기초 반이 있는 문서(b1) 모두 담임 칸 수정 가능
+  const s1 = await owner().doc('rooms/main/students/s1').get();
+  assert.equal('baseClass' in s1.data(), false, 's1 은 기초 반 필드가 없는 예전 모양');
+  await assertSucceeds(hr().doc('rooms/main/students/s1').update(cell(HOMEROOM, 'grade', 1)));
+  await assertSucceeds(hr().doc('rooms/main/students/b1').update(cell(HOMEROOM, 'grade', -1)));
+  await assertSucceeds(hr().doc('rooms/main/students/b1').update(cell(HOMEROOM, 'newClass', 4)));
+});
+
+test('기초 반: 담임은 못 바꾸고(어떤 방법으로도), 가져오기 반영(import)도 못 한다', async () => {
+  const ref = hr().doc('rooms/main/students/b1');
+  await assertFails(ref.update(cell(HOMEROOM, 'baseClass', 3)));
+  await assertFails(ref.update({ ...cell(HOMEROOM, 'grade', 2), baseClass: 3 }));
+  await assertFails(ref.update({ baseClass: 3, updatedBy: HOMEROOM, updatedAt: TS(), updatedField: 'import' }));
+  await assertFails(ref.update({ baseClass: firebase.firestore.FieldValue.delete(), updatedBy: HOMEROOM, updatedAt: TS(), updatedField: 'grade' }));
+  await assertFails(hr().doc('rooms/main/students/s1').update({ ...cell(HOMEROOM, 'grade', 2), baseClass: 1 }), '예전 문서에 기초 반 끼워 넣기');
+  const snap = await owner().doc('rooms/main/students/b1').get();
+  assert.equal(snap.data().baseClass, 2);
+});
+
+test('가져오기 반영(import): 담당자는 기초 반·새 반·성적만 한 번에 바꿀 수 있다', async () => {
+  const db = owner();
+  const imp = (extra) => ({ updatedBy: OWNER, updatedAt: TS(), updatedField: 'import', ...extra });
+  await assertSucceeds(db.doc('rooms/main/students/b2').update(imp({ baseClass: 3, newClass: 3, score: 412 })));
+  await assertSucceeds(db.doc('rooms/main/students/s1').update(imp({ baseClass: 1, newClass: 1 })), '기초 반이 없던 예전 문서에도 넣을 수 있다');
+  await assertFails(db.doc('rooms/main/students/b2').update(imp({ baseClass: 3, name: '바꿈(가상)' })));
+  await assertFails(db.doc('rooms/main/students/b2').update(imp({ baseClass: 3, grade: 1 })));
+  await assertFails(db.doc('rooms/main/students/b2').update(imp({ note: '메모' })));
+  await assertFails(db.doc('rooms/main/students/b2').update(imp({ baseClass: 31 })));
+  await assertFails(db.doc('rooms/main/students/b2').update(imp({ baseClass: 2, extra: 1 })));
+  await assertFails(db.doc('rooms/main/students/b2').update({ baseClass: 2, updatedBy: HOMEROOM, updatedAt: TS(), updatedField: 'import' }), '남의 이메일');
+  const snap = await db.doc('rooms/main/students/b2').get();
+  assert.deepEqual([snap.data().baseClass, snap.data().newClass, snap.data().score], [3, 3, 412]);
+});
+
+test('편성 설정: 담당자만 모양에 맞게 바꾸고, 담임은 못 바꾸며, 방의 담당자·만든 시각은 여전히 못 바꾼다', async () => {
+  const db = owner();
+  await assertFails(hr().doc('rooms/main').update({ settings: SETTINGS }));
+  await assertFails(hr2().doc('rooms/main').update({ settings: { classCount: 5, mode: 'full', scoreKind: 'score' } }));
+  await assertSucceeds(db.doc('rooms/main').update({ settings: SETTINGS }));
+  await assertSucceeds(db.doc('rooms/main').update({ settings: { classCount: 6, mode: 'full', scoreKind: 'score' } }));
+  await assertSucceeds(db.doc('rooms/main').update({ title: '1학년 반편성(가상)', settings: { classCount: 5, mode: 'repair', scoreKind: 'rank', repair: { softMoveBudget: 4 } } }));
+  for (const bad of [
+    { classCount: 1, mode: 'full', scoreKind: 'score' },
+    { classCount: 21, mode: 'full', scoreKind: 'score' },
+    { classCount: 5.5, mode: 'full', scoreKind: 'score' },
+    { classCount: 5, mode: 'mix', scoreKind: 'score' },
+    { classCount: 5, mode: 'full', scoreKind: 'grade' },
+    { classCount: 5, mode: 'full' },
+    { classCount: 5, mode: 'full', scoreKind: 'score', extra: 1 },
+    { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { sizeTolerance: 3 } },
+    { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { softMoveBudget: 51 } },
+    { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { limitAcademic: 'yes' } },
+    { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { other: true } },
+    'repair',
+  ]) await assertFails(db.doc('rooms/main').update({ settings: bad }), JSON.stringify(bad));
+  await assertFails(db.doc('rooms/main').update({ settings: SETTINGS, owner: STRANGER }));
+  await assertFails(db.doc('rooms/main').update({ settings: SETTINGS, createdAt: TS() }));
+  await assertFails(db.doc('rooms/main').update({ settings: SETTINGS, extra: 1 }));
+  const room = (await db.doc('rooms/main').get()).data();
+  assert.equal(room.owner, OWNER);
+  assert.equal(room.settings.classCount, 5);
+});
+
+test('관계: 구성원은 모양에 맞게 내 이름으로만 만들고, 수정은 아무도 못 한다', async () => {
+  const col = hr().collection('rooms/main/relations');
+  await assertSucceeds(hr().doc('rooms/main/relations/r1').set(rel(HOMEROOM)));
+  await assertSucceeds(hr2().doc('rooms/main/relations/r2').set(rel(HOMEROOM2, { type: 'prefer_together', members: ['s1', 'b1'], note: '가'.repeat(200) })));
+  await assertSucceeds(hr().doc('rooms/main/relations/r3').set(rel(HOMEROOM, { type: 'must_together', members: ['s1', 's2', 'b1', 'b2', 'x5', 'x6'] })));
+  await assertSucceeds(hr().doc('rooms/main/relations/r4').set(rel(HOMEROOM, { type: 'fixed', members: ['b1'], classNo: 3 })));
+  await assertSucceeds(owner().doc('rooms/main/relations/r5').set(rel(OWNER, { type: 'prefer_separate' })));
+  // 위조·모양 위반
+  await assertFails(col.add(rel(HOMEROOM2)), 'createdBy 위조');
+  await assertFails(col.add(rel(HOMEROOM, { createdAt: new Date(0) })), '서버 시각 아님');
+  await assertFails(col.add({ type: 'must_separate', members: ['s1', 's2'], note: '', createdBy: HOMEROOM }), 'createdAt 없음');
+  for (const bad of [
+    { type: 'friend' },
+    { members: ['s1'] },
+    { members: ['s1', 's1'] },
+    { members: ['s1', 's2', 'b1', 'b2', 'x5', 'x6', 'x7'] },
+    { members: [] },
+    { members: 's1,s2' },
+    { members: ['s1', 7] },
+    { members: ['s1', ''] },
+    { type: 'prefer_separate', members: ['s1', 's2', 'b1'] },
+    { type: 'prefer_together', members: ['s1'] },
+    { type: 'fixed', members: ['b1'] },
+    { type: 'fixed', members: ['b1'], classNo: 31 },
+    { type: 'fixed', members: ['b1'], classNo: '3' },
+    { type: 'fixed', members: ['b1', 's1'], classNo: 3 },
+    { classNo: 2 },
+    { note: '가'.repeat(201) },
+    { note: null },
+    { reason: '사유' },
+  ]) await assertFails(col.add(rel(HOMEROOM, bad)), JSON.stringify(bad));
+  // 수정 없음(만든 사람·담당자 모두)
+  await assertFails(hr().doc('rooms/main/relations/r1').update({ note: '바꿈' }));
+  await assertFails(owner().doc('rooms/main/relations/r1').update({ note: '바꿈' }));
+  await assertFails(hr().doc('rooms/main/relations/r1').set(rel(HOMEROOM, { type: 'must_together' })), '덮어쓰기(set)도 수정');
+  const all = await hr().collection('rooms/main/relations').get();
+  assert.equal(all.size, 5);
+});
+
+test('관계: 지우기는 만든 사람 또는 담당자만', async () => {
+  await assertFails(hr2().doc('rooms/main/relations/r1').delete(), '남이 만든 관계');
+  await assertFails(hr().doc('rooms/main/relations/r2').delete(), '남이 만든 관계');
+  await assertSucceeds(hr().doc('rooms/main/relations/r1').delete());
+  await assertSucceeds(owner().doc('rooms/main/relations/r2').delete());
+  await assertSucceeds(hr2().doc('rooms/main/relations/r2').get().then((s) => { assert.equal(s.exists, false); }));
+});
+
+test('관계·설정: 외부인·비로그인·이메일 미확인은 읽지도 쓰지도 못한다', async () => {
+  for (const [db, who] of [[stranger(), STRANGER], [anon(), ''], [hrUnverified(), HOMEROOM]]) {
+    await assertFails(db.collection('rooms/main/relations').get());
+    await assertFails(db.doc('rooms/main/relations/r3').get());
+    await assertFails(db.collection('rooms/main/relations').add(rel(who)));
+    await assertFails(db.doc('rooms/main/relations/r3').delete());
+    await assertFails(db.doc('rooms/main').get(), '방 문서(설정 포함) 읽기');
+    await assertFails(db.doc('rooms/main').update({ settings: SETTINGS }));
+  }
+  // 방 문서 없이 명단만 남은 다른 방에서도 관계를 못 본다
+  await assertFails(stranger().collection('rooms/other/relations').get());
+  await assertFails(stranger().collection('rooms/other/relations').add(rel(STRANGER)));
+});
+
 test('명단에서 빠진 뒤에는 읽기·수정 모두 거부', async () => {
   await assertSucceeds(owner().doc(`rooms/main/members/${HOMEROOM}`).delete());
   const db = hr();
@@ -195,4 +332,45 @@ test('명단에서 빠진 뒤에는 읽기·수정 모두 거부', async () => {
   await assertFails(db.doc('rooms/main/students/s1').get());
   await assertFails(db.collection('rooms/main/students').get());
   await assertFails(db.doc('rooms/main/students/s1').update(cell(HOMEROOM, 'grade', 1)));
+});
+
+test('명단에서 빠진 담임은 관계를 읽거나 만들거나 지우지 못한다(자기가 만든 것도)', async () => {
+  await assertSucceeds(hr2().doc('rooms/main/relations/r6').set(rel(HOMEROOM2)));
+  await assertSucceeds(owner().doc(`rooms/main/members/${HOMEROOM2}`).delete());
+  const db = hr2();
+  await assertFails(db.collection('rooms/main/relations').get());
+  await assertFails(db.collection('rooms/main/relations').add(rel(HOMEROOM2)));
+  await assertFails(db.doc('rooms/main/relations/r6').delete());
+});
+
+test('한꺼번에 쓰기(batch): 담임의 새 반 150명 반영·담당자의 가져오기 반영·학생과 그 관계 함께 지우기', async () => {
+  const HR3 = 'homeroom.d@example.com';
+  const hr3 = () => as('u-d', HR3);
+  await assertSucceeds(owner().doc(`rooms/main/members/${HR3}`).set({ name: '4반 담임', addedAt: TS() }));
+  const o = owner();
+  const ids = Array.from({ length: 150 }, (_, i) => `m${i}`);
+  const make = o.batch();
+  ids.forEach((id, i) => make.set(o.doc(`rooms/main/students/${id}`), student(OWNER, { prevClass: 9, number: (i % 99) + 1, baseClass: 1, newClass: 1 })));
+  await assertSucceeds(make.commit());
+  const db = hr3();
+  const move = db.batch();
+  for (const id of ids) move.update(db.doc(`rooms/main/students/${id}`), cell(HR3, 'newClass', 2));
+  await assertSucceeds(move.commit());
+  const grade = db.batch();
+  for (const id of ids) grade.update(db.doc(`rooms/main/students/${id}`), cell(HR3, 'grade', 0));
+  await assertSucceeds(grade.commit());
+  const sneaky = db.batch();
+  sneaky.update(db.doc('rooms/main/students/m0'), cell(HR3, 'newClass', 3));
+  sneaky.update(db.doc('rooms/main/students/m1'), { baseClass: 3, updatedBy: HR3, updatedAt: TS(), updatedField: 'import' });
+  await assertFails(sneaky.commit(), '하나라도 어긋나면 batch 전체가 거부');
+  const imp = o.batch();
+  for (const id of ids) imp.update(o.doc(`rooms/main/students/${id}`), { baseClass: 4, newClass: 4, updatedBy: OWNER, updatedAt: TS(), updatedField: 'import' });
+  await assertSucceeds(imp.commit());
+  await assertSucceeds(db.doc('rooms/main/relations/m-rel').set(rel(HR3, { members: ['m0', 'm1'] })));
+  const del = o.batch();
+  del.delete(o.doc('rooms/main/relations/m-rel'));
+  del.delete(o.doc('rooms/main/students/m0'));
+  await assertSucceeds(del.commit());
+  const m1 = (await o.doc('rooms/main/students/m1').get()).data();
+  assert.deepEqual([m1.baseClass, m1.newClass, m1.grade], [4, 4, 0]);
 });
