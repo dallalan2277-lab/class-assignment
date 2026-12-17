@@ -1,5 +1,6 @@
 // S2 — 담임 입력: 배포 파일 열기 → 왼쪽 명단 + 오른쪽 고정 패널(등급 슬라이더·관계 등록) → 제출 파일 만들기
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { submitClass } from '../state/classSession.mjs';
 import { actions, readFileBytes } from '../state/appStore.mjs';
 import { pkgLookups } from '../state/lookups.mjs';
 import { RELATION_TYPES, MAX_RELATION_REASON_LENGTH } from '../../core/schema/schema.mjs';
@@ -79,8 +80,8 @@ function RelationPanel({ hr, L, selectedId, rememberRemoval, locked = false }) {
         ) : null}
         <div class="field">
           <label for="s2-rel-reason">메모(선택, {MAX_RELATION_REASON_LENGTH}자까지)</label>
-          <input id="s2-rel-reason" class="input" maxLength={MAX_RELATION_REASON_LENGTH} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />
-          <p class="field-hint">{reason.length}/{MAX_RELATION_REASON_LENGTH}자 · 담당자만 봅니다. 꼭 필요한 만큼만 적어 주세요.</p>
+          <input id="s2-rel-reason" disabled={locked} class="input" maxLength={MAX_RELATION_REASON_LENGTH} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />
+          <p class="field-hint">{reason.length}/{MAX_RELATION_REASON_LENGTH}자 · {hr.online ? '우리 반과 담당자만 봅니다.' : '담당자만 봅니다.'} 꼭 필요한 만큼만 적어 주세요.</p>
         </div>
         <div class="row"><button type="button" class="btn" disabled={!enough || locked} onClick={add}>관계 등록</button></div>
       </div>
@@ -165,7 +166,7 @@ export function S2Homeroom({ state }) {
       <div class="page">
         <div class="page-head">
           <h1>우리 반 입력</h1>
-          <p>학생마다 학교생활 종합 등급 하나를 고르고, 꼭 떨어뜨리거나 함께 두어야 하는 관계가 있으면 등록한 뒤 제출 파일을 만들어 담당 선생님께 드립니다.</p>
+          <p>파일로 참여할 때는 아래에서 우리 반 파일을 열고 학생의 등급과 관계를 입력한 뒤 제출 파일을 만들어 전달하세요.</p>
         </div>
         <OpenFile state={state} />
         <div class="empty" data-tour="s2-student-list">
@@ -185,7 +186,7 @@ export function S2Homeroom({ state }) {
   const selEval = sel ? info.evalBy.get(sel.studentId) : null;
   const submitted = draft.status === 'submitted';
   // 파일을 만드는(암호화하는) 동안에는 등급·관계 입력을 잠근다 — 내려받는 파일과 화면 내용이 어긋나지 않게.
-  const locked = !!state.busy;
+  const locked = !!state.busy || !!hr.online?.locked;
   const selectAt = i => {
     const student = pkg.ownStudents[i];
     if (student) actions.selectHomeroomStudent(student.studentId);
@@ -222,18 +223,18 @@ export function S2Homeroom({ state }) {
     <div class="page">
       <div class="page-head">
         <h1>{pkg.classLabel} 입력</h1>
-        <p>학생을 누르면 오른쪽에서 등급과 관계를 입력합니다. 검토한 학생 <strong>{done}/{total}명</strong> · 등록한 관계 {draft.relations.length}건 · 입력 버전 v{draft.submissionVersion}{submitted ? ' (제출 파일을 만든 상태)' : ''}</p>
+        <p>학생을 선택해 등급과 관계를 입력하세요. 검토한 학생 <strong>{done}/{total}명</strong> · 등록한 관계 {draft.relations.length}건 · 입력 버전 v{draft.submissionVersion}{submitted ? (hr.online ? ' (검토 완료)' : ' (제출 파일을 만든 상태)') : ''}</p>
       </div>
       <progress class="completion" aria-label="우리 반 검토 진행률" max={total || 1} value={done} />
       {hr.savedNote ? <Banner kind="ok"><p>{hr.savedNote.submit ? '제출 파일' : '임시 저장 파일'} <strong>{hr.savedNote.fileName}</strong> 을(를) 내려받았습니다.{hr.savedNote.submit ? ' 이 파일을 담당 선생님께 전달하면 끝입니다. 고칠 것이 생기면 여기에서 고치고 다시 제출 파일을 만들면 됩니다(새 버전이 됩니다).' : ''}</p></Banner> : null}
-      {hr.dirty && !hr.savedNote ? (
+      {!hr.online && hr.dirty && !hr.savedNote ? (
         <>
           <Banner kind="warn"><p>아직 파일로 저장하지 않은 입력이 있습니다. 창을 닫기 전에 [임시 저장]이나 [제출 파일 만들기]를 눌러 주세요.</p></Banner>
           <UnsavedSaveBar live={false} message={changes ? `저장하지 않은 입력 ${changes}건` : '저장하지 않은 입력이 있습니다'}
             secondaryLabel="임시 저장으로 이동" onSecondary={() => goToSave(false)}
             primaryLabel="제출 준비로 이동" onPrimary={() => goToSave(true)} />
         </>
-      ) : saved && hr.savedNote ? <UnsavedSaveBar saved message={saved.submit ? '제출 파일을 만들었습니다' : '임시 저장했습니다'} /> : null}
+      ) : !hr.online && saved && hr.savedNote ? <UnsavedSaveBar saved message={saved.submit ? '제출 파일을 만들었습니다' : '임시 저장했습니다'} /> : null}
       {removed && removed.pkg === pkg && !locked && (
         <UndoToast key={removed.at} message="관계를 지웠습니다" durationMs={5000}
           onUndo={() => actions.addHomeroomRelation(removed.relation)} onClose={() => setRemoved(null)} />
@@ -286,13 +287,19 @@ export function S2Homeroom({ state }) {
             <h2 id="s2-finish">저장과 제출</h2>
             {info.unreviewed.length ? (
               <Banner kind="warn">
-                <p>아직 검토하지 않은 학생이 {info.unreviewed.length}명 있습니다(검토 전 0은 확정 0이 아닙니다). 모두 검토해야 제출 파일을 만들 수 있습니다.</p>
+                <p>아직 검토하지 않은 학생이 {info.unreviewed.length}명 있습니다(검토 전 0은 확정 0이 아닙니다). 모두 검토해야 제출할 수 있습니다.</p>
                 <div class="row">
                   <button type="button" class="btn" onClick={() => actions.selectHomeroomStudent(firstUnreviewed)}>첫 미검토 학생으로 가기</button>
                   <button type="button" class="btn" data-tour="s2-bulk-confirm" disabled={locked} onClick={() => setBulk(true)}>남은 {info.unreviewed.length}명을 모두 0(일반)으로 확인</button>
                 </div>
               </Banner>
-            ) : <Banner kind="ok"><p>모든 학생을 검토했습니다. 제출 파일을 만들 수 있습니다.</p></Banner>}
+            ) : <Banner kind="ok"><p>모든 학생을 검토했습니다.{!hr.online && ' 제출 파일을 만들 수 있습니다.'}</p></Banner>}
+            {hr.online ? <>
+              <p>등급과 관계를 고치면 담당자 PC에 자동으로 저장됩니다. 검토 완료 후에도 고칠 수 있으며, 학생 배정은 그대로 유지됩니다.</p>
+              <button type="button" class="btn btn--primary btn--lg" disabled={locked || submitted || hr.dirty || hr.online.sending || !!info.unreviewed.length} onClick={submitClass}>
+                {submitted ? '검토 완료됨' : '검토 완료 · 담당자에게 제출'}
+              </button>
+            </> : <>
             <SecretField label="파일 비밀번호(담당 선생님께 받은 우리 반 비밀번호)" value={key} onInput={setKey} hint="담당 선생님이 이 비밀번호로 제출 파일을 엽니다. 받은 비밀번호를 그대로 써 주세요." narrow />
             <div class="row">
               <ActionButton loading={saving === false} done={saved?.submit === false} class="btn" disabled={key.length < 8 || !!state.busy} onClick={() => save(false)}>임시 저장(파일로 내려받기)</ActionButton>
@@ -302,6 +309,7 @@ export function S2Homeroom({ state }) {
               <button type="button" class="btn btn--ghost" aria-expanded={resume} onClick={() => setResume(!resume)}>전에 저장한 파일 이어서 열기</button>
             </div>
             {resume ? <OpenFile state={state} /> : null}
+            </>}
           </section>
         </div>
 
@@ -347,7 +355,7 @@ export function S2Homeroom({ state }) {
       {bulk ? (
         <ConfirmModal
           title={`남은 ${info.unreviewed.length}명을 0(일반)으로 확인할까요?`} confirmLabel="모두 0(일반)으로 확인"
-          onConfirm={() => { if (!state.busy) actions.confirmAllUnreviewed(); setBulk(false); }} onCancel={() => setBulk(false)}
+          onConfirm={() => { if (!locked) actions.confirmAllUnreviewed(); setBulk(false); }} onCancel={() => setBulk(false)}
         >
           <p>아직 보지 않은 학생을 모두 "일반(0)으로 확인했다"고 표시합니다. 정말 한 명씩 살펴볼 필요가 없는지 확인해 주세요.</p>
           <p class="muted">{info.unreviewed.slice(0, 12).map(L.student).join(', ')}{info.unreviewed.length > 12 ? ` 외 ${info.unreviewed.length - 12}명` : ''}</p>

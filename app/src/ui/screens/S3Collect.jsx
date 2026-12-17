@@ -1,4 +1,5 @@
 // S3 — 수합·자동 편성: 제출 파일 일괄 열기 → 수합 현황판 → 중복·충돌 확인 → [자동 반편성 생성]
+import { RoomPanel, FileOption } from '../components/OnlineRoom.jsx';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { actions, selectors, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
@@ -522,9 +523,10 @@ export function S3Collect({ state }) {
     <div class="page">
       <div class="page-head">
         <h1>{repair ? '수합·자동 보정' : '수합·자동 편성'}</h1>
-        <p>{repair ? '담임 선생님들이 보낸 제출 파일을 모으고, 모두 모이면 기초 배정안을 점검해 꼭 고쳐야 할 문제를 되도록 적은 학생만 옮겨 풉니다.' : '담임 선생님들이 보낸 제출 파일을 모으고, 모두 모이면 버튼 하나로 반편성 초안을 만듭니다.'}</p>
+        <p>{repair ? '공동 입력 또는 파일로 제출받고, 모두 모이면 기초 배정안을 점검해 꼭 고쳐야 할 문제를 되도록 적은 학생만 옮겨 풉니다.' : '공동 입력 또는 파일로 제출받고, 모두 모이면 버튼 하나로 반편성 초안을 만듭니다.'}</p>
       </div>
-      <ImportSection state={state} L={L} />
+      <RoomPanel state={state}/>
+      {!state.inputLocked && !selectors.finalPlanId(state) && <FileOption><ImportSection state={state} L={L} /></FileOption>}
       <CollectTable dash={dash} />
       <DuplicateSection merged={merged} L={L} />
       <ConflictPanel dash={dash} merged={merged} L={L} />

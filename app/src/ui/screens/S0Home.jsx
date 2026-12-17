@@ -25,10 +25,10 @@ export function S0Home({ state }) {
         <div class="row">
           <h1>중학교 반편성</h1>
           <span class="badge badge--info"><Icon name="check" size={16} />설치 없이 바로 사용</span>
-          <span class="badge"><Icon name="check" size={16} />이 PC에서 자료 처리</span>
+          <span class="badge"><Icon name="check" size={16} />기기 간 직접 연결</span>
         </div>
         <p>담임 선생님의 입력을 모아 반을 나누고, 학년 선생님들과 함께 검토해 확정하세요.</p>
-        <p class="small">실시간 현황판 공유를 켤 때만 현황판 자료가 올라가며, 암호를 입력해야 볼 수 있습니다.</p>
+        <p class="small">설치 없이 기기끼리 직접 연결하거나 파일로 참여할 수 있습니다. 별도 보기 전용 공유를 켜면 현황판 자료가 구글 저장소에 올라갑니다.</p>
       </div>
 
       {state.project || state.homeroom ? (
@@ -56,7 +56,7 @@ export function S0Home({ state }) {
               <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 10l2 2 4-5" /></svg>
               담임 선생님<Icon name="down" class="row-end" />
             </strong>
-            <span>담당자에게 받은 우리 반 파일을 열어 학생별 등급과 관계를 입력하고 제출 파일을 만듭니다.</span>
+            <span>담당자가 보낸 링크와 우리 반 암호로 등급과 관계를 입력합니다. 파일로도 참여할 수 있습니다.</span>
           </button>
         </div>
       </section>

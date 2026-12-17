@@ -1,0 +1,19 @@
+.room summary { cursor:pointer; color:var(--accent); font-weight:700; padding-block:var(--sp-2); }
+.room details[open] > summary { margin-bottom:var(--sp-2); }
+.room .row > input { flex:1 1 18rem; min-width:0; }
+.room-list > .row { padding:var(--sp-3) var(--sp-2); border-top:1px solid var(--line); border-radius:var(--radius-sm); font-variant-numeric:tabular-nums; transition:background var(--fast) var(--ease); }
+.room-list > .row:hover { background:var(--panel); }
+.room-list > .row > strong { min-width:5rem; }
+.room code { overflow-wrap:anywhere; user-select:all; padding:2px 8px; border-radius:var(--radius-sm); background:var(--panel); border:1px solid var(--line); font-weight:600; }
+.room-log { max-height:20rem; overflow:auto; padding-inline:var(--sp-5); }
+.room-log li { padding-block:var(--sp-2); border-bottom:1px solid var(--line); }
+.room-log li:last-child { border-bottom:0; }
+.room-bar { padding:var(--sp-3) var(--sp-4); background:var(--accent-soft); color:var(--accent); border:1px solid var(--accent-line); border-radius:var(--radius-lg); }
+.app-main > :is(.room-bar,.room,.banner) { margin-bottom:var(--sp-4); }
+.room-join { max-width:32rem; margin:clamp(1rem,10vh,7rem) auto; }
+.room-join select { display:block; width:100%; margin-top:var(--sp-2); }
+@media (max-width:620px) {
+  .room .row-end { margin-left:0; width:100%; }
+  .room .row > input { width:100%; }
+  .room .row, .room-bar { gap:var(--sp-2); }
+}

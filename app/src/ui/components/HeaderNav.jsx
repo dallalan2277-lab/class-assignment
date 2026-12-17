@@ -100,7 +100,7 @@ export function HeaderNav({ state }) {
         </nav>
       ) : null}
       <div class="header-tools">
-        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서 처리합니다. 담당 선생님이 실시간 현황판 공유를 켰을 때만, 현황판 자료가 암호를 걸어 선생님 구글 계정의 저장소로 올라갑니다." tabIndex={0}><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6" /></svg><span>학생 자료는 이 PC에서 처리 · 현황판 공유 때만 올라감</span></span>
+        <span class="privacy-badge" title="공동 입력은 기기끼리 직접 연결합니다. 별도의 보기 전용 공유는 구글 저장소를 사용합니다." tabIndex={0}><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6" /></svg><span>공동 입력은 기기 간 직접 연결</span></span>
         {share.on && role === 'coordinator' ? (
           <button type="button" class="btn btn--ghost" title="지금 편성안이 담임 화면에 올라가고 있습니다. 누르면 현황판 화면으로 갑니다." onClick={() => actions.go('S6')}>
             <SyncCloudBadge status={share.sending ? 'syncing' : share.error ? 'offline' : !hasPlan ? 'idle' : share.lastAt ? 'synced' : 'syncing'} label="현황판 공유 중" />

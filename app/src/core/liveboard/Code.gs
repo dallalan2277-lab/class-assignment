@@ -65,10 +65,27 @@ function doGet(e) {
 //   { action: 'put', key, newKey?, board }  자료 올리기(newKey 가 있으면 암호도 바꾼다)
 //   { action: 'clear', key }                비우기(암호도 함께 지운다)
 // 이미 암호가 걸려 있으면 key 가 맞아야 한다.
+// 공동 입력 연결 전용. 암호화된 WebRTC 연결 정보만 90초간 임시 보관한다.
+// 현황판 저장소와 키 공간을 공유하지 않으며, 학생 자료를 받을 동작은 없다.
+function signal_(body) {
+  var keys = body.slots;
+  if (!Array.isArray(keys) || keys.length > 100 || keys.some(function(k) {
+    return typeof k !== 'string' || !/^rtc-[a-zA-Z0-9_-]{43}$/.test(k);
+  })) return out_({ok:false});
+  var cache = CacheService.getScriptCache();
+  if (body.packet !== undefined) {
+    if (keys.length !== 1 || typeof body.packet !== 'string' || !/^[a-zA-Z0-9_-]{40,48000}$/.test(body.packet)) return out_({ok:false});
+    cache.put(keys[0], body.packet, 90);
+    return out_({rtc:1});
+  }
+  return out_({rtc:1, packets:keys.length ? cache.getAll(keys) : {}});
+}
+
 function doPost(e) {
   var body = null;
   try { body = JSON.parse(e.postData.contents); } catch (err) { /* 아래에서 거절 */ }
   if (!body || typeof body !== 'object') return out_({ ok: false, error: 'BAD_REQUEST' });
+  if (body.action === 'signal') return signal_(body);
   var lock = LockService.getScriptLock();
   lock.waitLock(LOCK_WAIT_MS);
   try {
