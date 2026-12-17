@@ -121,7 +121,7 @@ async function readMetrics(page) {
 // 담당자 쪽 도우미
 // ---------------------------------------------------------------------------
 async function coordinatorSetup(page, origin, { rosterFile, scoresFile = null, classCount = null, keys }) {
-  await page.goto(`${origin}/`);
+  await page.goto(`${origin}/?classic`);
   await page.click('[data-tour="s0-role-coordinator"]');
   await waitScreen(page, 'S1');
   const chooser = page.locator('[data-tour="s1-mode-chooser"]');
@@ -216,7 +216,7 @@ try {
     const ctx = await newContext(browser, server.origin, { welcome: true });
     contexts.push(ctx);
     const p = await ctx.newPage();
-    await p.goto(`${server.origin}/`);
+    await p.goto(`${server.origin}/?classic`);
     await p.waitForSelector('.twelcome', { timeout: 10000 });
     check(await p.locator('.twelcome-group', { hasText: '처음이에요 — 가이드와 함께 시작' }).isVisible(), '환영 카드: "🌱 처음이에요 — 가이드와 함께 시작" 표시');
     check((await p.locator('.twelcome-choice').count()) === 2, '환영 카드: 담당자·담임 가이드 2가지 선택지');
@@ -232,7 +232,7 @@ try {
     const ctx2 = await newContext(browser, server.origin, { welcome: true });
     contexts.push(ctx2);
     const p2 = await ctx2.newPage();
-    await p2.goto(`${server.origin}/`);
+    await p2.goto(`${server.origin}/?classic`);
     await p2.waitForSelector('.twelcome');
     await p2.locator('.twelcome-choice').nth(1).click();
     await p2.waitForSelector('.tcoach-bar');
@@ -617,7 +617,7 @@ try {
     contexts.push(repairCtx);
     const rp = await repairCtx.newPage();
     try {
-      await rp.goto(server.origin);
+      await rp.goto(`${server.origin}/?classic`);
       await rp.click('[data-tour="btn-start-repair-tour"]');
       for (const [step, screen] of [[2, 'S1'], [5, 'S3'], [8, 'S4']]) {
         await rp.locator('.tcoach-toc-toggle').first().click();
@@ -810,7 +810,7 @@ try {
     const ctx = await newContext(browser, server.origin);
     contexts.push(ctx);
     const p = await ctx.newPage();
-    await p.goto(`${server.origin}/`);
+    await p.goto(`${server.origin}/?classic`);
     await p.locator('[data-tour="s0-btn-load-workspace"] input[type=file]').setInputFiles(state.workspaceFile);
     await p.locator('section[aria-labelledby="s0-load"]').getByLabel('작업 파일 비밀번호').fill(WORKSPACE_KEY);
     await p.locator('section[aria-labelledby="s0-load"]').getByRole('button', { name: '불러오기', exact: true }).click();
@@ -1128,7 +1128,7 @@ try {
       contexts.push(gctx);
       const g = await gctx.newPage();
       diagPage = g;
-      await g.goto(`${server.origin}/`);
+      await g.goto(`${server.origin}/?classic`);
       await g.click('[data-tour="btn-start-homeroom-tour"]');
       await g.waitForSelector('.tcoach-bar');
       await waitScreen(g, 'S2');
@@ -1290,7 +1290,7 @@ try {
   // -------------------------------------------------------------------------
   await r.scenario('PERF. 실제 브라우저 WebCrypto PBKDF2-SHA256 600,000회 + AES-256-GCM 실측', async () => {
     const p = await coordCtx.newPage();
-    await p.goto(`${server.origin}/`);
+    await p.goto(`${server.origin}/?classic`);
     const m = await p.evaluate(async () => {
       const enc = new TextEncoder();
       const salt = crypto.getRandomValues(new Uint8Array(16));

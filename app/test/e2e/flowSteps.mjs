@@ -35,7 +35,7 @@ const card = (page, name) => page.locator('.scard', { has: page.locator('.scard-
 // 담임 한 명(다른 PC = 다른 브라우저 문맥)의 입력
 // ---------------------------------------------------------------------------
 async function homeroomOpen(page, origin, packFile, key) {
-  await page.goto(`${origin}/`);
+  await page.goto(`${origin}/?classic`);
   await page.click('[data-tour="s0-role-homeroom"]');
   await waitScreen(page, 'S2');
   await page.locator('input[type=file][accept=".classpack"]').first().setInputFiles(packFile);

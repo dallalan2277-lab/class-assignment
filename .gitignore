@@ -19,3 +19,5 @@ app/test/e2e/.out/
 student_data/
 real_data/
 private/
+firebase-debug.log
+firestore-debug.log

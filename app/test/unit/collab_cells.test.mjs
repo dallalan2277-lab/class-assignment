@@ -1,0 +1,90 @@
+// collab_cells.test.mjs — 공동 편집 표 칸 정의(값 해석·정렬·합성 명단) 단위 시험. 합성 자료만 쓴다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  FIELDS, FIELD_KEYS, parseCell, formatCell, isValidStudent, compareStudents, sortStudents,
+  groupByPrevClass, demoStudents, emptyStudent,
+} from '../../src/collab/cells.mjs';
+
+test('칸 정의: 데이터 모델의 8칸이 순서대로 있다', () => {
+  assert.deepEqual(FIELD_KEYS, ['prevClass', 'number', 'name', 'gender', 'score', 'grade', 'note', 'newClass']);
+  for (const f of FIELDS) assert.ok(f.label && f.kind, f.key);
+});
+
+test('parseCell: 정수 칸(이전 반·번호·새 반)', () => {
+  assert.deepEqual(parseCell('prevClass', '3'), { ok: true, value: 3 });
+  assert.deepEqual(parseCell('prevClass', ' 3반 '), { ok: true, value: 3 });
+  assert.deepEqual(parseCell('number', '１２'), { ok: true, value: 12 });
+  assert.deepEqual(parseCell('newClass', ''), { ok: true, value: null });
+  for (const bad of ['0', '31', '2.5', '-1', 'abc']) assert.equal(parseCell('prevClass', bad).ok, false, bad);
+  assert.equal(parseCell('number', '100').ok, false);
+  assert.match(parseCell('number', 'x').message, /숫자/);
+});
+
+test('parseCell: 성적(0~1000 숫자, 빈칸은 null)', () => {
+  assert.deepEqual(parseCell('score', '87.5'), { ok: true, value: 87.5 });
+  assert.deepEqual(parseCell('score', '90점'), { ok: true, value: 90 });
+  assert.deepEqual(parseCell('score', ''), { ok: true, value: null });
+  assert.equal(parseCell('score', '1001').ok, false);
+  assert.equal(parseCell('score', '-1').ok, false);
+  assert.equal(parseCell('score', '1e2').ok, false);
+});
+
+test('parseCell: 학교생활 등급(-3~+3 정수, 빈칸 = 아직 안 봄 null, 0 은 확인한 0)', () => {
+  assert.deepEqual(parseCell('grade', '+2'), { ok: true, value: 2 });
+  assert.deepEqual(parseCell('grade', '−3'), { ok: true, value: -3 });
+  assert.deepEqual(parseCell('grade', '0'), { ok: true, value: 0 });
+  assert.deepEqual(parseCell('grade', '-0'), { ok: true, value: 0 });
+  assert.deepEqual(parseCell('grade', ''), { ok: true, value: null });
+  assert.notEqual(parseCell('grade', '').value, parseCell('grade', '0').value);
+  for (const bad of ['4', '-4', '1.5', '좋음']) assert.equal(parseCell('grade', bad).ok, false, bad);
+});
+
+test('parseCell: 성별·이름·메모', () => {
+  assert.deepEqual(parseCell('gender', '남자'), { ok: true, value: '남' });
+  assert.deepEqual(parseCell('gender', 'F'), { ok: true, value: '여' });
+  assert.deepEqual(parseCell('gender', ''), { ok: true, value: '' });
+  assert.equal(parseCell('gender', '기타').ok, false);
+  assert.deepEqual(parseCell('name', '  홍길동(가상) '), { ok: true, value: '홍길동(가상)' });
+  assert.equal(parseCell('name', 'ㄱ'.repeat(41)).ok, false);
+  assert.equal(parseCell('note', '가'.repeat(500)).ok, true);
+  assert.equal(parseCell('note', '가'.repeat(501)).ok, false);
+  assert.equal(parseCell('nope', '1').ok, false);
+});
+
+test('formatCell: 등급은 + 기호, null 은 빈칸', () => {
+  assert.equal(formatCell('grade', 2), '+2');
+  assert.equal(formatCell('grade', -1), '-1');
+  assert.equal(formatCell('grade', 0), '0');
+  assert.equal(formatCell('grade', null), '');
+  assert.equal(formatCell('score', 77.5), '77.5');
+});
+
+test('정렬: 이전 반 → 번호, 빈 값은 뒤로 / 반별 묶기', () => {
+  const list = [
+    { id: 'd', prevClass: 2, number: 1, name: '라' },
+    { id: 'a', prevClass: 1, number: 2, name: '가' },
+    { id: 'e', prevClass: null, number: null, name: '' },
+    { id: 'b', prevClass: 1, number: 1, name: '나' },
+    { id: 'c', prevClass: 1, number: null, name: '다' },
+  ];
+  assert.deepEqual(sortStudents(list).map((s) => s.id), ['b', 'a', 'c', 'd', 'e']);
+  assert.equal(compareStudents(list[0], list[0]), 0);
+  const groups = groupByPrevClass(sortStudents(list));
+  assert.deepEqual(groups.map((g) => [g.key, g.students.length]), [[1, 3], [2, 1], [null, 1]]);
+});
+
+test('합성 명단: 136명, 남 67·여 69, 5개 반, 이름에 (가상), 모두 규칙에 맞는 값', () => {
+  const list = demoStudents();
+  assert.equal(list.length, 136);
+  assert.equal(list.filter((s) => s.gender === '남').length, 67);
+  assert.equal(list.filter((s) => s.gender === '여').length, 69);
+  assert.deepEqual([...new Set(list.map((s) => s.prevClass))].sort(), [1, 2, 3, 4, 5]);
+  assert.ok(list.every((s) => s.name.endsWith('(가상)')));
+  assert.equal(new Set(list.map((s) => s.name)).size, 136);
+  assert.ok(list.every(isValidStudent));
+  assert.ok(list.every((s) => s.grade === null && s.newClass === null));
+  assert.deepEqual(demoStudents(), list, '같은 씨앗값이면 같은 명단');
+  assert.ok(isValidStudent(emptyStudent()));
+  assert.equal(isValidStudent({ ...emptyStudent(), grade: 5 }), false);
+});

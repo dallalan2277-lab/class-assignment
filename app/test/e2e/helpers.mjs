@@ -19,8 +19,11 @@ const MIME = {
   '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
 };
 
-/** dist/ 를 정적으로 내준다. 반환: { origin, close(), hits: Map<경로, 횟수> } */
-export async function serveDist(root = DIST) {
+/**
+ * dist/ 를 정적으로 내준다. 반환: { origin, close(), hits: Map<경로, 횟수> }
+ * extraConnectSrc: 시험에서만 index.html CSP 의 connect-src 에 더할 주소(예: 로컬 Firebase 에뮬레이터). 운영 CSP 는 그대로 둔다.
+ */
+export async function serveDist(root = DIST, { extraConnectSrc = [] } = {}) {
   if (!fs.existsSync(path.join(root, 'index.html'))) throw new Error(`빌드 결과가 없습니다: ${root} (먼저 npm.cmd run build)`);
   const hits = new Map();
   const server = http.createServer((req, res) => {
@@ -31,6 +34,10 @@ export async function serveDist(root = DIST) {
     hits.set(rel, (hits.get(rel) ?? 0) + 1);
     if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+    if (extraConnectSrc.length && path.extname(file) === '.html') {
+      res.end(fs.readFileSync(file, 'utf8').replace(/connect-src ([^;"]*)/, (m, list) => `connect-src ${list} ${extraConnectSrc.join(' ')}`));
+      return;
+    }
     fs.createReadStream(file).pipe(res);
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
