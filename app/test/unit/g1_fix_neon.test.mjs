@@ -171,7 +171,7 @@ describe('neon-fix 1. 파일을 만드는 동안 바꾼 입력이 덮어써지�
 
   it('담임 화면이 암호화 중 입력을 잠근다(소스 확인)', () => {
     const s2 = src('ui/screens/S2Homeroom.jsx');
-    assert.match(s2, /const locked = !!state\.busy;/);
+    assert.match(s2, /const locked = !!state\.busy \|\| !!hr\.online\?\.locked;/, '파일 암호화 중이거나 담당자가 공동 입력을 잠그면 편집 차단');
     assert.match(s2, /onEscape=\{listRef\} disabled=\{locked\}/, '등급 슬라이더 잠금');
     assert.match(s2, /disabled=\{locked\} onClick=\{\(\) => actions\.confirmGrade/, '[이 등급으로 확인] 잠금');
     assert.match(s2, /disabled=\{locked\} onClick=\{\(\) => actions\.unreviewGrade/, '[미검토로 되돌리기] 잠금');

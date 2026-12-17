@@ -5,6 +5,7 @@ import { useLiveShare } from '../state/useLiveShare.mjs';
 import { readBoard } from '../../core/liveboard/snapshot.mjs';
 import { LiveBoardView } from './LiveBoardView.jsx';
 import { Banner, ConfirmModal, SecretField, fmtTime, useId } from './common.jsx';
+export { serverCode };
 import serverCode from '../../core/liveboard/Code.gs?raw';
 import '../styles/liveboard.css';
 
@@ -12,7 +13,7 @@ async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
-function CopyButton({ text, label, primary = false, testid }) {
+export function CopyButton({ text, label, primary = false, testid }) {
   const [state, setState] = useState('');
   const onClick = async () => {
     setState((await copyText(text)) ? 'ok' : 'fail');
@@ -25,7 +26,7 @@ function CopyButton({ text, label, primary = false, testid }) {
   );
 }
 
-function StorePanel({ share, practice }) {
+export function StorePanel({ share, practice, direct=false }) {
   const urlId = useId('live-url');
   const errId = useId('live-url-err');
   const [url, setUrl] = useState('');
@@ -39,7 +40,7 @@ function StorePanel({ share, practice }) {
   if (share.id && !editing) {
     return (
       <section class="panel" aria-labelledby="live-store" data-tour="s6-live-store">
-        <h2 id="live-store">1. 현황판 저장소</h2>
+        <h2 id="live-store">{direct ? '공동 입력 연결 설정' : '1. 현황판 저장소'}</h2>
         <div class="row">
           <span class="badge badge--ok">연결됨</span>
           <span class="muted">선생님 구글 계정의 저장소에 연결되어 있습니다.</span>
@@ -50,8 +51,8 @@ function StorePanel({ share, practice }) {
   }
   return (
     <section class="panel" aria-labelledby="live-store" data-tour="s6-live-store">
-      <h2 id="live-store">1. 현황판 저장소</h2>
-      <p>현황판 자료를 올려 둘 곳이 필요합니다. 선생님 구글 계정에 작은 저장소를 한 번만 만들면 됩니다(5분쯤).</p>
+      <h2 id="live-store">{direct ? '공동 입력 연결 설정' : '1. 현황판 저장소'}</h2>
+      <p>{direct ? '학교에서 허용한 구글 계정으로 연결용 웹 앱을 한 번만 만드세요. 기존 현황판이 있다면 같은 프로젝트의 코드를 바꾸고 배포 관리에서 새 버전으로 업데이트하세요.' : '별도의 보기 전용 링크가 필요할 때만 구글 계정에 현황판을 저장합니다.'}</p>
       <ol class="live-steps">
         <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">script.google.com</a>에서 새 프로젝트를 엽니다.</li>
         <li>편집기에 있는 내용을 모두 지우고, 아래 단추로 복사한 저장소 코드를 붙여 넣은 뒤 저장합니다.</li>
@@ -59,7 +60,7 @@ function StorePanel({ share, practice }) {
         <li>실행 계정은 "나", 액세스 권한이 있는 사용자는 "모든 사용자"로 두고 [배포]를 누릅니다. 권한을 묻는 창이 나오면 승인합니다.</li>
         <li>나온 "웹 앱 URL"을 복사해 아래 칸에 붙여 넣습니다.</li>
       </ol>
-      <p class="small muted">학교 계정에서 "모든 사용자"를 고를 수 없으면 개인 구글 계정으로 만들어 주세요.</p>
+      <p class="small muted">학교에서 웹 앱 배포를 제한하면 파일 방식으로 참여해 주세요.</p>
       <div class="row"><CopyButton text={serverCode} label="저장소 코드 복사" testid="live-copy-code" /></div>
       <div class="field">
         <label for={urlId}>웹 앱 주소</label>
@@ -172,15 +173,21 @@ function SharePanel({ share, hasPlan, practice }) {
   );
 }
 
-export function LiveSharePanel({ state }) {
+export function LiveSharePanel({ state, direct=false }) {
   const share = useLiveShare();
   const practice = !!state.tutorial?.active;
   const raw = previewBoard(state);
   const board = raw ? readBoard(raw) : null;
   return (
     <>
-      <StorePanel share={share} practice={practice} />
-      <SharePanel share={share} hasPlan={!!board} practice={practice} />
+      {direct ? <details class="panel"><summary>별도 보기 전용 링크로 공유하기 · 구글 저장소 사용</summary>
+        <p>공동 입력에 접속한 담임은 이미 현황판을 볼 수 있습니다. 추가로 공유하면 현황판이 구글 저장소에 올라갑니다.</p>
+        <StorePanel share={share} practice={practice} />
+        <SharePanel share={share} hasPlan={!!board} practice={practice} />
+      </details> : <>
+        <StorePanel share={share} practice={practice} />
+        <SharePanel share={share} hasPlan={!!board} practice={practice} />
+      </>}
       <section class="panel" aria-labelledby="live-preview" data-tour="s6-live-preview">
         <h2 id="live-preview">담임 선생님에게 보이는 화면</h2>
         {board ? <LiveBoardView board={board} /> : <p class="muted">편성안을 만들면 여기에 미리 보입니다.</p>}

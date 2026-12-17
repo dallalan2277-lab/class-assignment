@@ -580,6 +580,7 @@ export async function importEncryptedSubmissions(collector, files, password, { r
 /** 거부·안내 코드 → 담당자 화면용 쉬운 문장. */
 export const IMPORT_MESSAGES = Object.freeze({
   ACCEPTED: '받았습니다.',
+  KEPT_ONLINE: '기존 공동 입력을 유지하고 파일은 반영하지 않았습니다.',
   DUPLICATE_SUBMISSION: '이미 받은 파일과 같은 내용입니다(다시 받아도 문제 없음).',
   NEEDS_PASSWORD: '이 파일의 비밀번호를 입력해 주세요(어느 반 파일인지 아직 모릅니다).',
   WRONG_PASSWORD: '비밀번호가 맞지 않습니다.',
@@ -655,7 +656,7 @@ function toPasswordEntries(classPasswords, classIds) {
  */
 export async function batchImportEncryptedSubmissions({
   files, classPasswords = null, commonPassword = null, filePasswords = null, collector,
-  decryptFn = unpackClasspack, receivedAt, guessClassFn = guessClassFromFileName,
+  decryptFn = unpackClasspack, receivedAt, guessClassFn = guessClassFromFileName, confirmReplacement, onReplacement,
 } = {}) {
   if (!collector || typeof collector.ingest !== 'function') throw new Error('collector 가 필요합니다.');
   const classes = collector.project.currentClasses;
@@ -733,7 +734,25 @@ export async function batchImportEncryptedSubmissions({
       ? x.submission.submissionVersion - y.submission.submissionVersion || (x.base.file < y.base.file ? -1 : 1)
       : x.submission.currentClassId < y.submission.currentClassId ? -1 : 1);
   for (const d of decoded) {
+    const id = d.submission.currentClassId;
+    const prev = collector.latest?.get(id);
+    // 공동 입력의 자동 저장 횟수와 파일 제출 버전은 서로 다르다.
+    // 명단·학급·검토 상태까지 검증한 제출 파일만 담당자 동의 후 새 버전으로 받는다.
+    let replacing = false;
+    if (prev && confirmReplacement && d.submission.status === SUBMISSION_STATUS.SUBMITTED &&
+        fingerprint(d.submission) !== prev.contentHash && new Collector(collector.project).ingest(d.submission).accepted) {
+      const decision = confirmReplacement(id, prev.submission, d.submission, d.base.file);
+      if (decision === false) {
+        report.push({ ...d.base, stage:'ingest', code:'KEPT_ONLINE', accepted:false, currentClassId:id, message:explainImportCode('KEPT_ONLINE') });
+        continue;
+      }
+      if (decision === true) {
+        replacing = true;
+        d.submission = { ...d.submission, submissionVersion:Math.max(prev.submission.submissionVersion + 1, d.submission.submissionVersion) };
+      }
+    }
     const res = collector.ingest(d.submission, { receivedAt });
+    if (replacing && res.accepted) onReplacement?.(prev.submission,d.submission);
     report.push({ ...d.base, stage: 'ingest', code: res.code, accepted: res.accepted, currentClassId: res.currentClassId, submissionVersion: d.submission.submissionVersion, openedWith: d.openedWith, message: explainImportCode(res.code) });
   }
   report.sort((x, y) => (x.file < y.file ? -1 : x.file > y.file ? 1 : 0));

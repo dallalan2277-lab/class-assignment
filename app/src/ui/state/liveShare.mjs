@@ -66,7 +66,8 @@ export function previewBoard(state = store.get()) {
   const c = store.selectors.ctx(state);
   const project = projectOf(state);
   if (!c || c.incompatible || !project) return null;
-  return buildBoard({ project, snapshot: c.snapshot, assignment: c.plan.assignment, planLabel: c.meta?.label ?? '', final: c.plan.status === 'confirmed' });
+  const snapshot = c.stale && c.plan.status === 'draft' ? state.collector.merge() : c.snapshot;
+  return buildBoard({ project, snapshot, assignment: c.plan.assignment, planLabel: c.meta?.label ?? '', final: c.plan.status === 'confirmed' });
 }
 
 /** 저장소에 올릴 자료. 연습(가상 자료) 중이면 null. */

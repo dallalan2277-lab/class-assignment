@@ -17,6 +17,8 @@ import { S6LiveBoard } from './screens/S6LiveBoard.jsx';
 import { S9Finalize } from './screens/S9Finalize.jsx';
 import { SLiveView } from './screens/SLiveView.jsx';
 import { boardIdFromHash, boardIdOf } from '../transport/liveBoard.mjs';
+import { JoinLink, JoinPage, RoomBar, Teacher } from './components/OnlineRoom.jsx';
+import { parseRoom } from '../transport/classRoom.mjs';
 import { liveActions } from './state/liveShare.mjs';
 
 const hashNow = () => (typeof window !== 'undefined' ? window.location.hash : '');
@@ -33,9 +35,9 @@ const SCREENS = { S0: S0Home, S1: S1Setup, S2: S2Homeroom, S3: S3Collect, S4: S4
 
 /** 화면별 내장 설명([? 설명 보기]). 가이드가 연결되면 가이드 쪽 설명이 대신 열린다. */
 const HELP = {
-  S0: ['맡은 역할을 고르면 그 역할의 화면으로 갑니다.', '처음이라면 아래 "체험하기"로 가상 학생 자료를 써서 미리 해 볼 수 있습니다. 체험이 끝나면 하던 작업이 그대로 돌아옵니다.', '학생 자료는 이 PC 안에서 처리합니다. 담당 선생님이 실시간 현황판 공유를 켰을 때만 현황판 자료가 암호를 걸어 올라갑니다. 이어서 하려면 작업 파일로 저장해 두세요.'],
+  S0: ['맡은 역할을 고르면 그 역할의 화면으로 갑니다.', '처음이라면 아래 "체험하기"로 가상 학생 자료를 써서 미리 해 볼 수 있습니다. 체험이 끝나면 하던 작업이 그대로 돌아옵니다.', '공동 입력은 담당자와 담임의 기기를 직접 연결합니다. 별도의 보기 전용 공유를 켜면 구글 저장소에 현황판이 올라갑니다. 이어서 하려면 작업 파일로 저장해 두세요.'],
   S1: ['학생 명단(엑셀·CSV)을 불러오면 반별 인원을 요약해 보여 줍니다.', '새 학급 수와 정원, 성비 기준을 정한 뒤, 반별 비밀번호를 정해 배포 파일을 만들어 담임 선생님께 드립니다.', '성적은 쓰지 않아도 됩니다. 쓰려면 "성적 미사용" 체크를 풀고 성적 파일을 불러옵니다.'],
-  S2: ['학생마다 학교생활 종합 등급 하나(−3 ~ +3)를 고릅니다. 아직 보지 않은 학생은 "미검토"로 따로 표시됩니다.', '꼭 떨어뜨리거나 함께 두어야 하는 학생이 있으면 관계로 등록합니다.', '모든 학생을 검토한 뒤 [검토 완료 — 제출 파일 만들기]로 만든 파일을 담당 선생님께 전달합니다.'],
+  S2: ['학생마다 학교생활 종합 등급 하나(−3 ~ +3)를 고릅니다. 아직 보지 않은 학생은 "미검토"로 따로 표시됩니다.', '꼭 떨어뜨리거나 함께 두어야 하는 학생이 있으면 관계로 등록합니다.', '공동 입력은 검토 완료를 누르면 담당자에게 반영됩니다. 파일 방식에서는 제출 파일을 만들어 전달하세요.'],
   S3: ['담임 선생님들의 제출 파일을 한꺼번에 끌어다 놓으면 반별 비밀번호로 자동으로 엽니다.', '같은 두 학생에 대해 "분리"와 "동반"이 같이 들어오면 충돌입니다. 프로그램이 대신 고르지 않으니 직접 정해 주세요.', '모든 반이 제출하고 충돌이 정리되면 [자동 반편성 생성]이 켜집니다. 필수 조건은 자동으로 풀리지 않습니다.'],
   S4: ['막대 하나가 한 반입니다. 왼쪽이 −3, 오른쪽이 +3이며 구간을 누르면 학생을 볼 수 있습니다.', '양(+)과 음(−)은 따로 봅니다. 둘을 합친 숫자 하나로 판단하지 않습니다.', '"남은 차이 설명"을 펼치면 반 사이에 차이가 남은 까닭을 볼 수 있습니다. [비교할 안 더 만들기]로 다른 안과 나란히 비교할 수 있습니다.'],
   S5: ['학생을 누르면 고르고, 다른 반 학생을 누르면 맞바꾸기 미리보기가 나옵니다. 한쪽만 고르고 다른 반의 [여기로 옮기기]를 누르면 옮기기입니다.', '🔗 표시가 있는 학생은 필수 동반 묶음이라 함께 움직입니다.', '미리보기가 "불가"이면 필수 조건에 걸린 것이라 적용되지 않습니다. 잘못 바꿨으면 [되돌리기]를 누르세요.'],
@@ -47,13 +49,17 @@ export function App({ tourSlot = null }) {
   const state = useStore();
   const { screen, role } = state;
   // 담임용 링크(#live=배포 ID)로 열면 보기 전용 현황판만 보여 준다.
+  const [room,setRoom] = useState(() => parseRoom(hashNow()));
   const [liveId, setLiveId] = useState(() => boardIdFromHash(hashNow()));
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     // 담당자용 연결 링크: 저장소를 기억하고 담당자 역할로 현황판 화면을 연다.
     const openStore = () => { if (takeStoreLink()) { if (store.get().role !== 'coordinator') actions.setRole('coordinator'); actions.go('S6'); } };
     openStore();
-    const onHash = () => { openStore(); setLiveId(boardIdFromHash(hashNow())); };
+    const onHash = () => {
+      if (store.get().homeroom?.online) return;
+      setRoom(parseRoom(hashNow()));
+      openStore(); setLiveId(boardIdFromHash(hashNow())); };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -68,6 +74,8 @@ export function App({ tourSlot = null }) {
     return () => window.removeEventListener('beforeunload', ask);
   }, [unsaved]);
 
+  if (room && !state.project) return <JoinPage room={room} state={state}/>;
+  if (state.homeroom?.online?.local) return <div class="app"><main class="app-main"><Teacher state={state}/></main></div>;
   if (liveId) return <SLiveView key={liveId} boardId={liveId} />;
 
   const Screen = SCREENS[screen] ?? S0Home;
@@ -102,6 +110,8 @@ export function App({ tourSlot = null }) {
             <ul>{help.map((t, i) => <li key={i}>{t}</li>)}</ul>
           </aside>
         ) : null}
+        <RoomBar state={state}/>
+        {screen === 'S2' && !state.homeroom && !state.tutorial?.active && <JoinLink/>}
         <Screen state={state} />
       </main>
       {slot}

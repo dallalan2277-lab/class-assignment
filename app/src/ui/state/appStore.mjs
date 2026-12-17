@@ -5,6 +5,7 @@
 //   exitTutorialSandbox() 는 보관한 상태를 그대로 되돌린다(체험 중에는 보관한 객체를 절대 건드리지 않는다).
 import { validateProject, activeStudents, deepClone, canonicalJSON, fingerprint, assignmentModeOf, defaultRepairSettings, ASSIGNMENT_MODES } from '../../core/schema/schema.mjs';
 import { parseBasePlan, buildProjectFromBasePlan, matchBasePlanToProject, applyBasePlan as applyBasePlanToProject } from '../../core/importers/basePlan.mjs';
+import { acceptInput, inputChange } from '../../core/collect/online.mjs';
 import { resolveCriteria, diagnoseBase, compareToBase } from '../../core/validator/repairCheck.mjs';
 import { importRoster, buildProjectFromRoster } from '../../core/importers/roster.mjs';
 import { importScores } from '../../core/importers/scores.mjs';
@@ -41,7 +42,7 @@ const PRIORITY_GROUPS = Object.freeze({
 // ---------------------------------------------------------------------------
 function blankState() {
   return {
-    rev: 0,
+    rev: 0, sessionTag: {},
     role: null,            // 'coordinator' | 'homeroom'
     screen: 'S0',
     notice: null,          // { kind:'info'|'ok'|'warn'|'error', text, at }
@@ -59,6 +60,7 @@ function blankState() {
     selection: createSelection(), moveTarget: null, lastChanged: null, changeLog: [],
     finalCheck: null,
     // 담임
+    inputLocked: false, refreshPlanId: null,
     homeroom: null,        // { pkg, draft, selectedId, dirty, savedNote }
     // 튜토리얼
     tutorial: null,        // { active:true, track }
@@ -506,7 +508,7 @@ function commitProject(project, { resetAll = false } = {}) {
   if (resetAll || !state.collector) {
     const collector = errors.length ? null : new Collector(project);
     const patch = { project, projectErrors: errors, collector, packs: [] };
-    if (resetAll || !collector) Object.assign(patch, { plans: {}, planOrder: [], planMeta: {}, activePlanId: null, finalPlanId: null, cards: {}, generations: [], settingsChanged: false, run: { status: 'idle' }, selection: createSelection(), moveTarget: null, finalCheck: null, importReport: null, pendingFiles: [] });
+    if (resetAll || !collector) Object.assign(patch, { sessionTag:{}, inputLocked:false, refreshPlanId:null, changeLog:[], plans: {}, planOrder: [], planMeta: {}, activePlanId: null, finalPlanId: null, cards: {}, generations: [], settingsChanged: false, run: { status: 'idle' }, selection: createSelection(), moveTarget: null, finalCheck: null, importReport: null, pendingFiles: [] });
     set(patch);
     return { ok: errors.length === 0, errors };
   }
@@ -883,10 +885,10 @@ async function openHomeroomFile(bytes, key) {
 /** 제출한 뒤 다시 고치면 새 버전(+1)의 입력 중 자료로 바꾼다. */
 function editableHomeroom() {
   const hr = state.homeroom;
-  if (!hr) return null;
+  if (!hr || hr.online?.locked) return null;
   // 파일을 만드는(암호화하는) 동안에는 입력을 받지 않는다 — 저장되는 파일과 화면 내용이 어긋나지 않게(화면도 함께 잠근다).
   if (state.busy) return null;
-  const draft = hr.draft.status === 'submitted' ? reviseSubmission(hr.draft) : hr.draft;
+  const draft = hr.draft.status === 'submitted' ? reviseSubmission(hr.draft) : hr.online ? deepClone(hr.draft) : hr.draft;
   return { ...hr, draft, dirty: true, savedNote: null };
 }
 /** 저장 파일과 견줄 "입력 내용"(등급·검토 여부·관계)만 뽑는다. */
@@ -997,6 +999,63 @@ async function exportHomeroom(key, { submit = false } = {}) {
     return { ok: false };
   }
 }
+// 공동 입력은 파일 입력과 같은 양식을 쓰되, 전송 확인 전에는 저장됐다고 표시하지 않는다.
+function openOnline({ pkg, draft, base }, online) {
+  const prev = state.homeroom;
+  const selectedId = (prev?.online && pkg.ownStudents.some(s => s.studentId === prev.selectedId) && prev.selectedId)
+    || draft.evaluations.find(e => !e.reviewed)?.studentId || draft.evaluations[0]?.studentId;
+  set({homeroom:{pkg, draft:deepClone(draft), selectedId, dirty:false, online:{...online,base}}});
+}
+function updateOnline(patch) {
+  const hr = state.homeroom;
+  if (hr?.online) set({homeroom:{...hr,online:{...hr.online,...patch}}});
+}
+function lockInputs(value) {
+  if (!state.collector || finalPlanIdOf(state) || state.tutorial?.active) return;
+  set({inputLocked:!!value});
+}
+function inputsLocked(s=state) {
+  return !!(s.inputLocked || finalPlanIdOf(s) || s.tutorial?.active || s.projectErrors?.length);
+}
+
+// 자동 저장으로 교체된 임시 사본만 정리한다. 원래 편성 기록과 다른 안의 자료는 보존한다.
+function releaseUnusedSnapshot(id) {
+  if (state.generations.some(g => g.snapshotId === id)) return;
+  for (const {plan} of state.collector.plans.values()) if (plan.snapshotId === id) return;
+  state.collector.snapshots.delete(id);
+}
+
+// 유지 중인 배정에 새 조건만 반영한다. 과거 안·확정안과 다른 기준으로 만든 안은 건드리지 않는다.
+function refreshInputs(id) {
+  const c = id && id === state.activePlanId && ctxOf();
+  if (!c || c.plan.status !== 'draft' || c.incompatible) return {};
+  if (c.baseStale || c.settingsChanged) return {refreshPlanId:id};
+  const res = state.collector.createSnapshot();
+  if (!res.ok) return {refreshPlanId:id};
+  if (!instanceOf(state,res.snapshot).r.ok) {
+    releaseUnusedSnapshot(res.snapshot.snapshotId);
+    return {refreshPlanId:id};
+  }
+  const plan = Object.freeze({...c.plan,snapshotId:res.snapshot.snapshotId,version:c.plan.version+1,
+    undoStack:Object.freeze([]),redoStack:Object.freeze([])});
+  if (!state.collector.registerPlan(plan).ok) return {refreshPlanId:id};
+  releaseUnusedSnapshot(c.plan.snapshotId);
+  return {plans:{...state.plans,[id]:plan}, refreshPlanId:null, selection:createSelection(),moveTarget:null,
+    lastChanged:null, cards:{}};
+}
+function saveInput(id, message, actor='teacher') {
+  if (!state.collector || inputsLocked() || !state.collector.classIds.includes(id)) return {error:'locked'};
+  if (state.busy) return {error:'busy'};
+  const refresh = state.activePlanId;
+  let result;
+  try { result = acceptInput(state.collector,id,message,actor); }
+  catch { return {error:'invalid'}; }
+  if (result.error) return result;
+  set({changeLog:[...state.changeLog,result.entry],finalCheck:null,...refreshInputs(refresh)});
+  retireStaleRun();
+  return {ok:true};
+}
+
 function closeHomeroom() { set({ homeroom: null }); }
 
 // ---------------------------------------------------------------------------
@@ -1004,13 +1063,22 @@ function closeHomeroom() { set({ homeroom: null }); }
 // ---------------------------------------------------------------------------
 /** 제출 파일 여러 개를 한 번에 연다. 열리지 않은 파일은 pendingFiles 로 남겨 파일별 비밀번호를 받는다. */
 async function importSubmissionFiles(files, { fileKeys = null } = {}) {
+  if (state.inputLocked || finalPlanIdOf(state)) { say('warn','입력이 잠겨 있어 제출 파일을 받을 수 없습니다.'); return {ok:false}; }
   const { collector } = state;
   if (!collector) return null;
   const myEpoch = epoch;
   set({ busy: `제출 파일 ${files.length}개를 여는 중입니다…` });
   try {
+    const replaced = [];
+    const onlineClasses = new Set(state.changeLog.filter(e => e.kind === 'classInput').map(e => e.id));
     const res = await batchImportEncryptedSubmissions({
       files, collector,
+      confirmReplacement(id,prev,next,file) {
+        if (!onlineClasses.has(id)) return undefined;
+        const label = collector.project.currentClasses.find(c => c.currentClassId === id).label;
+        return globalThis.confirm?.(`${label}의 공동 입력을 파일 내용으로 바꿀까요?\n파일명  ${file}\n현재 검토 ${prev.reviewedCount}명 · 관계 ${prev.relations.length}건\n파일 검토 ${next.reviewedCount}명 · 관계 ${next.relations.length}건\n확인을 누르면 이 반의 등급과 관계 전체를 교체합니다. 취소하면 기존 입력을 유지합니다.`) ?? false;
+      },
+      onReplacement(prev,next) { replaced.push(inputChange(prev,next,'file')); },
       classPasswords: state.keyMode === 'perClass' ? state.classKeys : null,
       commonPassword: state.keyMode === 'common' ? state.commonKey : null,
       filePasswords: fileKeys,
@@ -1023,6 +1091,7 @@ async function importSubmissionFiles(files, { fileKeys = null } = {}) {
       busy: null,
       importReport: { report: [...prev.filter((r) => !names.has(r.file)), ...res.report], summary: res.summary, at: Date.now() },
       pendingFiles: [...state.pendingFiles.filter((f) => !names.has(f.name)), ...files.filter((f) => stillNeeded.has(f.name))],
+      ...(replaced.length ? {changeLog:[...state.changeLog,...replaced],...refreshInputs(state.activePlanId)} : {}),
       finalCheck: null,
     });
     retireStaleRun();
@@ -1042,13 +1111,13 @@ function clearImportReport() { set({ importReport: null }); }
 function previewResolution(conflictKey, keepRelationKeys) { return state.collector?.previewResolution(conflictKey, { keepRelationKeys }) ?? { ok: false, code: 'UNKNOWN_CONFLICT' }; }
 function resolveConflict(conflictKey, { keepRelationKeys, resolvedBy, note }) {
   const r = state.collector.resolveConflict(conflictKey, { keepRelationKeys, resolvedBy: String(resolvedBy ?? '').trim(), note: String(note ?? '').trim() });
-  set({ finalCheck: null });
+  set({ finalCheck: null, ...refreshInputs(state.refreshPlanId) });
   retireStaleRun();
   return r;
 }
 function withdrawResolution(conflictKey) {
   const r = state.collector.withdrawResolution(conflictKey);
-  set({ finalCheck: null });
+  set({ finalCheck: null, ...refreshInputs(state.refreshPlanId) });
   retireStaleRun();
   return r;
 }
@@ -1244,7 +1313,7 @@ function resetRun() { set({ run: { status: 'idle' } }); }
 // ---------------------------------------------------------------------------
 function selectPlan(planId) {
   if (!state.plans[planId] || planId === state.activePlanId) return;
-  set({ activePlanId: planId, selection: createSelection(), moveTarget: null, finalCheck: null });
+  set({ activePlanId: planId, selection: createSelection(), moveTarget: null, finalCheck: null, refreshPlanId:null });
 }
 const cardKey = (plan) => `${plan.planId}@${plan.version}`;
 /** 편차 설명 카드 계산(Worker). 같은 편성안·같은 버전이면 다시 계산하지 않는다. */
@@ -1365,6 +1434,7 @@ function runFinalCheck() {
   return finalCheck;
 }
 function confirmFinal() {
+  if (state.busy) { say('warn','진행 중인 작업이 끝난 뒤 확정해 주세요.'); return {ok:false}; }
   const c = ctxOf();
   const fc = state.finalCheck;
   if (!c || !fc || fc.planId !== c.plan.planId || fc.version !== c.plan.version) { say('warn', '확정 전에 독립 검증을 먼저 다시 실행해 주세요.'); return { ok: false }; }
@@ -1457,8 +1527,9 @@ async function saveWorkspace(key) {
   try {
     const generations = state.generations.map((g) => ({ ...g, planMeta: Object.fromEntries(state.planOrder.filter((id) => state.planMeta[id]?.generationId === g.generationId).map((id) => [id, state.planMeta[id]])) }));
     const ws = collector.toWorkspace({ generations, changeLog: state.changeLog });
+    // 공동 입력 초대 암호와 연결 정보는 저장하지 않는다.
     // [F4] 지금 보고 있는 안과 최종 출력 대상(마지막으로 확정한 안)을 함께 저장해, 열 때 그대로 되살린다.
-    ws.view = { activePlanId: state.activePlanId ?? null, finalPlanId: finalPlanIdOf(state) };
+    ws.view = { inputLocked:state.inputLocked, refreshPlanId:state.refreshPlanId, activePlanId: state.activePlanId ?? null, finalPlanId: finalPlanIdOf(state) };
     const bytes = await packWorkspace(ws, key);
     if (myEpoch !== epoch) return { ok: false };
     const fileName = `반편성_작업파일_${new Date().toISOString().slice(0, 10)}.classpack`;
@@ -1506,7 +1577,7 @@ async function loadWorkspace(bytes, key) {
   state = {
     ...blankState(), rev: state.rev + 1, role: 'coordinator', tutorial: state.tutorial,
     project: deepClone(collector.project), collector, plans, planOrder, planMeta, activePlanId, finalPlanId,
-    generations, changeLog: back.changeLog,
+    generations, changeLog: back.changeLog, inputLocked:!!view.inputLocked, refreshPlanId:has(view.refreshPlanId) ? view.refreshPlanId : null,
     screen: planOrder.length ? 'S4' : 'S3',
     notice: { kind: 'ok', text: '작업 파일을 불러왔습니다. 반별 비밀번호는 파일에 저장되지 않으므로, 제출 파일을 더 받으려면 다시 입력해 주세요.', at: Date.now() },
   };
@@ -1569,9 +1640,11 @@ function sandboxState(data) {
  */
 const TOUR_BUSY_TEXT = (busy) => `${String(busy).replace(/[…\s]+$/, '')}… 이 일이 끝나면 가이드를 열 수 있습니다. 잠시 뒤 다시 눌러 주세요.`;
 /** 오래 걸리는 일(파일 암호화 등)을 하는 중이면 그 안내 문장, 아니면 null. 이때는 가이드(체험)를 시작하지 않는다. */
-const tourBlockedBy = () => (state.busy && !stash ? state.busy : null);
+const tourBlockedBy = () => state.roomOpen ? '공동 입력 중입니다' : (state.busy && !stash ? state.busy : null);
+function setRoomOpen(value) { if (!!state.roomOpen !== value) set({roomOpen:value}); }
 
 function enterTutorialSandbox(sandboxData) {
+  if (state.roomOpen) return {ok:false,code:'ROOM_OPEN'};
   if (stash) exitTutorialSandbox();
   if (state.run.status === 'running') { killEngine(); state = { ...state, run: { status: 'cancelled' } }; }
   let next;
@@ -1673,6 +1746,10 @@ function tutorialTrackOf(s = state) {
  * @param {{ view?:'coach'|'free' }} [opts] view 'free' = 가이드 없이 연습 자료로 자유롭게 살펴보기(트랙을 고른 요청만)
  */
 function requestTour(kind, opts = {}) {
+  if (kind !== 'help' && state.roomOpen) {
+    say('warn','담임 연결을 유지하려면 공동 입력을 마친 뒤 가이드를 열어 주세요. 지금은 설명 보기를 이용할 수 있습니다.');
+    return;
+  }
   if (kind !== 'help' && tourBlockedBy()) { say('warn', TOUR_BUSY_TEXT(state.busy)); return; }
   const track = TOUR_TRACKS.includes(kind) ? kind : kind === 'tutorial' ? tutorialTrackOf() : null;
   const view = track && opts?.view === 'free' ? 'free' : track ? 'coach' : null;
@@ -1687,11 +1764,13 @@ function requestTour(kind, opts = {}) {
 function clearTourRequest() { if (state.tourRequest) set({ tourRequest: null }); }
 
 export const actions = {
+  setRoomOpen,
   go, setRole, goHome, clearNotice, toggleHelp, say,
   importRosterInput, applyRoster, importScoresInput, applyScores, setAcademicOff,
   chooseMode, importBasePlanInput, rereadBaseImport, clearBaseImport, applyBasePlan, setRepairSettings, applyWhatIf, runRepair,
   setTargetClassCount, setTargetClass, setAllClassSizes, setGenderRule, setPriorities, addFixed, removeFixed,
   setKeyMode, setClassKey, setCommonKey, buildPacks, downloadPack,
+  openOnline, updateOnline, saveInput, inputsLocked, lockInputs,
   openHomeroomFile, selectHomeroomStudent, setGrade, confirmGrade, unreviewGrade, confirmAllUnreviewed, addHomeroomRelation, removeHomeroomRelation, exportHomeroom, closeHomeroom,
   importSubmissionFiles, retryPendingFiles, dropPendingFile, clearImportReport, previewResolution, resolveConflict, withdrawResolution,
   generate, cancelRun, resetRun, selectPlan, requestCard, previewSuggestion,

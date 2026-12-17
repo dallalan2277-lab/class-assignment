@@ -23,7 +23,7 @@ export function S0Home({ state }) {
     <div class="page">
       <div class="page-head">
         <h1>중학교 반편성</h1>
-        <p>담임 선생님이 자기 반을 입력하면 자동으로 모아 한 번에 반을 나누고, 학년 선생님들이 함께 보며 고쳐 확정합니다. 설치 없이 이 창에서 바로 쓰고, 학생 자료는 이 PC 안에서 처리합니다. 실시간 현황판 공유를 켰을 때만 현황판 자료가 암호를 걸어 올라갑니다.</p>
+        <p>담임 선생님이 자기 반을 입력하면 자동으로 모아 한 번에 반을 나누고, 학년 선생님들이 함께 보며 고쳐 확정합니다. 설치 없이 기기끼리 직접 연결하거나 파일로 참여할 수 있습니다. 별도 보기 전용 공유를 켜면 현황판 자료가 구글 저장소에 올라갑니다.</p>
       </div>
 
       {state.project || state.homeroom ? (
@@ -45,7 +45,7 @@ export function S0Home({ state }) {
           </button>
           <button type="button" class="role-card" data-tour="s0-role-homeroom" onClick={() => actions.setRole('homeroom')}>
             <strong>담임 선생님</strong>
-            <span>담당자에게 받은 우리 반 파일을 열어 학생별 등급과 관계를 입력하고 제출 파일을 만듭니다.</span>
+            <span>담당자가 보낸 링크와 우리 반 암호로 등급과 관계를 입력합니다. 파일로도 참여할 수 있습니다.</span>
           </button>
         </div>
       </section>

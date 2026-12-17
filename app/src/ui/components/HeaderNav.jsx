@@ -85,7 +85,7 @@ export function HeaderNav({ state }) {
         </nav>
       ) : null}
       <div class="header-tools">
-        <span class="privacy-badge" title="학생 자료는 이 브라우저 창의 메모리에서 처리합니다. 담당 선생님이 실시간 현황판 공유를 켰을 때만, 현황판 자료가 암호를 걸어 선생님 구글 계정의 저장소로 올라갑니다.">학생 자료는 이 PC에서 처리 · 현황판 공유 때만 올라감</span>
+        <span class="privacy-badge" title="공동 입력은 기기끼리 직접 연결합니다. 별도의 보기 전용 공유는 구글 저장소를 사용합니다.">공동 입력은 기기 간 직접 연결</span>
         {share.on && role === 'coordinator' ? (
           <button type="button" class="btn btn--ghost" title="지금 편성안이 담임 화면에 올라가고 있습니다. 누르면 현황판 화면으로 갑니다." onClick={() => actions.go('S6')}>
             <span class="badge badge--ok">현황판 공유 중</span>

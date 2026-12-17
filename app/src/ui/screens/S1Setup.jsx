@@ -1,6 +1,7 @@
 // S1 — 담당자 준비: 편성 방식 고르기 →
 //   전체 자동: ① 명단 ② 성적 ③ 새 학급 설정·학급 고정 ④ 학급별 배포 파일
 //   보정(G2A): ① 기초 반편성 엑셀(또는 명단만 먼저) ② 새 학급(기초 배정안에서, 읽기 전용)·학급 고정 ③ 학급별 배포 파일
+import { RoomPanel, FileOption } from '../components/OnlineRoom.jsx';
 import { useMemo, useState } from 'preact/hooks';
 import { actions, selectors, readFileBytes, MIN_PASSWORD_LENGTH } from '../state/appStore.mjs';
 import { lookupsOf } from '../state/lookups.mjs';
@@ -581,7 +582,8 @@ function RepairSetup({ state }) {
         <>
           <RepairGenderRule state={state} />
           {project.baseAssignment ? <FixedSection state={state} /> : null}
-          <DistributeSection state={state} no={project.baseAssignment ? '③' : '②'} />
+          <RoomPanel state={state}/>
+          <FileOption><DistributeSection state={state} no={project.baseAssignment ? '③' : '②'} /></FileOption>
         </>
       ) : null}
     </>
@@ -625,7 +627,8 @@ export function S1Setup({ state }) {
             <ClassSettings state={state} />
             <FixedSection state={state} />
           </div>
-          <DistributeSection state={state} />
+          <RoomPanel state={state}/>
+          <FileOption><DistributeSection state={state} /></FileOption>
         </>
       ) : null}
       <StartOverSection state={state} />
