@@ -162,7 +162,10 @@ export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, w
     movedCount: changes.length,
     hardBefore: b.hard, hardAfter: a.hard, preferBefore: b.prefer, preferAfter: a.prefer, burdenBefore: b.burden, burdenAfter: a.burden,
     minimalityProven,
-    ...(resize ? { resizeLevel, minimumMoves: resize.minimumMoves } : {}),
+    ...(resize ? {
+      resizeLevel, minimumMoves: resize.minimumMoves,
+      extraMoves: minimalityProven ? Math.max(0, after.plan.compare.moved - resize.minimumMoves) : 0,
+    } : {}),
     ...(mode !== 'repair' ? { ranges: classRanges(after.plan.classes, nextStudents) } : {}),
     ...(after.plan.compare ? { baseMovedCount: after.plan.compare.moved } : {}),
   };

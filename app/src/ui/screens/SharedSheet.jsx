@@ -77,7 +77,10 @@ export function SharedSheet() {
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null); // 두 탭이 함께 쓰는 "고른 학생"
   const [jump, setJump] = useState(null); // { tab, ids } 다른 탭에서 "그 학생 줄로 가기"
-  const [auto, setAuto] = useState({ running: null, result: null, applying: false, doneMsg: '', undo: null });
+  const [auto, setAuto] = useState({
+    running: null, result: null, applying: false, doneMsg: '', undo: null,
+    resizeLevel: 'compromise', emphasis: {}, resizeHistory: null,
+  });
 
   // 알림(토스트): 한 번에 하나. { key, message, undoAction?, durationMs? }. 자동 반영 되돌리기(auto.undo)가 있으면 그것이 먼저.
   const [toast, setToast] = useState(null);

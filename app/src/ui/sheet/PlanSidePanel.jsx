@@ -91,7 +91,7 @@ function Delta({ label, before, after, compare = false }) {
   return <tr><th scope="row">{label}</th><td class={tone}>{before} → {after}</td></tr>;
 }
 
-function Changes({ preview, analysis, anyScore }) {
+function Changes({ preview, analysis, anyScore, onGo }) {
   const { hard, prefer, burden, classes, baseMoved } = preview;
   const sexes = (x) => `${x.M}/${x.F}`;
   const signs = ({ gradeCounts: g }) => `${g[-3] + g[-2] + g[-1]}/${g[1] + g[2] + g[3]}`;
@@ -107,7 +107,9 @@ function Changes({ preview, analysis, anyScore }) {
         [hard.resolved, '해결'], [prefer.introduced, '권장 조건 위반 증가'],
         [burden.introduced, '쏠림 증가'], [burden.revealed, '배정을 다 채워 확인된 쏠림']].map(([items, label]) => items.length > 0 && (
         <div key={label} class={items === hard.introduced || items === hard.worsened ? 'field-error' : 'small'}>
-          <strong>{label} {items.length}건</strong>{items.map((p, i) => <p key={i}>{p.text}</p>)}
+          <strong>{label} {items.length}건</strong>{items.map((p, i) => (
+            <button type="button" key={i} class="problem-card" onClick={() => onGo(p)}>{p.text}</button>
+          ))}
         </div>
       ))}
       {Object.entries(classes).map(([no, { before, after }]) => (
@@ -126,11 +128,14 @@ function Changes({ preview, analysis, anyScore }) {
   );
 }
 
-export function MovePreview({ selection, operation, preview, analysis, anyScore, byId, relBy, bundles, move, gather, clear,
+export function MovePreview({ selection, operation, preview, onGo, analysis, anyScore, byId, relBy, bundles, move, gather, clear,
   apply, offline, busy, history, undo, goInput }) {
   const { a, b, target } = selection;
   const split = [a, b].find((s) => s && bundles.get(s.id)?.split);
-  const verdict = preview?.verdict ?? (operation && !operation.ok ? 'BLOCKED' : null);
+  // 빈 반을 채워도 정원 미달은 같은 문제로 계속 집계된다. 허용된 이동에만 해결된 부분을 알린다.
+  const filled = preview?.ok && analysis.plan.resize && Object.values(preview.classes)
+    .find(({ before, after }) => before.size === 0 && after.size > 0);
+  const verdict = filled ? 'RESOLVES' : preview?.verdict ?? (operation && !operation.ok ? 'BLOCKED' : null);
   const moves = preview?.moves ?? [a, b].filter(Boolean).map((s) => ({ studentId: s.id, from: s.newClass }));
   const related = moves.filter((m) => relBy.get(m.studentId)?.length);
   return (
@@ -156,6 +161,8 @@ export function MovePreview({ selection, operation, preview, analysis, anyScore,
           {operation && !operation.ok && <p class="field-error">{operation.message}</p>}
           {split && !preview && <GatherButtons key={split.id} id={split.id} bundles={bundles} gather={gather} />}
           {operation?.notices?.length > 0 && <span class="small">꼭 같은 반 묶음도 함께 배정합니다.</span>}
+          {filled && <p class="small">새 {filled.after.classNo}반이 더 이상 비어 있지 않습니다.
+            {filled.after.size < analysis.plan.resize.minSize && ' 아직 정원에는 미달합니다.'}</p>}
           {preview?.hard.remaining.length > 0 && <span class="small">남음 {preview.hard.remaining.length}건</span>}
           {offline && <p class="plan-note">연결이 끊겼습니다. 다시 연결하면 적용하거나 되돌릴 수 있습니다.</p>}
           <div class="preview-box-actions">
@@ -163,7 +170,7 @@ export function MovePreview({ selection, operation, preview, analysis, anyScore,
             {preview?.ok && <button type="button" class="btn btn--primary" disabled={offline || busy || !preview.moves.length}
               onClick={apply}>{b ? '교환 적용' : '이동 적용'}</button>}
           </div>
-          {preview && <Changes preview={preview} analysis={analysis} anyScore={anyScore} />}
+          {preview && <Changes preview={preview} onGo={onGo} analysis={analysis} anyScore={anyScore} />}
           {related.length > 0 && <details>
             <summary>학생별 관계 보기</summary>
             {related.map(({ studentId }) => <div key={studentId}>
@@ -193,7 +200,7 @@ export function AutoAssignView({ analysis, control, byId, goInput, openImport, o
   const { result, running, stale, applying, doneMsg, error: err, askRun: start } = control;
   const { total, canRun } = analysis;
   const blockers = canRun.blockers;
-  const runLabel = analysis.settings.mode === 'repair' ? '자동 보정' : '자동 편성';
+  const { runLabel } = control;
   const s = result?.ok ? result.summary : null;
   const perClass = (ids) => {
     const m = new Map();
@@ -242,17 +249,48 @@ export function AutoAssignView({ analysis, control, byId, goInput, openImport, o
       {result?.ok ? (
         <div class="stack" data-testid="auto-preview" data-moved={result.changes.length}>
           <h3>미리 보기 <span class="small muted">아직 표에는 반영하지 않았습니다</span></h3>
-          <p class="plan-preview-head">
+          <div class="plan-preview-head">
             <strong>{total}명 중 {total - result.changes.length}명 그대로, {result.changes.length}명 변경</strong>
-            <span> · 꼭 고칠 문제 {s.hardBefore} → {s.hardAfter}건</span>
-            <span> · 되도록 조건 {s.preferBefore} → {s.preferAfter}건</span>
-            {s.burdenBefore || s.burdenAfter ? <span> · 지도 부담 쏠림 {s.burdenBefore} → {s.burdenAfter}건</span> : null}
-            {s.baseMovedCount != null ? <span> · 기초 배정에서 {s.baseMovedCount}명 변경</span> : null}
-          </p>
+            <p class="plan-preview-summary">
+              <span>꼭 고칠 문제 {s.hardBefore} → {s.hardAfter}건</span>
+              {' · '}<span>되도록 조건 {s.preferBefore} → {s.preferAfter}건</span>
+              {s.burdenBefore || s.burdenAfter ? <>{' · '}<span>지도 부담 쏠림 {s.burdenBefore} → {s.burdenAfter}건</span></> : null}
+              {s.baseMovedCount != null ? <>{' · '}<span>기초 배정에서 {s.baseMovedCount}명 변경</span></> : null}
+            </p>
+          </div>
           {result.mode === 'repair' ? (
             <p data-testid="auto-minimal">{s.minimalityProven ? '가장 적게 옮기는 방법임을 확인했습니다.' : '찾은 것 중 가장 적게 옮기는 방법입니다.'}</p>
           ) : null}
-          <p class="small muted">{result.mode === 'repair'
+          {s.ranges && <p class="small muted" data-testid="auto-choices">{result.choices}</p>}
+          {s.ranges ? <div>
+            <p class="small" id="plan-ranges-title">반별 차이 (가장 큰 반 − 가장 작은 반)</p>
+            {/* 검토 판은 좁다. 여덟 값을 한 줄에 두면 옆으로 잘리므로 사람 수 네 칸·점수 네 칸 두 줄로 나눈다. */}
+            <div class="table-wrap plan-ranges-wrap" role="group" aria-labelledby="plan-ranges-title" data-testid="resize-ranges">
+              <table class="table plan-ranges">
+                <thead><tr>
+                  <th scope="col">인원</th><th scope="col">남</th><th scope="col">여</th><th scope="col">이전 반 출신</th>
+                </tr></thead>
+                <tbody><tr>
+                  <td>{s.ranges.size}명</td><td>{s.ranges.M}명</td><td>{s.ranges.F}명</td><td>{s.ranges.mixing}명</td>
+                </tr></tbody>
+              </table>
+              <table class="table plan-ranges">
+                <thead><tr>
+                  <th scope="col">음의 합계</th><th scope="col">양의 합계</th><th scope="col">총합 점수</th>
+                  <th scope="col">평균 {result.scoreKind === 'rank' ? '석차' : '성적'}</th>
+                </tr></thead>
+                <tbody><tr>
+                  <td>{s.ranges.negSum}점</td><td>{s.ranges.posSum}점</td><td>{s.ranges.totalScore}점</td>
+                  <td>{s.ranges.scoreMean == null ? '자료 부족' : s.ranges.scoreMean.toFixed(2) + (result.scoreKind === 'rank' ? '등' : '점')}</td>
+                </tr></tbody>
+              </table>
+            </div>
+          </div> : null}
+          <p class="small muted">{result.mode === 'resize' ? <>
+            정원 때문에 기초 배정에서 적어도 {s.minimumMoves}명이 옮겨야 합니다.{' '}
+            {s.minimalityProven ? '이 단계에서 가장 적게 옮기는 방법임을 확인했습니다.' : '더 적게 옮기는 방법이 있을 수 있습니다.'}
+            {s.extraMoves > 0 && ` ${s.resizeLevel === 'compromise' ? '절충 기준과 꼭 지킬 관계·고정된 반' : '꼭 지킬 관계와 고정된 반'} 때문에 정원만 따질 때보다 ${s.extraMoves}명 더 옮깁니다.`}
+          </> : result.mode === 'repair'
             ? '"변경"은 지금 표의 새 반과 견준 것입니다. 보정은 늘 기초 반에서 다시 출발하므로, 손으로 고친 새 반이 기초 반으로 돌아가는 학생도 여기에 나옵니다.'
             : '"변경"은 지금 표의 새 반과 견준 것입니다. 전체 자동 편성은 반을 처음부터 다시 짭니다.'}</p>
           {result.changes.length ? (

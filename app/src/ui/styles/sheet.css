@@ -171,8 +171,9 @@ details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
 .plan-criteria > summary { gap: var(--sp-2); }
 .plan-criteria > summary strong { white-space: nowrap; }
 .plan-settings .field:has(.seg--fill) { max-width: 100%; }
-.plan-ranges-wrap { width: fit-content; max-width: 100%; margin-top: var(--sp-1); }
-.table.plan-ranges { width: max-content; }
+.plan-ranges-wrap { width: 100%; margin-top: var(--sp-1); }
+.table.plan-ranges { width: 100%; table-layout: fixed; }
+.table.plan-ranges + .table.plan-ranges { border-top: 1px solid var(--line); }
 .plan-criteria > summary .small { font-weight: 400; text-wrap: balance; }
 .plan-run { gap: var(--sp-2) var(--sp-3); }
 .plan-running { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 600; color: var(--info-fg); }
@@ -182,7 +183,7 @@ details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
 .plan-blockers li { gap: var(--sp-1) var(--sp-3); flex-wrap: wrap; }
 .plan-blockers li > span { flex: 1 1 24rem; min-width: 0; }
 .plan-preview { padding: var(--sp-4); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: var(--radius); }
-.plan-preview-head + p span { white-space: nowrap; }
+.plan-preview-summary span { white-space: nowrap; }
 .plan-preview-head { font-size: var(--fs-md); }
 .plan-changes { max-height: 16rem; max-width: 40rem; }
 .plan-export { border-top: 1px solid var(--line); padding-top: var(--sp-3); gap: var(--sp-2); }
@@ -203,9 +204,10 @@ details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
 .plan-problem:hover { background: var(--accent-soft); }
 .plan-problem:focus-visible { outline: 2px solid var(--accent-vivid); outline-offset: -2px; }
 
-.plan-stats .score-neg { color: var(--err-fg); }
-.plan-stats .score-pos { color: var(--ok-fg); }
-.plan-stats th, .plan-stats td, .plan-ranges th, .plan-ranges td { white-space: nowrap; padding: var(--sp-1) var(--sp-2); }
+:is(.plan-stats, .balance-table) .score-neg { color: var(--err-fg); }
+:is(.plan-stats, .balance-table) .score-pos { color: var(--ok-fg); }
+.plan-stats th, .plan-stats td { white-space: nowrap; padding: var(--sp-1) var(--sp-2); }
+.table.plan-ranges :is(thead th, td) { padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); letter-spacing: -0.02em; font-size: var(--fs-sm); white-space: normal; word-break: keep-all; vertical-align: bottom; position: static; }
 .plan-stats thead .grade { font-size: 0.75rem; padding-inline: 5px; }
 .plan-stats .mini-bar { min-width: 8rem; }
 
@@ -238,7 +240,7 @@ details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
   .plan-settings .seg--fill .seg-btn { min-width: 0; flex: 1 1 0; padding-inline: 0; letter-spacing: -0.02em; }
 }
 /* 표 화면의 되돌리기 알림: 좁은 화면에서도 단추 글자가 줄바꿈되지 않게 */
-body:has(.sheet-tabs) .undo-toast .btn:not(.btn--ghost) { white-space: nowrap; flex: none; }
+body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space: nowrap; flex: none; }
 
 @media (max-width: 389px) {
   .plan-settings .seg--fill { flex-direction: column; }
@@ -684,6 +686,21 @@ body:has(.sheet-tabs) .undo-toast .btn:not(.btn--ghost) { white-space: nowrap; f
    ════════════════════════════════════════════════════════════════════════════════ */
 .plan-tab { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .plan-tab .plan-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px var(--sp-3); min-height: 36px; padding: 0; background: none; border: 0; }
+.plan-bar .modal-backdrop { grid-template-columns: minmax(0, 1fr); }
+.plan-bar .modal { max-height: calc(100dvh - 2 * var(--sp-4)); word-break: keep-all; overflow-wrap: anywhere; }
+.plan-bar .modal > .stack { overflow-y: auto; min-height: 0; padding: var(--sp-1); }
+.plan-bar .modal > :is(h2, .row) { flex: none; }
+.plan-bar .modal .plan-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.plan-bar .modal .seg--fill { width: 100%; flex-wrap: nowrap; }
+.plan-bar .modal .seg--fill .seg-btn { min-width: 0; flex: 1 1 0; padding-inline: 0; font-size: var(--fs-sm); }
+.plan-bar .modal .plan-criteria { padding-inline: var(--sp-3); }
+.plan-bar .modal .plan-criteria[open] { padding-block: var(--sp-3); }
+.plan-bar .modal .plan-criteria > p { margin-top: var(--sp-2); }
+@media (max-width: 560px) {
+  .plan-bar .modal > .stack > strong { font-size: var(--fs-sm); }
+  .plan-bar .modal-backdrop { padding-inline: var(--sp-2); }
+  .plan-bar .modal { padding: var(--sp-3); gap: var(--sp-2); }
+}
 .plan-tab .plan-bar-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--sp-3); min-width: 0; }
 .plan-tab .plan-bar-title h2 { font-size: var(--fs-lg); }
 .plan-tab .plan-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
@@ -724,6 +741,12 @@ body:has(.sheet-tabs) .undo-toast .btn:not(.btn--ghost) { white-space: nowrap; f
 .balance-table :is(th, td) { height: 28px; padding: 0 var(--sp-2); border-bottom: 1px solid var(--line); white-space: nowrap; text-align: right; }
 .balance-table thead th { height: 30px; font-size: 0.75rem; font-weight: 600; color: var(--text-muted); background: var(--panel); }
 .balance-table :is(th, td):first-child { text-align: left; font-weight: 700; }
+@media (max-width: 900px) {
+  .balance-table :is(th, td) { padding-inline: var(--sp-1); }
+  .balance-table tbody th { position: sticky; left: 0; background: var(--surface); }
+  .balance-table thead { z-index: 1; }
+  .balance-table thead th:first-child { position: sticky; left: 0; }
+}
 .balance-table td.is-bar { width: 40%; min-width: 12rem; text-align: left; }
 .balance-table tr.is-target > * { background: var(--warn-bg); }
 .balance-table td.is-bad { color: var(--err-fg); font-weight: 700; }

@@ -46,6 +46,11 @@ function Distribution({ stat, max }) {
   );
 }
 
+function ScoreCell({ value, total = false }) {
+  const signed = value > 0 ? `+${value}` : String(value);
+  return <td class={`num ${value < 0 ? 'score-neg' : value > 0 ? 'score-pos' : ''}`}>{total ? <strong>{signed}</strong> : signed}</td>;
+}
+
 export function ClassBalanceTable({ analysis, anyScore, onGo }) {
   const { plan, settings } = analysis;
   const [expanded, setExpanded] = useState(null);
@@ -68,11 +73,12 @@ export function ClassBalanceTable({ analysis, anyScore, onGo }) {
             <th scope="col">새 반</th><th scope="col">인원</th><th scope="col">남/여</th>
             {GRADES_ASC.map((g) => <th key={g} scope="col">{fmtGrade(g)}</th>)}
             <th scope="col" style={{ textAlign: 'center' }}>음(−) ◀ 0 ▶ 양(+) · 인원</th>
+            <th scope="col">음의 합계</th><th scope="col">양의 합계</th><th scope="col">총합 점수</th>
             {anyUn && <th scope="col">아직 안 봄</th>}
             {anyScore && <th scope="col">{academicMeanLabel(settings.scoreKind)}</th>}
           </tr></thead>
           <tbody>{plan.classes.map((x) => (
-            <tr key={x.classNo} data-class-no={x.classNo} data-size={x.size} style={{ cursor: 'pointer' }}
+            <tr key={x.classNo} data-class-no={x.classNo} data-size={x.size} data-neg={x.negSum} data-pos={x.posSum} data-total={x.totalScore} style={{ cursor: 'pointer' }}
               onClick={() => onGo({ classNos: [x.classNo] })}>
               <th scope="row">
                 <button type="button" style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', font: 'inherit', cursor: 'pointer' }}>새 {x.classNo}반</button>
@@ -81,6 +87,7 @@ export function ClassBalanceTable({ analysis, anyScore, onGo }) {
               <td>{x.size}</td><td>{x.M}/{x.F}</td>
               {GRADES_ASC.map((g) => <td key={g}>{x.gradeCounts[g]}</td>)}
               <td class="is-bar"><Distribution stat={x} max={max} /></td>
+              <ScoreCell value={x.negSum} /><ScoreCell value={x.posSum} /><ScoreCell value={x.totalScore} total />
               {anyUn && <td>{x.unreviewed}</td>}{anyScore && <td>{fmt1(x.scoreMean)}</td>}
             </tr>
           ))}</tbody>
