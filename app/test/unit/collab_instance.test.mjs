@@ -8,11 +8,11 @@ import { demoSheet, demoStudents, relationProblem, isValidStudent, BASE_FIELD } 
 import { DEFAULT_BALANCE, ENGINE_SCHEMA_VERSION } from '../../src/core/adapter/toEngineInstance.mjs';
 import { validateHard } from '../../src/core/validator/validator.mjs';
 
-/** 가상 136명 5반(등급은 모두 확인한 값으로 채움). */
-function demo({ grades = true, base = true } = {}) {
+/** 연습용 표에 저장 시 생기는 학생·관계 식별자를 붙인다. */
+function demo({ base = true } = {}) {
   const d = demoSheet();
   const students = d.students.map((s, i) => ({
-    id: `d${i}`, ...s, grade: grades ? ((i * 3) % 7) - 3 : null,
+    id: `d${i}`, ...s,
     ...(base ? {} : { baseClass: undefined, newClass: null }),
   }));
   const relations = d.relations.map((r, j) => ({ id: `r${j}`, type: r.type, members: r.memberIdx.map((i) => `d${i}`), ...(r.classNo ? { classNo: r.classNo } : {}), note: r.note }));
@@ -224,7 +224,8 @@ test('cells: 기초 반 필드·관계 모양 검사·보정 연습용 가상 �
   const d = demoSheet();
   assert.equal(d.students.length, 136);
   assert.equal(d.classCount, 5);
-  assert.ok(d.students.every((x) => x.name.endsWith('(가상)') && x.baseClass === x.newClass && x.grade === null));
+  assert.ok(d.students.every((x) => x.name.endsWith('(가상)') && x.baseClass === x.newClass && Number.isInteger(x.grade) && isValidStudent(x)));
+  assert.deepEqual(d.students.map((x) => x.grade), demoStudents().map((x) => x.grade), '기초 반과 관계를 넣어도 학생별 등급 유지');
   assert.ok(d.relations.length >= 4);
   for (const r of d.relations) assert.equal(relationProblem({ ...r, members: r.memberIdx.map(String) }), null);
   assert.equal(JSON.stringify(demoSheet()), JSON.stringify(d), '같은 씨앗이면 같은 자료');

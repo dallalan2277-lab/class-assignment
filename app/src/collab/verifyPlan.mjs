@@ -60,7 +60,7 @@ export function verifyPlan({ students = [], relations = [], settings = null }, {
     if (v.code === 'CAPACITY_VIOLATION') {
       if (incomplete && v.count < v.min) continue;
       if (!v.count) {
-        hard.push({ code: 'EMPTY_CLASS', text: `${names.cls(v.classId)}에 배정된 학생이 없습니다.`, studentIds: [], classNos: [classNoOf(v.classId)] });
+        hard.push({ code: 'EMPTY_CLASS', text: `${names.cls(v.classId)}에 배정된 학생이 없습니다.`, studentIds: [], classNos: [classNoOf(v.classId)], raw: v });
         continue;
       }
       if (editing && mode === 'repair' && !completeBase) continue;
@@ -71,6 +71,7 @@ export function verifyPlan({ students = [], relations = [], settings = null }, {
       ...(v.relationId ? { relationId: v.relationId } : {}),
       classNos: v.code === 'UNKNOWN_CLASS' ? [] : classNosOf(v),
       ...(v.code === 'CAPACITY_VIOLATION' ? { direction: v.count > v.max ? 'over' : 'under' } : {}),
+      raw: v, // 맞교환 미리 보기가 정원 초과·미달의 크기를 견줄 때 쓴다
     });
   }
   if (resizeLevel === 'compromise' && mode === 'repair' && completeBase && !same && !hard.length) {

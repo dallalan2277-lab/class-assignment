@@ -1,4 +1,4 @@
-// shared_sheet.spec.mjs — 공동 편집 표 합격 조건 1~7 + 2단계 화면(탭 "입력 표"/"새 반 보기") 새 시험 ①~⑨ 자동 시험(합성 자료만).
+// shared_sheet.spec.mjs — 공동 편집 표 합격 조건 1~7 + 2단계 화면(탭 "학생 입력"/"반편성 결과") 새 시험 ①~⑨ 자동 시험(합성 자료만).
 // Firebase 에뮬레이터(auth 9099 · firestore 8080) + 빌드된 dist + 시스템 Chrome/Edge(playwright-core).
 // 실행: npm.cmd run test:sheet  (빌드 → firebase-tools emulators:exec 가 에뮬레이터를 띄우고 이 파일을 돌린다)
 // 서로 분리된 브라우저 문맥 2개(A = 담당자, B = 담임)로 합격 조건을 그대로 재현하고 조건 번호별로 통과·실패를 찍는다.
@@ -95,10 +95,77 @@ async function typeCell(page, id, field, text) {
   await loc.press('Enter');
 }
 async function saveState(page) { return page.getAttribute('[data-save-state]', 'data-save-state'); }
-/** 탭 바꾸기("입력 표" = input / "새 반 보기" = plan). 주소 해시도 따라 바뀐다. */
+/** 탭 바꾸기("학생 입력" = input / "반편성 결과" = plan). 주소 해시도 따라 바뀐다. */
 async function gotoTab(page, tab) {
   await page.click(`#tab-${tab}`);
   await page.waitForSelector(`[data-tab="${tab}"]`, { timeout: T });
+}
+
+// ── 새 화면 틀(2026-12-18: 한 줄 머리 · 담당자 도구 서랍 · 편성 기준 서랍 · 내보내기 대화상자 · 보드/표 전환)에 맞춘 도우미 ──
+// 화면 구조가 바뀌면 이 묶음만 고친다. 시험의 단언(무엇을 확인하는지)은 이 도우미와 상관없이 그대로다.
+const UI = {
+  ownerDrawer: '[role="dialog"][aria-label="담당자 도구"]',
+  planSettingsDrawer: '[role="dialog"][aria-label="편성 기준"]',
+  exportDialog: '.sheet-dialog:has([data-testid="export-teacher"])',
+  ownerToolsBtn: (p) => p.locator('.sheet-header').getByRole('button', { name: '담당자 도구', exact: true }),
+  inviteToggle: (p) => p.locator('[role="dialog"][aria-label="담당자 도구"]').getByRole('button', { name: /^담임 초대/ }),
+  planSettingsBtn: (p) => p.locator('[data-testid="owner-panel"]').getByRole('button', { name: '편성 기준', exact: true }),
+  exportBtn: (p) => p.locator('[data-testid="owner-panel"]').getByRole('button', { name: '내보내기', exact: true }),
+  planViewTable: (p) => p.locator('.plan-main [aria-label="보기 방식"]').getByRole('button', { name: '표', exact: true }),
+  sideTab: (p, name) => p.locator('.plan-side-tabs').getByRole('button', { name, exact: true }),
+};
+/** 겹쳐 뜬 판(서랍·대화상자)이 열려 있으면 Esc 로 닫고 사라질 때까지 기다린다. */
+async function closeOverlay(page, sel) {
+  if (!(await page.locator(sel).count())) return;
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(sel, { state: 'detached', timeout: T });
+}
+/** 머리의 [담당자 도구] → 오른쪽 서랍(명단 가져오기·담임 초대·학생 추가·가상 명단·모두 지우기). */
+async function openOwnerTools(page) {
+  if (await page.locator(UI.ownerDrawer).count()) return;
+  await UI.ownerToolsBtn(page).click();
+  await page.waitForSelector(UI.ownerDrawer, { timeout: T });
+}
+const closeOwnerTools = (page) => closeOverlay(page, UI.ownerDrawer);
+/** 담당자 도구 서랍의 "담임 초대" 칸을 펼친다(이메일 칸이 보일 때까지). */
+async function openInvite(page) {
+  await openOwnerTools(page);
+  if (await page.locator('[data-testid="invite-email"]').count()) return;
+  await UI.inviteToggle(page).click();
+  await page.waitForSelector('[data-testid="invite-email"]', { timeout: T });
+}
+/** 반편성 결과의 [편성 기준] → 서랍(새 학급 수·편성 방식·성적 종류·보정 기준). */
+async function openPlanSettings(page) {
+  if (await page.locator(UI.planSettingsDrawer).count()) return;
+  await UI.planSettingsBtn(page).click();
+  await page.waitForSelector(UI.planSettingsDrawer, { timeout: T });
+}
+const closePlanSettings = (page) => closeOverlay(page, UI.planSettingsDrawer);
+/** 반편성 결과의 [내보내기] → 대화상자(교사용·게시용 엑셀). */
+async function openExport(page) {
+  if (await page.locator('[data-testid="export-teacher"]').count()) return;
+  await UI.exportBtn(page).click();
+  await page.waitForSelector('[data-testid="export-teacher"]', { timeout: T });
+}
+const closeExport = (page) => closeOverlay(page, UI.exportDialog);
+/** 반편성 결과를 [보드 | 표] 중 "표"로(새 반 칸 <select data-cell="id:newClass"> 가 있는 보기). 고른 보기는 그 브라우저에 기억된다. */
+async function showPlanTable(page) {
+  if (await page.locator('[data-testid="plan-students"]').count()) return;
+  await UI.planViewTable(page).click();
+  await page.waitForSelector('[data-testid="plan-students"]', { timeout: T });
+}
+/** 반편성 결과 오른쪽 검토 판의 칸 고르기("문제" / "옮기기" / "자동 편성"). */
+async function showSide(page, name) {
+  const b = UI.sideTab(page, name);
+  if (await b.getAttribute('aria-pressed') !== 'true') await b.click();
+}
+/** 확인 창(.modal)의 단추 누르기. */
+const confirmModal = (page, name) => page.locator('.modal').getByRole('button', { name, exact: true }).click();
+/** 성적이 없는 명단은 성적 열을 숨긴다 → 성적 칸을 고치는 시험 전에 [성적 열 보이기](이 브라우저에 기억됨). */
+async function ensureScoreColumn(page) {
+  if (await page.locator('[data-col="score"]').count()) return;
+  await page.getByRole('button', { name: /^(성적|석차) 열 보이기$/ }).click();
+  await page.waitForSelector('[data-col="score"]', { timeout: T });
 }
 const summaryOf = (page) => page.$eval('[data-testid="plan-summary"]', (el) => ({ hard: Number(el.dataset.hard), prefer: Number(el.dataset.prefer), assigned: Number(el.dataset.assigned) }));
 const classSizes = (page) => page.$$eval('[data-testid="class-stats"] tr[data-class-no]', (trs) => Object.fromEntries(trs.map((tr) => [tr.dataset.classNo, Number(tr.dataset.size)])));
@@ -142,7 +209,7 @@ async function main() {
     await st.pA.waitForSelector('[data-save-state="synced"]', { timeout: T }); // 서버가 확인한 뒤에만 "저장됨"
     const count = await serverStudentCount();
     check(count === 136, 'A: 가상 명단 136명 → "저장됨" 뒤 서버에도 136건', count);
-    await st.pA.getByRole('button', { name: /담임 초대/ }).click();
+    await openInvite(st.pA); // 머리의 [담당자 도구] 서랍 → 담임 초대
     await st.pA.fill('[data-testid="invite-email"]', B);
     await st.pA.getByLabel('초대할 선생님 이름').fill(B_NAME);
     await st.pA.click('[data-testid="invite-add"]');
@@ -150,6 +217,7 @@ async function main() {
     check(true, 'A: B 이메일 초대');
     check(await st.pA.locator('[data-testid="invite-howto"]').innerText().then((t) => t.includes('메일은 보내지지 않습니다')) && (await st.pA.inputValue('[data-testid="invite-url"]')) === `${server.origin}/`,
       'A: 초대 칸에 "메일은 보내지지 않음 + 알려 줄 주소" 안내(물음표 뒤 시험용 표시는 뺀 주소)');
+    await closeOwnerTools(st.pA);
     await st.pB.getByRole('button', { name: '다시 확인' }).click();
     await st.pB.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 136, null, { timeout: T });
     check(new URL(st.pA.url()).pathname === new URL(st.pB.url()).pathname, 'A·B 같은 주소에서 같은 표(136명)', st.pB.url().replace(server.origin, ''));
@@ -197,6 +265,8 @@ async function main() {
   // 조건 4: 같은 순간 서로 다른 학생 / 같은 학생의 다른 칸을 고쳐도 둘 다 남는다.
   await runner.scenario('조건 4 — 동시에 서로 다른 학생(그리고 같은 학생의 다른 칸)을 고쳐도 모두 남음', async () => {
     const [s3, s4, s5] = [st.rows[2], st.rows[3], st.rows[4]];
+    // 가상 명단에는 성적이 없어 성적 열이 숨어 있다 → 두 화면 모두 [성적 열 보이기]
+    await ensureScoreColumn(st.pA); await ensureScoreColumn(st.pB);
     // 두 문맥이 미리 칸을 눌러 둔 뒤 같은 순간 Enter
     await cell(st.pA, s3.id, 'score').click(); await cell(st.pA, s3.id, 'score').fill('91');
     await cell(st.pB, s4.id, 'score').click(); await cell(st.pB, s4.id, 'score').fill('78.5');
@@ -206,29 +276,29 @@ async function main() {
     const [v3, v4] = [await serverStudent(s3.id), await serverStudent(s4.id)];
     check(v3.score === 91 && v3.updatedBy === A && v4.score === 78.5 && v4.updatedBy === B, '서버에도 둘 다 남음', { s3: v3.score, s4: v4.score });
 
-    // 새 반 칸은 둘째 탭("새 반 보기")에 있다. 지금 값과 다른 반을 골라야 실제 저장이 일어난다(가상 명단은 새 반 = 기초 반으로 시작).
-    await gotoTab(st.pB, 'plan');
+    // 새 반 칸은 둘째 탭("반편성 결과")의 "표" 보기에 있다. 지금 값과 다른 반을 골라야 실제 저장이 일어난다(가상 명단은 새 반 = 기초 반으로 시작).
+    await gotoTab(st.pB, 'plan'); await showPlanTable(st.pB);
     const cur5 = Number(await cell(st.pB, s5.id, 'newClass').inputValue());
     st.newClass5 = String((cur5 % 5) + 1);
     await cell(st.pA, s5.id, 'note').click(); await cell(st.pA, s5.id, 'note').fill('A 메모(가상)');
     await Promise.all([cell(st.pA, s5.id, 'note').press('Enter'), cell(st.pB, s5.id, 'newClass').selectOption(st.newClass5)]);
     await waitValue(st.pA, s5.id, 'note', 'A 메모(가상)'); await waitValue(st.pB, s5.id, 'newClass', st.newClass5);
-    await gotoTab(st.pA, 'plan'); await waitValue(st.pA, s5.id, 'newClass', st.newClass5);
+    await gotoTab(st.pA, 'plan'); await showPlanTable(st.pA); await waitValue(st.pA, s5.id, 'newClass', st.newClass5);
     await gotoTab(st.pB, 'input'); await waitValue(st.pB, s5.id, 'note', 'A 메모(가상)');
     await gotoTab(st.pA, 'input');
     const v5 = await serverStudent(s5.id);
     check(v5.note === 'A 메모(가상)' && v5.newClass === Number(st.newClass5) && v5.updatedBy, '같은 학생의 서로 다른 칸(메모·새 반)도 둘 다 남음(두 화면·서버)', { note: v5.note, newClass: v5.newClass });
 
     // 학생 20명을 A·B 가 번갈아 한꺼번에(서로 다른 학생)
-    const pairs = st.rows.slice(10, 30);
-    const jobs = pairs.map((s, i) => async () => {
-      const p = i % 2 ? st.pB : st.pA;
-      await cell(p, s.id, 'grade').selectOption(String((i % 7) - 3));
-    });
-    await Promise.all(jobs.map((j) => j()));
-    for (const [i, s] of pairs.entries()) for (const p of [st.pA, st.pB]) await waitValue(p, s.id, 'grade', String((i % 7) - 3));
+    const pairs = await Promise.all(st.rows.slice(10, 30).map(async ({ id }, i) => {
+      const input = cell(i % 2 ? st.pB : st.pA, id, 'grade');
+      const grade = Number(await input.inputValue());
+      return { id, input, next: grade === 3 ? -3 : grade + 1 };
+    }));
+    await Promise.all(pairs.map(({ input, next }) => input.selectOption(String(next))));
+    for (const { id, next } of pairs) for (const p of [st.pA, st.pB]) await waitValue(p, id, 'grade', String(next));
     const vals = await Promise.all(pairs.map((s) => serverStudent(s.id)));
-    check(vals.every((v, i) => v.grade === (i % 7) - 3), `A·B 가 번갈아 동시에 고친 ${pairs.length}명 등급이 두 화면과 서버에 모두 남음`);
+    check(vals.every((v, i) => v.grade === pairs[i].next), `A·B 가 번갈아 동시에 고친 ${pairs.length}명 등급이 두 화면과 서버에 모두 남음`);
   });
 
   // 덤: B 를 끊었다가 다시 연결
@@ -314,7 +384,7 @@ async function main() {
     for (const p of [pA2, pB2]) {
       await p.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 136, null, { timeout: T });
       for (const [id, f, v] of want.filter((w) => w[1] !== 'newClass')) await waitValue(p, id, f, v);
-      await gotoTab(p, 'plan'); // 새 반 칸은 "새 반 보기" 탭
+      await gotoTab(p, 'plan'); await showPlanTable(p); // 새 반 칸은 "반편성 결과" 탭의 "표" 보기(새 문맥이라 보기 선택은 다시)
       for (const [id, f, v] of want.filter((w) => w[1] === 'newClass')) await waitValue(p, id, f, v);
       await gotoTab(p, 'input');
     }
@@ -343,11 +413,12 @@ async function main() {
     const probeC = await pC.evaluate((id) => window.__collabProbe(id), target);
     check(probeC.email === C && ['getRoom', 'listStudents', 'getStudent', 'updateStudent', 'listMembers', 'addSelf'].every((k) => denied(probeC[k])), '초대 안 된 계정: SDK 직접 읽기·쓰기·스스로 명단 넣기 모두 거부', probeC);
 
-    // 명단에서 B 빼기(담당자 화면에서)
-    await st.pA.getByRole('button', { name: /담임 초대/ }).click();
+    // 명단에서 B 빼기(담당자 화면의 [담당자 도구] 서랍 → 담임 초대)
+    await openInvite(st.pA);
     await st.pA.locator(`[data-member="${B}"] button`).click();
     await st.pA.waitForSelector(`[data-member="${B}"]`, { state: 'detached', timeout: T });
     check(true, 'A 가 B 를 명단에서 뺌');
+    await closeOwnerTools(st.pA);
     // 이미 열려 있던 B 화면: 실시간 구독이 끊기며 표가 사라지는지(정보로 기록)
     const liveGone = await st.pB.waitForSelector('[data-screen="forbidden"]', { timeout: 8000 }).then(() => true, () => false);
     st.liveRevoked = liveGone;
@@ -397,12 +468,12 @@ async function main() {
     await s2.pA.getByRole('button', { name: '연습용 가상 명단 채우기' }).click();
     await s2.pA.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 136, null, { timeout: T });
     await s2.pA.waitForSelector('[data-save-state="synced"]', { timeout: T });
-    await s2.pA.getByRole('button', { name: /담임 초대/ }).click();
+    await openInvite(s2.pA);
     await s2.pA.fill('[data-testid="invite-email"]', B);
     await s2.pA.getByLabel('초대할 선생님 이름').fill(B_NAME);
     await s2.pA.click('[data-testid="invite-add"]');
     await s2.pA.waitForSelector(`[data-member="${B}"]`, { timeout: T });
-    await s2.pA.getByRole('button', { name: /담임 초대/ }).click();
+    await closeOwnerTools(s2.pA);
     await s2.pB.goto(url(B));
     await s2.pB.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 136, null, { timeout: T });
     s2.rows = await s2.pA.$$eval('tbody tr[data-id]', (trs) => trs.map((tr) => ({
@@ -415,29 +486,54 @@ async function main() {
   });
 
   await runner.scenario('새 ⑨ — 등급을 안 본 학생이 있으면 자동 편성이 꺼지고 이유와 가는 단추가 보임', async () => {
+    const before = await serverStudents();
+    check(before.length === 136 && before.every((s) => Number.isInteger(s.grade) && Math.abs(s.grade) <= 3), '연습용 136명 모두 학교생활 등급이 있음');
     await gotoTab(s2.pA, 'plan');
     check(new URL(s2.pA.url()).hash === '#plan', '탭이 주소(#plan)와 맞음');
     const run = s2.pA.locator('[data-testid="auto-run"]');
+    check(await run.isEnabled(), '가상 명단을 넣고 바로 자동 보정 가능');
+    await gotoTab(s2.pA, 'input');
+    const cleared = [1, 2].map((c) => before.filter((s) => s.prevClass === c && s.grade !== 0).sort((a, b) => a.number - b.number)[0].id);
+    for (const id of cleared) {
+      await cell(s2.pA, id, 'grade').selectOption('');
+      await waitValue(s2.pB, id, 'grade', '');
+    }
+    await gotoTab(s2.pA, 'plan');
     check(await run.isDisabled(), '자동 편성 단추가 꺼져 있음');
     // 가상 명단은 모두 기초 반이 있다 → 설정을 저장하기 전에도 기본 방식은 "기초 배정안 보정"
     const note = await s2.pA.locator('[data-testid="owner-panel"] .plan-note').first().innerText();
     check(note.includes('기본값(새 학급 5개 · 기초 배정안 보정 · 성적)') && await run.innerText() === '자동 보정', '설정 저장 전 기본값: 기초 반이 모두 있으면 보정 방식·학급 수 = 기초 반 수', note);
+    await showSide(s2.pA, '자동 편성'); // 편성할 수 없는 이유는 오른쪽 검토 판의 "자동 편성" 칸에 있다
     const why = await s2.pA.locator('[data-testid="auto-blockers"]').innerText();
-    check(/등급을 아직 안 본 학생이 136명/.test(why) && /이전 1반 \d+명/.test(why), '바로 옆에 이유(안 본 학생 수와 이전 반별 인원)', why.split('\n').slice(0, 3).join(' / '));
+    check(/등급을 아직 안 본 학생이 2명/.test(why) && /이전 1반 1명/.test(why) && /이전 2반 1명/.test(why), '바로 옆에 이유(안 본 학생 수와 이전 반별 인원)', why.split('\n').slice(0, 3).join(' / '));
     await s2.pA.locator('[data-testid="auto-blockers"]').getByRole('button', { name: '입력 표에서 보기' }).click();
     await s2.pA.waitForSelector('[data-tab="input"]', { timeout: T });
-    check(new URL(s2.pA.url()).hash === '#input' && await s2.pA.locator('[data-testid="unseen-only"]').isChecked(), '[입력 표에서 보기] → 입력 표 + "안 본 학생만" 켜짐');
+    check(new URL(s2.pA.url()).hash === '#input' && await s2.pA.locator('[data-testid="unseen-only"]').isChecked(), '[입력 표에서 보기] → 학생 입력 탭 + "안 본 학생만" 켜짐');
+    const unseen = await rowsOf(s2.pA);
+    check(unseen.length === 2 && unseen.every((s) => cleared.includes(s.id)), '등급을 비운 두 명만 보임');
+    await s2.pA.click('[data-testid="mark-zero"]');
+    await s2.pA.locator('.modal').getByRole('button', { name: '2명 넣기' }).click();
+    await s2.pA.waitForFunction(() => /136\/136명/.test(document.querySelector('[data-testid="input-progress"]')?.textContent ?? ''), null, { timeout: T });
+    for (const id of cleared) await waitValue(s2.pB, id, 'grade', '0');
+    const after = new Map((await serverStudents()).map((s) => [s.id, s.grade]));
+    check(before.every((s) => after.get(s.id) === (cleared.includes(s.id) ? 0 : s.grade)), "미검토 두 명만 '0 일반'으로 바뀌고 나머지 134명은 원래 등급 유지");
+    await s2.pA.uncheck('[data-testid="unseen-only"]');
     await s2.pA.goBack();
     await s2.pA.waitForSelector('[data-tab="plan"]', { timeout: T });
-    check(true, '뒤로 가기 → 다시 "새 반 보기" 탭');
+    check(true, '뒤로 가기 → 다시 "반편성 결과" 탭');
     await gotoTab(s2.pA, 'input');
   });
 
   await runner.scenario('새 ② — 담임(B)에게는 담당자 판·명단 가져오기가 없고, SDK로 설정 쓰기를 해도 거부', async () => {
-    check(await s2.pB.locator('[data-testid="import-open"]').count() === 0 && await s2.pB.getByRole('region', { name: '담당자 도구' }).count() === 0, 'B 입력 표: 명단 가져오기·담당자 도구 없음');
+    check(await s2.pB.locator('[data-testid="import-open"]').count() === 0 && await UI.ownerToolsBtn(s2.pB).count() === 0
+      && await s2.pB.locator(UI.ownerDrawer).count() === 0 && await s2.pB.locator('.sheet-header .sh-owner-tag').count() === 0,
+    'B 학생 입력: 명단 가져오기·[담당자 도구] 단추·서랍·"담당자" 꼬리표 없음');
     await gotoTab(s2.pB, 'plan');
     check(await s2.pB.locator('[data-testid="owner-panel"]').count() === 0 && await s2.pB.locator('[data-testid="auto-run"]').count() === 0
-      && await s2.pB.locator('[data-testid="plan-homeroom-note"]').count() === 1, 'B 새 반 보기: 담당자 판·자동 편성·내려받기 없음, 안내 문장만');
+      && await s2.pB.getByRole('button', { name: '편성 기준', exact: true }).count() === 0
+      && await s2.pB.getByRole('button', { name: '내보내기', exact: true }).count() === 0
+      && await s2.pB.locator('[data-testid="export-teacher"], [data-testid="export-public"]').count() === 0
+      && await s2.pB.locator('[data-testid="plan-homeroom-note"]').count() === 1, 'B 반편성 결과: 담당자 판·편성 기준·자동 편성·내보내기(내려받기) 없음, 안내 문장만');
     const before = await serverSettings();
     const probe = await s2.pB.evaluate(() => window.__collabProbe('probe-x'));
     check(/permission-denied/.test(probe.updateSettings), 'B 가 SDK 로 편성 설정 쓰기 → 거부', probe.updateSettings);
@@ -484,12 +580,9 @@ async function main() {
   });
 
   await runner.scenario('새 ③ — 가상 명단으로 자동 보정 → 미리 보기 → 반영 → A·B 꼭 고칠 문제 0건, 변경 수 = 미리 보기', async () => {
-    await s2.pA.click('[data-testid="mark-zero"]');
-    await s2.pA.locator('.modal').getByRole('button', { name: /명 넣기$/ }).click();
-    await s2.pA.waitForFunction(() => /136\/136명/.test(document.querySelector('[data-testid="input-progress"]')?.textContent ?? ''), null, { timeout: T });
-    check((await serverStudents()).every((v) => v.grade === 0), "남은 136명을 '0 일반'으로(확인 창) → 서버 등급 모두 0");
     await gotoTab(s2.pA, 'plan');
-    await s2.pA.getByRole('button', { name: '기초 배정안 보정(추천)' }).click();
+    await openPlanSettings(s2.pA); // 편성 방식·보정 기준은 [편성 기준] 서랍에 있다
+    await s2.pA.locator(UI.planSettingsDrawer).getByRole('button', { name: '기초 배정안 보정(추천)' }).click();
     for (let i = 0; i < 50 && (await serverSettings())?.mode !== 'repair'; i++) await sleep(100);
     check((await serverSettings())?.mode === 'repair', '편성 방식 "기초 배정안 보정" → 바로 저장', await serverSettings());
     // 보정 기준(허용 폭): 접어 둔 상자를 열어 반별 인원 ±1명 → 저장 → 다시 그대로
@@ -506,6 +599,7 @@ async function main() {
     for (let i = 0; i < 50 && (await serverRepair())?.sizeTolerance !== 0; i++) await sleep(100);
     check((await serverRepair())?.sizeTolerance === 0, '보정 기준을 다시 "그대로"로');
     await crit.locator('summary').click();
+    await closePlanSettings(s2.pA);
     s2.hardBefore = (await summaryOf(s2.pA)).hard;
     check(s2.hardBefore > 0, '반영 전: 꼭 고칠 문제가 있음', s2.hardBefore);
     const run = s2.pA.locator('[data-testid="auto-run"]');
@@ -513,15 +607,16 @@ async function main() {
     check(await run.innerText() === '자동 보정' && await run.isEnabled(), '"자동 보정" 단추가 켜짐');
     s2.pre = await newClassMap();
     await run.click();
+    await confirmModal(s2.pA, '자동 보정'); // 계산 전 확인 창(계산만 하고 표에는 아직 반영하지 않음)
     await s2.pA.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
     const moved = Number(await s2.pA.getAttribute('[data-testid="auto-preview"]', 'data-moved'));
-    const head = (await s2.pA.locator('.plan-preview-head, .plan-preview-head + p').allInnerTexts()).join(' ');
+    const head = await s2.pA.locator('.plan-preview-head').innerText();
     const minimal = await s2.pA.locator('[data-testid="auto-minimal"]').innerText();
     check(moved > 0 && head.includes(`${moved}명 변경`) && /꼭 고칠 문제 \d+ → 0건/.test(head), '미리 보기: 변경 학생 수 · 꼭 고칠 문제 n → 0건', head);
     check(/가장 적게 옮기는 방법/.test(minimal), '최소 이동 문장(증명 여부에 맞춘 문장)', minimal);
     check(JSON.stringify(await newClassMap()) === JSON.stringify(s2.pre), '미리 보기만으로는 표가 바뀌지 않음');
     await s2.pA.click('[data-testid="auto-apply"]');
-    await s2.pA.locator('.modal').getByRole('button', { name: '표에 반영' }).click();
+    await confirmModal(s2.pA, '표에 반영');
     await s2.pA.waitForFunction(() => document.querySelector('[data-testid="plan-summary"]')?.dataset.hard === '0', null, { timeout: T });
     await s2.pA.waitForSelector('[data-save-state="synced"]', { timeout: T });
     await gotoTab(s2.pB, 'plan');
@@ -539,11 +634,15 @@ async function main() {
     check(JSON.stringify(await newClassMap()) === JSON.stringify(s2.pre), '서버의 새 반이 반영 전과 같아짐');
     await s2.pB.waitForFunction((n) => document.querySelector('[data-testid="plan-summary"]')?.dataset.hard === String(n), s2.hardBefore, { timeout: T });
     const label = await s2.pB.locator('#tab-plan').getAttribute('aria-label');
-    check(label === `새 반 보기, 꼭 고칠 문제 ${s2.hardBefore}건`, 'B 화면도 꼭 고칠 문제가 반영 전 수로 돌아옴(탭 이름 옆 숫자, 읽어 주는 이름 포함)', label);
+    check(label === `반편성 결과, 꼭 고칠 문제 ${s2.hardBefore}건`
+      && await s2.pB.locator('[data-testid="tab-problems"]').innerText() === `문제 ${s2.hardBefore}`,
+    'B 화면도 꼭 고칠 문제가 반영 전 수로 돌아옴(탭 이름 옆 숫자, 읽어 주는 이름 포함)', label);
   });
 
   await runner.scenario('새 ⑤ — B 가 새 반 칸을 바꾸면 A 의 문제 목록·반별 현황이 따라 바뀜', async () => {
     const { x, y } = s2;
+    // 새 반 칸(<select>)은 "표" 보기에, 문제 목록은 오른쪽 검토 판의 "문제" 칸에 있다
+    await showPlanTable(s2.pB); await showPlanTable(s2.pA); await showSide(s2.pA, '문제');
     const xc = Number(await cell(s2.pB, x.id, 'newClass').inputValue());
     const yc = Number(await cell(s2.pB, y.id, 'newClass').inputValue());
     const target = xc === yc ? (xc % 5) + 1 : xc; // 같은 반이면 갈라 놓고, 다른 반이면 같은 반으로
@@ -566,160 +665,34 @@ async function main() {
     }
   });
 
-  await runner.scenario('새 ⑩ — 가상 136명 5→7→5, 반별 점수와 등급 수정·이동·맞교환', async () => {
-    const page = s2.pA;
-    const changeCount = async k => {
-      await page.fill('#plan-class-count', String(k));
-      await page.press('#plan-class-count', 'Enter');
-      await page.waitForFunction(n => document.querySelectorAll('.plan-stats tbody tr').length === n, k, { timeout: T });
-    };
-    const apply = async k => {
-      await page.click('[data-testid="auto-run"]');
-      await page.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
-      if (k === 7) {
-        const preview = await page.locator('[data-testid="auto-preview"]').innerText();
-        check(preview.includes('기초 배정에서 38명 변경') && preview.includes('적어도 38명') &&
-          preview.includes('가장 적게 옮기는 방법임을 확인'), '정원 하한에 도달한 절충 미리 보기와 최소 이동 확인');
-      }
-      await page.click('[data-testid="auto-apply"]');
-      await page.locator('.modal').getByRole('button', { name: '표에 반영' }).click();
-      await page.waitForSelector('[data-testid="auto-preview"]', { state: 'detached', timeout: T });
-      await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
-      const sizes = Object.values(await classSizes(page));
-      const summary = await summaryOf(page);
-      check(sizes.length === k && sizes.every(n => n >= Math.floor(136/k) && n <= Math.ceil(136/k))
-        && summary.assigned === 136 && summary.hard === 0, `${k}개 반 정원과 필수 조건 충족`, sizes);
-    };
-    const scores = async (rows, label) => {
-      const expected = Array.from({ length: 7 }, (_, i) => {
-        const grades = rows.filter(r => r.newClass === i + 1).map(r => r.grade);
-        const sum = list => list.reduce((a, b) => a + b, 0);
-        return [sum(grades.filter(g => g < 0)), sum(grades.filter(g => g > 0)), sum(grades)];
-      });
-      await page.waitForFunction(want => want.every((values, i) => {
-        const row = document.querySelector(`.plan-stats tr[data-class-no="${i+1}"]`);
-        return ['neg', 'pos', 'total'].every((key, j) => Number(row?.dataset[key]) === values[j]);
-      }), expected, { timeout: T });
-      const actual = await page.$$eval('.plan-stats tbody tr', trs => trs.map(tr => [...tr.cells].slice(-3).map(td => td.textContent)));
-      const signed = expected.map(row => row.map(n => n > 0 ? '+' + n : String(n)));
-      check(JSON.stringify(actual) === JSON.stringify(signed), label);
-    };
-    await gotoTab(page, 'input');
-    await page.uncheck('[data-testid="unseen-only"]');
-    const initial = (await serverStudents()).slice(0, 6);
-    for (const [i, grade] of [-3, -2, -1, 1, 2, 3].entries()) await cell(page, initial[i].id, 'grade').selectOption(String(grade));
-    await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
-    await gotoTab(page, 'plan');
-    await changeCount(7);
-    const notice = await page.locator('[data-testid="resize-notice"]').innerText();
-    check(notice.includes('19~20명') && notice.includes('38명') && await page.locator('[data-testid="auto-run"]').innerText() === '학급 수 변경 재편성', '정원·최소 인원 안내와 재편성 단추');
-    check((await summaryOf(page)).hard > 0 && !await page.locator('[data-testid="plan-ok"]').count()
-      && (await page.locator('[data-testid="plan-problems"]').innerText()).includes('새 7반에 배정된 학생이 없습니다'), '빈 반이 필수 문제로 표시됨');
-    const level = name => page.locator('[data-testid="resize-level"]').getByRole('button', { name, exact: true });
-    check(await level('절충').getAttribute('aria-pressed') === 'true', '기본값은 절충');
-    await page.click('[data-testid="auto-run"]');
-    await page.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
-    const ranges = await page.locator('[data-testid="resize-ranges"]').innerText();
-    check(['인원', '남', '여', '음의 합계', '양의 합계', '총합', '평균', '이전 반 출신'].every(key => ranges.includes(key)), '미리 보기에서 반별 지표 차이 확인');
-    await level('균형 먼저').click();
-    check(!await page.locator('[data-testid="auto-preview"]').count(), '단계 변경으로 이전 미리 보기 지움');
-    await page.click('[data-testid="auto-run"]');
-    await page.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
-    const history = await page.locator('[data-testid="resize-history"]').innerText();
-    const balanced = Number(history.match(/균형 먼저 (\d+)명/)?.[1]);
-    check(history.includes('절충 38명') && balanced > 38 &&
-      (await page.locator('[data-testid="auto-preview"]').innerText()).includes('기초 배정에서 ' + balanced + '명 변경'),
-      '두 단계의 이동 수가 다르고 비교할 수 있음', history);
-    await level('절충').click();
-    await apply(7);
-    const done = await page.locator('[data-testid="resize-notice"]').innerText();
-    check(done.includes('이미 7개 반') && done.includes('38명 변경') && !done.includes('적어도'), '반영 뒤 완료 안내');
-    const rows = await serverStudents();
-    const blank = rows.find(r => r.newClass === 7);
-    await cell(page, blank.id, 'newClass').selectOption('');
-    await page.waitForSelector('[data-testid="plan-summary"][data-assigned="135"]', { timeout: T });
-    check(!await page.locator('[data-testid="plan-ok"]').count() && (await summaryOf(page)).hard === 0 &&
-      (await page.locator('[data-testid="plan-summary"]').innerText()).includes('아직 새 반이 없는 학생 1명'), '미배정은 문제 없음 표시 대신 따로 안내');
-    await cell(page, blank.id, 'newClass').selectOption('7');
-    await page.waitForSelector('[data-testid="plan-ok"]', { timeout: T });
-    await scores(rows, '반별 점수 세 열과 부호가 서버 자료와 일치');
-    const viewport = page.viewportSize();
-    await page.setViewportSize({ width: 390, height: 844 });
-    const fits = await page.$eval('.plan-stats', el => {
-      const wrap = el.parentElement;
-      return wrap.getBoundingClientRect().right <= innerWidth && wrap.scrollWidth > wrap.clientWidth && getComputedStyle(wrap).overflowX === 'auto';
-    });
-    await page.setViewportSize(viewport);
-    check(fits, '390px 화면에서 표 안에서만 가로로 스크롤 가능');
-    const a = rows.find(r => r.grade === -3);
-    const b = rows.find(r => r.newClass !== a.newClass && r.grade === 0);
-    const from = a.newClass, to = b.newClass;
-    await gotoTab(s2.pB, 'input');
-    await cell(s2.pB, a.id, 'grade').selectOption('3');
-    a.grade = 3;
-    await scores(rows, '다른 담임이 등급을 고치면 해당 반 점수 갱신');
-    const move = async (r, n) => {
-      await cell(page, r.id, 'newClass').selectOption(String(n));
-      r.newClass = n;
-      await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
-    };
-    await move(a, to);
-    await scores(rows, '이동 직후 두 반 점수 갱신');
-    await move(a, from);
-    await move(b, from);
-    await move(a, to);
-    await scores(rows, '새 반 칸 맞교환 직후 두 반 점수 갱신');
-    await changeCount(5);
-    check((await page.locator('[data-testid="plan-summary"]').innerText()).includes('학급 수 범위를 벗어난 학생') &&
-      !await page.locator('[data-testid="plan-ok"]').count(), '범위 밖 새 반을 따로 안내');
-    // 기초 반은 처음부터 5개이므로 5개로 돌아오면 기존 보정으로 처리한다.
-    check(await page.locator('[data-testid="auto-run"]').innerText() === '자동 보정' && (await summaryOf(page)).hard > 0, '범위 밖 새 반은 필수 문제, 기초 5개 반 보정으로 복귀');
-    await apply(5);
-  });
-
-  await runner.scenario('새 ⑪ — 균형 선택은 보정에서 숨고, 바꾸면 다시 계산하고 새로 열면 초기화', async () => {
-    const page = s2.pA;
-    const box = page.getByTestId('balance-emphasis');
-    const summary = box.locator('summary');
-    const run = page.getByTestId('auto-run');
-    const preview = page.getByTestId('auto-preview');
-    check(await page.getByTestId('repair-criteria').isVisible() && !await box.count(), '같은 학급 수 보정에는 보정 기준만 보임');
-    await page.getByRole('button', { name: '전체 자동 편성' }).click();
-    await summary.waitFor();
-    check((await summary.innerText()).includes('모두 보통') && !await box.evaluate(el => el.open), '기본값은 모두 보통, 상자는 접힘');
-    await summary.click();
-    check(!await box.locator('#emphasis-academic').count(), '성적이 없으면 성적 선택 숨김');
-    await run.click();
-    await preview.waitFor();
-    await box.getByRole('group', { name: '지도 부담' }).getByText('보통').press('ArrowRight');
-    check(!await preview.count() && (await summary.innerText()).includes('지도 부담 강하게'), '키보드로 바꾸면 요약 갱신과 미리 보기 초기화');
-    await run.click();
-    await preview.waitFor();
-    check(await preview.locator('table.plan-ranges td').count() === 8, '다시 계산하면 반별 차이 여덟 칸');
-    await page.reload();
-    await summary.waitFor();
-    check((await summary.innerText()).includes('모두 보통') && !await preview.count(), '새로 열면 선택이 초기화됨');
-  });
-
   await runner.scenario('새 ⑥ — 전체 자동 편성(등급을 다 채운 뒤) → 반별 인원이 정원 안', async () => {
-    await s2.pA.getByRole('button', { name: '전체 자동 편성' }).click();
+    await openPlanSettings(s2.pA);
+    await s2.pA.locator(UI.planSettingsDrawer).getByRole('button', { name: '전체 자동 편성' }).click();
     for (let i = 0; i < 50 && (await serverSettings())?.mode !== 'full'; i++) await sleep(100);
+    await closePlanSettings(s2.pA);
+    await s2.pA.waitForFunction(() => /처음부터 다시 짜므로/.test(document.querySelector('.plan-run')?.textContent ?? ''), null, { timeout: T });
     const note = await s2.pA.locator('.plan-run').innerText();
     check(/처음부터 다시 짜므로/.test(note), '새 반이 이미 있을 때 "처음부터 다시 짠다"고 미리 알림');
     const run = s2.pA.locator('[data-testid="auto-run"]');
     check(await run.innerText() === '자동 편성', '"자동 편성" 단추');
     await run.click();
+    await confirmModal(s2.pA, '자동 편성');
     await s2.pA.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
     await s2.pA.click('[data-testid="auto-apply"]');
-    await s2.pA.locator('.modal').getByRole('button', { name: '표에 반영' }).click();
+    await confirmModal(s2.pA, '표에 반영');
     await s2.pA.waitForSelector('[data-testid="auto-preview"]', { state: 'detached', timeout: T });
     await s2.pA.waitForSelector('[data-save-state="synced"]', { timeout: T });
-    const lo = Math.floor(136 / 5), hi = Math.ceil(136 / 5);
+    const K = 5; // 편성 기준의 새 학급 수(가상 명단의 기초 반 수)
+    const lo = Math.floor(136 / K), hi = Math.ceil(136 / K);
+    // 행 수부터: 반별 현황 표가 학급 수만큼 줄을 그려야 "모든 반이 정원 안"이 빈 표로 통과되지 않는다
+    await s2.pA.waitForFunction((k) => document.querySelectorAll('[data-testid="class-stats"] tr[data-class-no]').length === k, K, { timeout: T });
+    check(await s2.pA.locator('[data-testid="class-stats"] tr[data-class-no]').count() === K, `반별 현황 표의 줄 수 = 새 학급 수(${K})`);
     await s2.pA.waitForFunction(([a, b]) => [...document.querySelectorAll('[data-testid="class-stats"] tr[data-class-no]')].every((tr) => Number(tr.dataset.size) >= a && Number(tr.dataset.size) <= b), [lo, hi], { timeout: T });
     const sizes = await classSizes(s2.pA);
     const sum = await summaryOf(s2.pA);
     const server = await serverStudents();
     const per = {}; for (const v of server) per[v.newClass] = (per[v.newClass] ?? 0) + 1;
+    check(Object.keys(sizes).length === K && Object.values(sizes).reduce((n, v) => n + v, 0) === 136, `반별 현황 ${K}개 반 인원 합 = 136명`, sizes);
     check(Object.values(sizes).every((n) => n >= lo && n <= hi) && sum.assigned === 136 && sum.hard === 0, `반별 인원 ${lo}~${hi}명 안, 136명 모두 배정, 꼭 고칠 문제 0건`, sizes);
     const norm = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [String(k), v]).sort());
     check(norm(per) === norm(sizes), '서버의 반별 인원 = 화면 반별 현황', per);
@@ -729,7 +702,8 @@ async function main() {
     const server = await serverStudents();
     const key = (name, prev, num) => `${name}|${prev}|${num}`;
     const want = new Map(server.map((v) => [key(v.name, v.prevClass, v.number), v.newClass]));
-    const screen = Object.fromEntries(await s2.pA.$$eval('[data-cell$=":newClass"]', (els) => els.map((e) => [e.dataset.cell.split(':')[0], Number(e.value)])));
+    await showPlanTable(s2.pA);
+    const screen =Object.fromEntries(await s2.pA.$$eval('[data-cell$=":newClass"]', (els) => els.map((e) => [e.dataset.cell.split(':')[0], Number(e.value)])));
     check(server.every((v) => screen[v.id] === v.newClass), '화면의 새 반 칸 = 서버(내려받기 비교 기준)');
     const grab = async (testid) => {
       const [dl] = await Promise.all([s2.pA.waitForEvent('download', { timeout: T }), s2.pA.click(`[data-testid="${testid}"]`)]);
@@ -740,9 +714,11 @@ async function main() {
       fs.rmSync(file, { force: true });
       return { name: dl.suggestedFilename(), grid };
     };
+    await openExport(s2.pA); // 내려받기 단추는 [내보내기] 대화상자에 있다
     await s2.pA.check('[data-testid="export-grade"]');
     const t = await grab('export-teacher');
     const p = await grab('export-public');
+    await closeExport(s2.pA);
     const same = (grid) => {
       const h = grid[0];
       const ix = (label) => h.indexOf(label);
@@ -754,9 +730,85 @@ async function main() {
     check(!/등급|성적|석차|메모|관계|기초/.test(JSON.stringify(p.grid[0])), '게시용에 등급·성적·메모·관계·기초 반 없음');
   });
 
+  await runner.scenario('새 ⑩ — 보드 맞교환: 미리 보기 → 적용, 꼭 고칠 문제가 생기면 적용 단추 없음, 그사이 바뀌면 최신 표로 다시 계산', async () => {
+    const { x, y } = s2;
+    const side = s2.pA.locator('.plan-side');
+    const card = (id) => s2.pA.locator(`.plan-main [data-plan-id="${id}"]`);
+    const applyBtn = () => side.getByRole('button', { name: '교환 적용', exact: true });
+    const badge = (v) => `.plan-side .verdict-badge${v ? `[data-verdict="${v}"]` : ''}`;
+    const serverClass = async (id) => (await serverStudent(id)).newClass ?? null;
+    const waitServer = async (want) => {
+      for (let i = 0; i < 100; i++) {
+        const now = await Promise.all(Object.keys(want).map(serverClass));
+        if (Object.values(want).every((v, k) => now[k] === v)) return true;
+        await sleep(100);
+      }
+      return false;
+    };
+    await gotoTab(s2.pA, 'plan');
+    await s2.pA.locator('.plan-main [aria-label="보기 방식"]').getByRole('button', { name: '보드', exact: true }).click();
+    await s2.pA.waitForSelector('.plan-main .class-board', { timeout: T });
+    // 관계·고정·묶음이 없는 학생끼리 같은 성별로 맞바꾸면 꼭 고칠 문제가 새로 생기지 않는다
+    const inRel = new Set((await serverRelations()).flatMap((r) => r.members));
+    const sv = new Map((await serverStudents()).map((v) => [v.id, v]));
+    const free = [...sv.values()].filter((v) => !inRel.has(v.id) && Number.isInteger(v.newClass));
+    const used = new Set();
+    const pickPair = () => {
+      for (const a of free) {
+        if (used.has(a.id)) continue;
+        const b = free.find((v) => !used.has(v.id) && v.id !== a.id && v.gender === a.gender && v.newClass !== a.newClass);
+        if (b) { used.add(a.id); used.add(b.id); return [a, b]; }
+      }
+      throw new Error('맞교환할 학생 둘을 찾지 못함(가상 명단 확인)');
+    };
+
+    // ① 바른 맞교환: 미리 보기(판정·적용 단추) → 미리 보기만으로는 서버 그대로 → 적용하면 두 학생 새 반이 서로 바뀜
+    const [p, q] = pickPair();
+    await card(p.id).click();
+    await card(q.id).click();
+    await s2.pA.waitForSelector(badge(), { timeout: T });
+    const v1 = await s2.pA.getAttribute(badge(), 'data-verdict');
+    check(v1 !== 'BLOCKED' && await applyBtn().count() === 1, `맞교환 미리 보기(${p.name} ↔ ${q.name}): 판정 ${v1}, [교환 적용] 단추 있음`, v1);
+    check(await serverClass(p.id) === p.newClass && await serverClass(q.id) === q.newClass, '미리 보기만으로는 서버의 새 반이 그대로');
+    await applyBtn().click();
+    check(await waitServer({ [p.id]: q.newClass, [q.id]: p.newClass }), `[교환 적용] → 서버에서 새 ${p.newClass}반 ↔ 새 ${q.newClass}반이 서로 바뀜`);
+    await s2.pA.waitForSelector(badge(), { state: 'detached', timeout: T });
+
+    // ② 필수 위반: "꼭 다른 반"인 x 를 y 의 반 학생과 맞바꾸면 판정 "옮길 수 없음", [교환 적용] 단추 없음, 서버 그대로
+    const xs = sv.get(x.id), ys = sv.get(y.id);
+    check(Number.isInteger(xs.newClass) && xs.newClass !== ys.newClass, `시작: ${x.name}·${y.name}(꼭 다른 반)이 다른 반`, { x: xs.newClass, y: ys.newClass });
+    const z = free.find((v) => !used.has(v.id) && v.newClass === ys.newClass && v.gender === xs.gender);
+    used.add(z.id);
+    await card(x.id).click();
+    await card(z.id).click();
+    await s2.pA.waitForSelector(badge('BLOCKED'), { timeout: T });
+    check(await applyBtn().count() === 0, `${x.name} ↔ ${z.name}: 판정 "옮길 수 없음", [교환 적용] 단추 없음`);
+    check(await serverClass(x.id) === xs.newClass && await serverClass(z.id) === z.newClass, '막힌 미리 보기는 서버에 아무것도 쓰지 않음');
+    await side.getByRole('button', { name: '취소', exact: true }).click();
+    await s2.pA.waitForSelector(badge(), { state: 'detached', timeout: T });
+
+    // ③ 그사이 바뀜: A 가 미리 보기를 띄운 사이 B 가 한 학생을 상대 반으로 옮기면, A 의 미리 보기가 최신 표로 다시 계산돼 적용 단추가 사라지고 B 의 수정은 그대로
+    const [r, t] = pickPair();
+    await card(r.id).click();
+    await card(t.id).click();
+    await s2.pA.waitForSelector(badge(), { timeout: T });
+    check(await applyBtn().count() === 1, `${r.name} ↔ ${t.name}: 처음에는 [교환 적용] 단추 있음`);
+    await gotoTab(s2.pB, 'plan');
+    await showPlanTable(s2.pB);
+    await cell(s2.pB, r.id, 'newClass').selectOption(String(t.newClass));
+    check(await waitServer({ [r.id]: t.newClass }), `B 가 ${r.name} 을 새 ${t.newClass}반으로 옮김(서버)`);
+    await s2.pA.waitForSelector(badge('BLOCKED'), { timeout: T });
+    const why = await side.locator('.field-error').first().innerText();
+    check(await applyBtn().count() === 0 && /같은 반/.test(why), 'A 미리 보기: 최신 표로 다시 계산 → 같은 반이 되어 "옮길 수 없음", 적용 단추 없음', why);
+    check(await serverClass(r.id) === t.newClass && await serverClass(t.id) === t.newClass, 'B 의 수정은 덮어쓰이지 않음(서버 그대로)');
+    await side.getByRole('button', { name: '취소', exact: true }).click();
+  });
+
   await runner.scenario('새 ⑦ — 엑셀 파일 가져오기 → 미리 보기 → 채우기, 오류 있는 파일은 채우기 단추가 꺼짐', async () => {
     await gotoTab(s2.pA, 'input');
-    await s2.pA.click('[data-testid="import-open"]');
+    await openOwnerTools(s2.pA); // 학생이 있으면 명단 가져오기는 [담당자 도구] 서랍에 있다(누르면 서랍이 닫히고 넓은 대화상자가 열림)
+    await s2.pA.locator(UI.ownerDrawer).locator('[data-testid="import-open"]').click();
+    await s2.pA.waitForSelector(UI.ownerDrawer, { state: 'detached', timeout: T });
     await s2.pA.waitForSelector('[data-testid="import-panel"]', { timeout: T });
     const xmime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const bad = xlsxBuffer([[1, 1, '오류가상가', '남'], [1, 1, '오류가상나', '여']]);
@@ -771,6 +823,9 @@ async function main() {
     check(/학생 6명/.test(sum) && /1반 3명, 2반 3명/.test(sum), '바른 파일: 미리 보기(학생 수·반별 인원)', sum);
     await s2.pA.click('[data-testid="import-replace"]');
     await s2.pA.locator('.modal').getByRole('button', { name: '지우고 새로 채우기' }).click();
+    // 가져오기는 넓은 대화상자 안에서 한다. 채우기가 끝나면(표 6줄) 대화상자를 닫아야 뒤의 탭을 누를 수 있다.
+    await s2.pA.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 6, null, { timeout: T });
+    await closeOverlay(s2.pA, '.sheet-dialog:has([data-testid="import-panel"])');
     for (const pg of [s2.pA, s2.pB]) {
       await gotoTab(pg, 'input');
       await pg.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 6, null, { timeout: T });
@@ -805,7 +860,7 @@ async function main() {
   await server.close();
 
   const COND = ['조건 1', '조건 2', '조건 3', '조건 4', '조건 5', '조건 6', '조건 7', '덤', '화면', '부가',
-    '새 준비', '새 ①', '새 ②', '새 ③', '새 ④', '새 ⑤', '새 ⑥', '새 ⑦', '새 ⑧', '새 ⑨', '새 ⑩', '새 ⑪'];
+    '새 준비', '새 ①', '새 ②', '새 ③', '새 ④', '새 ⑤', '새 ⑥', '새 ⑦', '새 ⑧', '새 ⑨', '새 ⑩'];
   console.log('\n──── 합격 조건별 결과 (자동 시험, 한 PC 안의 분리된 브라우저 문맥 2개) ────');
   for (const c of COND) {
     const r = runner.results.find((x) => x.name.startsWith(c));

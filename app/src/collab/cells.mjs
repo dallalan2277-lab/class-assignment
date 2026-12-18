@@ -1,6 +1,6 @@
 // cells.mjs — 공동 편집 표의 칸 정의(한 곳). 순수 함수만 있고 Firebase·화면을 모른다.
 // 학생 한 명 = 문서 하나, 칸 하나 = 필드 하나. 보안 규칙(firestore.rules)의 값 검사와 범위를 똑같이 맞춘다.
-import { createDemoProject } from '../ui/state/demoData.mjs';
+import { createDemoProject, demoGrades } from '../ui/state/demoData.mjs';
 
 export const LIMITS = Object.freeze({
   classMax: 30, numberMax: 99, nameMax: 40, noteMax: 500, scoreMin: 0, scoreMax: 1000,
@@ -166,26 +166,28 @@ export function groupByPrevClass(sorted) {
 }
 
 /**
- * 연습용 가상 명단(합성 자료). 기존 생성기 createDemoProject 를 다시 쓴다.
+ * 연습용 가상 명단. 학교생활 등급까지 채우고 기초 반·새 반 배정은 demoSheet에서 한다.
  * 이름 뒤에 "(가상)"을 붙여 한눈에 가상임을 알 수 있게 한다. 136명(남 67·여 69), 5개 반.
  */
 export function demoStudents(seed = 20261216) {
   const project = createDemoProject(seed);
+  const grades = demoGrades(project, seed);
   return project.students.map((s) => ({
     ...emptyStudent(),
     prevClass: Number(String(s.currentClassId).replace(/\D/g, '')) || null,
     number: s.currentNumber ?? null,
     name: `${s.name}(가상)`,
     gender: s.gender === 'M' ? '남' : s.gender === 'F' ? '여' : '',
+    grade: grades.get(s.studentId),
   }));
 }
 
 /**
- * 보정 연습용 가상 표: demoStudents 136명 + 가상 기초 반(새 반 = 기초 반으로 시작) + 가상 관계 몇 건.
+ * 자동 보정·편성 연습용 표. 등급이 있는 가상 학생 136명에게 기초 반과 새 반을 배정하고 관계를 추가한다.
  * - 기초 반: 남·여를 따로 이전 반·번호 순으로 돌려 나눈 가상 배정(5반, 28·27·27·27·27명, 남녀 고르게).
  * - 관계: 일부러 기초 반과 어긋나게 두어 '새 반 보기'에서 고칠 문제가 보이게 한다
  *   (꼭 다른 반 1건이 같은 반, 꼭 같은 반 1건이 갈라짐, 되도록 다른 반 1건이 같은 반, 지켜진 꼭 같은 반 1건, 새 반 고정 1건).
- * 등급은 비워 둔다(담임이 입력하는 연습). 관계 members 는 students 배열의 자리 번호(memberIdx)로 준다 — 문서 id 는 저장할 때 정해진다.
+ * 관계 members 는 students 배열의 자리 번호(memberIdx)로 준다 — 문서 id 는 저장할 때 정해진다.
  * @returns {{ students: object[], relations: {type, memberIdx:number[], classNo?, note}[], classCount:number }}
  */
 export function demoSheet(seed = 20261216) {

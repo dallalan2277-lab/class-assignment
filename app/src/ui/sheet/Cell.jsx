@@ -1,11 +1,41 @@
-// Cell.jsx — 입력 표의 칸 하나(지금 동작 그대로 옮김).
-// 글자 칸은 Enter(아래)·Tab(오른쪽)·벗어남에서 저장, Esc 취소. 성별·등급은 고르는 즉시 저장.
+// Cell.jsx — 입력 표의 칸 하나.
+// 글자·숫자 칸: Enter(저장 후 아래)·Shift+Enter(저장 후 위)·Tab(오른쪽)·벗어남에서 저장, Esc 취소, 고치기 전에는 ↑/↓ 로 위아래 줄.
+// 성별·등급(고르는 칸): 고르는 즉시 저장. ↑/↓ 는 값을 바꾸지 않고 위아래 줄 같은 칸으로(Alt+↓·Space 는 목록 열기).
+// Ctrl+Enter: 오른쪽 상세 패널 열기. 한글 조합 중에는 어떤 키도 건드리지 않는다(gridKeys.decideCellKey).
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
 import { GRADE_VALUES, parseCell, formatCell } from '../../collab/cells.mjs';
+import { GRADE_META } from '../components/common.jsx';
+import { decideCellKey } from './gridKeys.mjs';
 import { gradeClass, gradeLabel } from './shared.jsx';
 
-export function Cell({ backend, student, field, label, flash, who, onTyping }) {
+/** 같은 표 안의 같은 열에서 위(-1)·아래(+1) 칸으로 초점. 없으면 false. */
+function moveIn(el, key, dir) {
+  const scope = el.closest('table') ?? document;
+  const all = [...scope.querySelectorAll(`[data-col="${key}"]`)];
+  const next = all[all.indexOf(el) + dir];
+  if (!next) return false;
+  next.focus();
+  next.select?.();
+  return true;
+}
+
+/** 등급 칸 안의 연한 알약 배지(기호·숫자·등급명). 미검토는 점선 테두리 + "아직 안 봄". 화면 낭독기는 select 를 읽는다. */
+export function GradePill({ grade }) {
+  if (grade === null || grade === undefined || !GRADE_META[grade]) {
+    return <span class="grade-pill g-un" aria-hidden="true"><span class="grade-pill-name">아직 안 봄</span></span>;
+  }
+  const m = GRADE_META[grade];
+  return (
+    <span class={`grade-pill ${m.cls}`} aria-hidden="true">
+      <span class="grade-pill-sym">{m.sym}</span>
+      <span class="grade-pill-num">{m.num}</span>
+      <span class="grade-pill-name">{m.name}</span>
+    </span>
+  );
+}
+
+export function Cell({ backend, student, field, label, flash, who, onTyping, onOpenDetail, readOnlyNote = false, extra = null, class: extraCls = '' }) {
   const key = field.key;
   const value = student[key];
   const id = `${student.id}:${key}`;
@@ -17,7 +47,8 @@ export function Cell({ backend, student, field, label, flash, who, onTyping }) {
   useEffect(() => () => { if (editing.current) onTyping?.(id, false); }, []);
   const errId = `err-${student.id}-${key}`;
   const lastBy = student.updatedBy && student.updatedField === key ? `마지막 수정: ${who(student.updatedBy)}` : undefined;
-  const cls = ['cell', `cell-${key}`, flash ? 'is-remote' : '', error ? 'is-error' : ''].filter(Boolean).join(' ');
+  const locked = key === 'note' && readOnlyNote;
+  const cls = ['cell', `cell-${key}`, flash ? 'is-remote' : '', error ? 'is-error' : '', locked ? 'is-locked' : '', extraCls].filter(Boolean).join(' ');
   const tag = flash ? <span class="cell-by" data-testid="cell-by">{who(flash.by)}</span> : null;
 
   const save = (v) => {
@@ -26,14 +57,22 @@ export function Cell({ backend, student, field, label, flash, who, onTyping }) {
   };
 
   if (field.kind === 'gender' || field.kind === 'grade') {
-    const opts = field.kind === 'gender'
-      ? [['', '—'], ['남', '남'], ['여', '여']]
-      : [['', '아직 안 봄'], ...GRADE_VALUES.map((g) => [String(g), gradeLabel(g)])];
+    const isGrade = field.kind === 'grade';
+    const opts = isGrade
+      ? [['', '아직 안 봄'], ...GRADE_VALUES.map((g) => [String(g), gradeLabel(g)])]
+      : [['', '—'], ['남', '남'], ['여', '여']];
     const cur = value === null || value === undefined ? '' : String(value);
     return (
-      <td class={cls} title={lastBy}>
-        <select class={`sheet-select${field.kind === 'grade' ? ` sheet-grade ${gradeClass(value)}` : ''}`} value={cur}
+      <td class={`${cls}${isGrade ? ' cell-pill' : ''}`} title={lastBy}>
+        {isGrade ? <GradePill grade={value} /> : null}
+        <select class={`sheet-select${isGrade ? ` sheet-grade-select ${gradeClass(value)}` : ''}`} value={cur}
           aria-label={`${student.name || '학생'} ${name}`} data-cell={id} data-col={key}
+          onKeyDown={(e) => {
+            const d = decideCellKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey,
+              isComposing: e.isComposing, keyCode: e.keyCode, kind: field.kind, isDirty: false });
+            if (d.action === 'move_down' || d.action === 'move_up') { e.preventDefault(); moveIn(e.currentTarget, key, d.action === 'move_down' ? 1 : -1); }
+            else if (d.action === 'open_detail') { e.preventDefault(); onOpenDetail?.(student.id); }
+          }}
           onChange={(e) => {
             const p = parseCell(key, e.currentTarget.value);
             if (!p.ok) { setError(p.message); return; }
@@ -47,7 +86,7 @@ export function Cell({ backend, student, field, label, flash, who, onTyping }) {
     );
   }
 
-  const shown = draft !== null ? draft : formatCell(key, value);
+  const shown = locked ? formatCell(key, value) : draft !== null ? draft : formatCell(key, value);
   /** 저장 시도. 잘못된 값이면 저장하지 않고 false. */
   const commit = (raw) => {
     if (!editing.current) return true;
@@ -59,25 +98,43 @@ export function Cell({ backend, student, field, label, flash, who, onTyping }) {
     return true;
   };
   const cancel = () => { setEditing(false); setError(''); setDraft(null); };
-  const moveDown = (el) => {
-    const all = [...document.querySelectorAll(`[data-col="${key}"]`)];
-    const next = all[all.indexOf(el) + 1];
-    if (next) next.focus(); else el.blur();
-  };
 
   return (
-    <td class={cls} title={lastBy}>
-      <input class="sheet-input" value={shown} data-cell={id} data-col={key}
+    <td class={cls} title={locked ? '오른쪽 상세 패널에서 이 메모를 고치는 중입니다' : lastBy}>
+      <input class="sheet-input" value={shown} data-cell={id} data-col={key} readOnly={locked || undefined}
         inputMode={field.kind === 'text' ? undefined : 'decimal'}
-        aria-label={`${student.name || '학생'} ${name}`} aria-invalid={error ? 'true' : undefined} aria-describedby={error ? errId : undefined}
-        onInput={(e) => { setEditing(true); setDraft(e.currentTarget.value); if (error) setError(''); }}
+        aria-label={`${student.name || '학생'} ${name}${locked ? ' (상세 패널에서 고치는 중)' : ''}`}
+        aria-invalid={error ? 'true' : undefined} aria-describedby={error ? errId : undefined}
+        onInput={(e) => { if (locked) return; setEditing(true); setDraft(e.currentTarget.value); if (error) setError(''); }}
         onBlur={(e) => { commit(e.currentTarget.value); }}
         onKeyDown={(e) => {
-          if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중에는 건드리지 않는다
-          if (e.key === 'Enter') { e.preventDefault(); if (commit(e.currentTarget.value)) moveDown(e.currentTarget); }
-          else if (e.key === 'Tab') { if (!commit(e.currentTarget.value)) e.preventDefault(); }
-          else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+          const d = decideCellKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey,
+            isComposing: e.isComposing, keyCode: e.keyCode, kind: field.kind, isDirty: editing.current });
+          const el = e.currentTarget;
+          switch (d.action) {
+            case 'commit_down':
+            case 'commit_up':
+              e.preventDefault();
+              if (commit(el.value) && !moveIn(el, key, d.action === 'commit_down' ? 1 : -1)) el.blur();
+              return;
+            case 'move_down':
+            case 'move_up':
+              e.preventDefault();
+              moveIn(el, key, d.action === 'move_down' ? 1 : -1);
+              return;
+            case 'cancel':
+              e.preventDefault();
+              cancel();
+              return;
+            case 'open_detail':
+              e.preventDefault();
+              if (commit(el.value)) onOpenDetail?.(student.id);
+              return;
+            default:
+              if (e.key === 'Tab' && !e.isComposing && e.keyCode !== 229 && !commit(el.value)) e.preventDefault();
+          }
         }} />
+      {extra}
       {tag}
       {error ? <p class="cell-error" id={errId} role="alert">{error}</p> : null}
     </td>

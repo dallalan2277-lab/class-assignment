@@ -66,7 +66,8 @@ export function createDemoProject(seed = 20261216) {
   };
 }
 
-function demoGrades(project, seed) {
+/** 가상 학생별 학교생활 등급. 튜토리얼과 공동 편집 연습에서 같은 분포를 쓴다. */
+export function demoGrades(project, seed) {
   const rand = rng(seed + 7);
   const bag = shuffle(GRADE_TABLE.flatMap(([g, c]) => Array(c).fill(g)), rand);
   return new Map(project.students.map((s, i) => [s.studentId, bag[i % bag.length]]));

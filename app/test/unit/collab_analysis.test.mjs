@@ -12,7 +12,7 @@ const SRC = path.resolve(here, '..', '..', 'src');
 
 function demo() {
   const d = demoSheet();
-  const students = d.students.map((s, i) => ({ id: `d${i}`, ...s, grade: ((i * 3) % 7) - 3 }));
+  const students = d.students.map((s, i) => ({ id: `d${i}`, ...s }));
   const relations = d.relations.map((r, j) => ({ id: `r${j}`, type: r.type, members: r.memberIdx.map((i) => `d${i}`), ...(r.classNo ? { classNo: r.classNo } : {}), note: r.note }));
   return { students, relations };
 }
