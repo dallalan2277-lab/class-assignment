@@ -1,6 +1,7 @@
-// RelationEditor.jsx — 입력 표에서 학생 줄 바로 아래에 펼쳐지는 관계 입력 줄(모달 아님).
+// RelationEditor.jsx — 오른쪽 상세 패널의 "교우관계" 칸(세로 배치).
 // 이미 있는 관계 목록·지우기(만든 사람·담당자) / 새 관계 넣기(종류 → 상대 찾기 → 메모) / 새 반 고정.
-// 관계는 양쪽 학생 줄 모두에 보인다. 모양 검사는 cells.relationProblem(보안 규칙과 같은 기준).
+// 관계는 양쪽 학생 모두에 보인다. 모양 검사는 cells.relationProblem(보안 규칙과 같은 기준).
+// Esc: 찾기 칸에 글자가 있으면 글자만 지우고, 아니면 위(상세 패널)로 넘겨 패널을 닫게 한다.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
 import { RELATION_LABELS, RELATION_LIMITS, relationProblem, compareStudents } from '../../collab/cells.mjs';
@@ -11,6 +12,7 @@ const KINDS = ['must_separate', 'must_together', 'prefer_separate', 'prefer_toge
 const SEP = new Set(['must_separate', 'prefer_separate']);
 const TOG = new Set(['must_together', 'prefer_together']);
 const MAX_SHOWN = 8;
+const compact = (v) => String(v ?? '').replace(/\s+/g, '');
 
 /** 이름 일부, 또는 "2-15"·"2반 15번"처럼 이전 반-번호. "2-"·"2반"은 그 반 학생 전부(앞 8명). */
 export function findCandidates(q, rows, exclude) {
@@ -40,7 +42,11 @@ function conflictOf(type, selfId, picked, selfRels, nameOf) {
   return null;
 }
 
-export function RelationEditor({ backend, student, rows, byId, selfRels, me, isOwner, classCount, who, onClose }) {
+/**
+ * @param relFocusTrigger 바뀔 때마다(표의 관계 칸 단추를 누를 때) 새 관계 넣기를 펼치고 찾기 칸에 초점
+ * @param onPendingChange(bool) 상대 학생을 골라 놓고 아직 넣지 않았는가(다른 학생으로 옮기기 전 확인용)
+ */
+export function RelationEditor({ backend, student, rows, byId, selfRels, me, isOwner, classCount, who, relFocusTrigger = 0, onPendingChange }) {
   const self = student.id;
   const nameOf = (id) => (byId.get(id) ? studentLabel(byId.get(id)) : '(지워진 학생)');
   const [type, setType] = useState('must_separate');
@@ -50,10 +56,25 @@ export function RelationEditor({ backend, student, rows, byId, selfRels, me, isO
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState(null); // { kind:'error'|'ok', text }
   const [busy, setBusy] = useState(false);
+  const [formOpen, setFormOpen] = useState(relFocusTrigger > 0);
   const searchRef = useRef(null);
   const ids = `rel-${self}`;
 
-  useEffect(() => { searchRef.current?.focus(); }, []);
+  // 관계 칸 단추로 들어오면: 넣기 판을 펼치고 찾기 칸에 초점
+  useEffect(() => {
+    if (!relFocusTrigger) return undefined;
+    setFormOpen(true);
+    const t = setTimeout(() => searchRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [relFocusTrigger]);
+  useEffect(() => { onPendingChange?.(picked.length > 0); }, [picked.length > 0]);
+  useEffect(() => () => onPendingChange?.(false), []);
+
+  const nameCount = useMemo(() => {
+    const m = new Map();
+    for (const s of rows) { const k = compact(s.name); if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+    return m;
+  }, [rows]);
 
   const multi = type.startsWith('must_');
   const maxOthers = multi ? RELATION_LIMITS.mustMax - 1 : 1;
@@ -65,6 +86,7 @@ export function RelationEditor({ backend, student, rows, byId, selfRels, me, isO
   const fixedRel = selfRels.find((r) => r.type === 'fixed') ?? null;
   const canEditFixed = !fixedRel || isOwner || fixedRel.createdBy === me;
   const fixedMax = Math.max(classCount || 0, fixedRel?.classNo ?? 0, 2);
+  const dupPicked = picked.filter((id) => (nameCount.get(compact(byId.get(id)?.name)) ?? 0) > 1);
 
   const changeType = (t) => { setType(t); setMsg(null); if (!t.startsWith('must_')) setPicked((p) => p.slice(0, 1)); };
   const pick = (s) => {
@@ -83,7 +105,7 @@ export function RelationEditor({ backend, student, rows, byId, selfRels, me, isO
     try {
       await backend.addRelation(rel);
       setPicked([]); setNote(''); setQ('');
-      setMsg({ kind: 'ok', text: `'${RELATION_LABELS[type]}' 관계를 넣었습니다. 관계에 든 학생 줄 모두에 보입니다.` });
+      setMsg({ kind: 'ok', text: `'${RELATION_LABELS[type]}' 관계를 넣었습니다. 관계에 든 학생 모두에 보입니다.` });
     } catch (e) { setMsg({ kind: 'error', text: friendlyError(e) }); } finally { setBusy(false); }
   };
   const remove = async (r) => {
@@ -112,25 +134,84 @@ export function RelationEditor({ backend, student, rows, byId, selfRels, me, isO
   };
 
   return (
-    <div class="rel-panel" id={ids} role="group" aria-label={`${studentLabel(student)}의 관계`}
-      onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
-      <div class="rel-col">
-        <h3 class="rel-head">지금 관계</h3>
-        {others.length ? (
-          <ul class="rel-list">
-            {others.map((r) => {
-              const mates = r.members.filter((m) => m !== self).map(nameOf).join(', ');
-              const mine = isOwner || r.createdBy === me;
-              return (
-                <li key={r.id} class="rel-item" data-rel-id={r.id}>
-                  <span><strong>{RELATION_LABELS[r.type] ?? r.type}</strong> · {mates}{r.note ? <span class="muted"> · {r.note}</span> : null}</span>
+    <section class="sp-section rel-panel" id={ids} data-rel-for={self} aria-labelledby={`${ids}-h`}>
+      <div class="sp-section-head">
+        <h3 id={`${ids}-h`} class="sp-section-title">교우관계 <span class="sp-count">{others.length}건</span></h3>
+        <button type="button" class="btn btn--ghost sp-head-btn" aria-expanded={formOpen} aria-controls={`${ids}-form`}
+          onClick={() => { const next = !formOpen; setFormOpen(next); if (next) setTimeout(() => searchRef.current?.focus(), 0); }}>
+          {formOpen ? '넣기 접기' : '관계 추가'}
+        </button>
+      </div>
+
+      {others.length ? (
+        <ul class="rel-list">
+          {others.map((r) => {
+            const mates = r.members.filter((m) => m !== self).map(nameOf).join(', ');
+            const mine = isOwner || r.createdBy === me;
+            return (
+              <li key={r.id} class={`rel-item t-${r.type}`} data-rel-id={r.id}>
+                <span class="rel-item-main"><strong class="rel-type">{RELATION_LABELS[r.type] ?? r.type}</strong> · {mates}{r.note ? <span class="muted"> · {r.note}</span> : null}</span>
+                <span class="rel-item-foot">
                   <span class="small muted">넣은 선생님: {who(r.createdBy)}</span>
                   {mine ? <button type="button" class="btn btn--ghost rel-del" onClick={() => remove(r)} aria-label={`${RELATION_LABELS[r.type]} 관계(${mates}) 지우기`}>지우기</button> : null}
-                </li>
-              );
-            })}
-          </ul>
-        ) : <p class="small muted">아직 넣은 관계가 없습니다.</p>}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p class="small muted sp-empty-line">아직 넣은 관계가 없습니다.</p>}
+
+      {formOpen ? (
+        <div class="rel-new" id={`${ids}-form`} role="group" aria-label="새 관계 넣기">
+          <SlidingSeg class="rel-kinds" aria-label="관계 종류" value={type} onChange={changeType}
+            options={KINDS.map((k) => ({ value: k, label: RELATION_LABELS[k] }))} />
+          <div class="field">
+            <label for={`${ids}-q`}>{multi ? `상대 학생(여러 명, 모두 ${RELATION_LIMITS.mustMax}명까지)` : '상대 학생(한 명)'}</label>
+            {picked.length ? (
+              <ul class="rel-picked" aria-label="고른 학생">
+                {picked.map((id) => (
+                  <li key={id} class="name-chip row">
+                    <span>{nameOf(id)}</span>
+                    <button type="button" class="btn btn--ghost rel-unpick" onClick={() => unpick(id)} aria-label={`${nameOf(id)} 빼기`}>빼기</button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div class="rel-search">
+              <input id={`${ids}-q`} ref={searchRef} class="input" value={q} autocomplete="off" placeholder="이름 일부 또는 2-15(이전 반-번호)"
+                role="combobox" aria-expanded={listOpen} aria-controls={`${ids}-list`} aria-autocomplete="list"
+                aria-activedescendant={listOpen && cands[active] ? `${ids}-opt-${cands[active].id}` : undefined}
+                disabled={multi ? picked.length >= maxOthers : false}
+                onInput={(e) => { setQ(e.currentTarget.value); setActive(0); }} onKeyDown={onSearchKey} data-testid="rel-search" />
+              {listOpen ? (
+                <ul class="rel-cands" id={`${ids}-list`} role="listbox" aria-label="찾은 학생">
+                  {cands.length ? cands.map((s, i) => (
+                    <li key={s.id} id={`${ids}-opt-${s.id}`} role="option" aria-selected={i === active} class={i === active ? 'is-active' : undefined}
+                      onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s)}>{studentLabel(s)}</li>
+                  )) : <li class="muted" role="option" aria-disabled="true" aria-selected="false">찾는 학생이 없습니다.</li>}
+                  {all.length > cands.length ? <li class="small muted" aria-hidden="true">… {all.length - cands.length}명 더(더 자세히 적어 주세요)</li> : null}
+                </ul>
+              ) : null}
+            </div>
+            {dupPicked.length ? (
+              <p class="small rel-dup" role="status">같은 이름의 학생이 더 있습니다. 이전 반·번호({dupPicked.map(nameOf).join(', ')})가 맞는지 확인해 주세요.</p>
+            ) : null}
+          </div>
+          <div class="field">
+            <label for={`${ids}-note`}>관계 메모(선택, {RELATION_LIMITS.noteMax}자까지)</label>
+            <input id={`${ids}-note`} class="input" value={note} maxLength={RELATION_LIMITS.noteMax}
+              onInput={(e) => setNote(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); add(); } }} />
+          </div>
+          <div class="rel-actions">
+            <button type="button" class="btn btn--primary" disabled={busy || !picked.length} onClick={add} data-testid="rel-add">넣기</button>
+            {picked.length ? <button type="button" class="btn btn--ghost" onClick={() => { setPicked([]); setQ(''); setMsg(null); }}>고른 학생 비우기</button> : null}
+          </div>
+        </div>
+      ) : null}
+
+      {msg ? <p class={msg.kind === 'error' ? 'field-error rel-msg' : 'small rel-msg rel-msg--ok'} role={msg.kind === 'error' ? 'alert' : 'status'}>{msg.text}</p> : null}
+
+      <div class="rel-fixed-box">
         <label class="rel-fixed">
           <span>이 학생은 새</span>
           <select class="select rel-fixed-select" value={fixedRel?.classNo != null ? String(fixedRel.classNo) : ''} disabled={!canEditFixed}
@@ -142,49 +223,6 @@ export function RelationEditor({ backend, student, rows, byId, selfRels, me, isO
         </label>
         {!canEditFixed ? <p class="small muted">이 고정은 {who(fixedRel.createdBy)} 선생님이 넣었습니다. 넣은 선생님이나 담당자만 바꿀 수 있습니다.</p> : null}
       </div>
-
-      <div class="rel-col rel-new">
-        <h3 class="rel-head">새 관계 넣기</h3>
-        <SlidingSeg aria-label="관계 종류" value={type} onChange={changeType}
-          options={KINDS.map((k) => ({ value: k, label: RELATION_LABELS[k] }))} />
-        <div class="field">
-          <label for={`${ids}-q`}>{multi ? `상대 학생(여러 명, 모두 ${RELATION_LIMITS.mustMax}명까지)` : '상대 학생(한 명)'}</label>
-          {picked.length ? (
-            <ul class="rel-picked" aria-label="고른 학생">
-              {picked.map((id) => (
-                <li key={id} class="name-chip row">
-                  <span>{nameOf(id)}</span>
-                  <button type="button" class="btn btn--ghost rel-unpick" onClick={() => unpick(id)} aria-label={`${nameOf(id)} 빼기`}>빼기</button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <input id={`${ids}-q`} ref={searchRef} class="input input--mid" value={q} autocomplete="off" placeholder="이름 일부 또는 2-15(이전 반-번호)"
-            role="combobox" aria-expanded={listOpen} aria-controls={`${ids}-list`} aria-autocomplete="list"
-            aria-activedescendant={listOpen && cands[active] ? `${ids}-opt-${cands[active].id}` : undefined}
-            disabled={multi ? picked.length >= maxOthers : false}
-            onInput={(e) => { setQ(e.currentTarget.value); setActive(0); }} onKeyDown={onSearchKey} data-testid="rel-search" />
-          {listOpen ? (
-            <ul class="rel-cands" id={`${ids}-list`} role="listbox" aria-label="찾은 학생">
-              {cands.length ? cands.map((s, i) => (
-                <li key={s.id} id={`${ids}-opt-${s.id}`} role="option" aria-selected={i === active} class={i === active ? 'is-active' : undefined}
-                  onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s)}>{studentLabel(s)}</li>
-              )) : <li class="muted" role="option" aria-disabled="true" aria-selected="false">찾는 학생이 없습니다.</li>}
-              {all.length > cands.length ? <li class="small muted" aria-hidden="true">… {all.length - cands.length}명 더(더 자세히 적어 주세요)</li> : null}
-            </ul>
-          ) : null}
-        </div>
-        <div class="field">
-          <label for={`${ids}-note`}>메모(선택, {RELATION_LIMITS.noteMax}자까지)</label>
-          <input id={`${ids}-note`} class="input" value={note} maxLength={RELATION_LIMITS.noteMax}
-            onInput={(e) => setNote(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); add(); } }} />
-        </div>
-        <div class="row">
-          <button type="button" class="btn btn--primary" disabled={busy || !picked.length} onClick={add} data-testid="rel-add">넣기</button>
-          <button type="button" class="btn btn--ghost" onClick={() => onClose()}>접기</button>
-        </div>
-      </div>
-      {msg ? <p class={msg.kind === 'error' ? 'field-error rel-msg' : 'small rel-msg rel-msg--ok'} role={msg.kind === 'error' ? 'alert' : 'status'}>{msg.text}</p> : null}
-    </div>
+    </section>
   );
 }

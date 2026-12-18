@@ -123,18 +123,57 @@ export function useTyping() {
   return [frozen, onTyping];
 }
 
+const FOCUSABLE = 'select, input, textarea, button, [tabindex]:not([tabindex="-1"]), a[href]';
+const isFocusable = (el) => el?.matches?.(FOCUSABLE) && !el.disabled;
+
 /**
- * 표 안의 줄로 가서 2초 강조. selector 로 찾은 첫 줄을 화면 가운데로, 그 줄의 첫 입력 칸에 초점.
+ * 표 안의 줄(또는 새 반 보드의 학생 카드 [data-plan-id]·반 칸 [data-class-no])로 가서 2초 강조.
+ * selector 로 찾은 첫 대상을 화면(그 대상이 든 스크롤 영역) 가운데로 옮기고, 대상 자체가 누를 수 있으면 그것에,
+ * 아니면 그 안의 첫 입력 칸·단추에 초점. 같은 대상이 여러 selector 에 걸려도 한 번만 센다.
  * @returns {boolean} 찾았는가
  */
 export function jumpToRows(selectors, ms = 2000) {
-  const rows = selectors.flatMap((sel) => [...document.querySelectorAll(sel)]);
+  const rows = [...new Set((selectors ?? []).flatMap((sel) => [...document.querySelectorAll(sel)]))]
+    .filter((el) => el.getClientRects().length > 0 || el.tagName === 'TR');
   if (!rows.length) return false;
   for (const r of rows) r.classList.add('is-target');
-  rows[0].scrollIntoView({ block: 'center', behavior: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  rows[0].querySelector('select, input, button')?.focus({ preventScroll: true });
+  const first = rows[0];
+  const reduce = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  first.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  const target = isFocusable(first) ? first : first.querySelector(FOCUSABLE);
+  target?.focus({ preventScroll: true });
   setTimeout(() => { for (const r of rows) r.classList.remove('is-target'); }, ms);
   return true;
+}
+
+/** 새 반 보기의 보기 방식 기억값('board' | 'table'). 저장값이 없으면 null(화면이 기본값을 정한다). */
+export const PLAN_VIEW_KEY = 'collab-plan-view';
+export function readPlanView() {
+  try {
+    const v = globalThis.localStorage?.getItem(PLAN_VIEW_KEY);
+    return v === 'board' || v === 'table' ? v : null;
+  } catch { return null; }
+}
+export function writePlanView(v) {
+  if (v !== 'board' && v !== 'table') return;
+  try { globalThis.localStorage?.setItem(PLAN_VIEW_KEY, v); } catch { /* 저장이 막힌 브라우저 */ }
+}
+
+/** 화면 크기 조건(matchMedia)을 따라가는 값. 서버 렌더·옛 브라우저에서는 fallback. */
+export function useMedia(query, fallback = true) {
+  const get = () => {
+    try { return globalThis.matchMedia ? globalThis.matchMedia(query).matches : fallback; } catch { return fallback; }
+  };
+  const [ok, setOk] = useState(get);
+  useEffect(() => {
+    const mq = globalThis.matchMedia?.(query);
+    if (!mq) return undefined;
+    const on = () => setOk(mq.matches);
+    on();
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, [query]);
+  return ok;
 }
 
 /** 학생별 관계 목록(관계는 양쪽 학생 줄 모두에 보인다). */

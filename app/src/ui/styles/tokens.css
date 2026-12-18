@@ -59,6 +59,15 @@
   --g-m3-bg: #b3261e;  --g-m3-fg: #ffffff;
   --g-un-fg: #4e5968;  /* 미검토: 채우지 않고 점선 테두리 + "미검토" 글자 */
 
+  /* 등급 연한 배지(공동 편집 표의 칸·상세 패널). soft = 바탕, ink = 글자·왼쪽 강조선. 대비 ≥ 4.5:1 */
+  --g-p3-soft: #dcefe3;  --g-p3-ink: #0f4a28;
+  --g-p2-soft: #e5f4ea;  --g-p2-ink: #1a5c36;
+  --g-p1-soft: #eef8f1;  --g-p1-ink: #2a6a44;
+  --g-0-soft: #f2f4f6;   --g-0-ink: #333d4b;
+  --g-m1-soft: #fff4e2;  --g-m1-ink: #7a4a00;
+  --g-m2-soft: #ffe9d6;  --g-m2-ink: #8a3a00;
+  --g-m3-soft: #fde8e6;  --g-m3-ink: #9b1c14;
+
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 16px;
@@ -73,5 +82,7 @@
   --slow: var(--med);
   --touch: 44px;
   --header-h: 64px;
+  --header-h-compact: 50px; /* 공동 편집 표의 한 줄 머리 */
+  --panel-w: 356px;         /* 공동 편집 표의 오른쪽 상세 패널 */
   --content-max: 1760px;
 }

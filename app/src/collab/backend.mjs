@@ -296,6 +296,64 @@ export function connectBackend(loc = globalThis.location) {
       }, '새 반 반영');
       return entries.length;
     },
+    /** 맞교환·이동·되돌리기. 한 묶음 안에서는 전원의 원래 반이 맞을 때만 쓴다. */
+    async applyMovesChecked(moves) {
+      if (moves.some((m) => !okClass(m.to ?? null))) throw friendly('새 반 번호를 확인해 주세요.');
+      if (new Set(moves.map((m) => m.studentId)).size !== moves.length) throw friendly('같은 학생을 두 번 옮길 수 없습니다.');
+      let count = 0;
+      for (const part of chunks(moves)) {
+        let conflicts;
+        try {
+          conflicts = await track(runTransaction(db, async (tx) => {
+            const refs = part.map((m) => doc(studentsCol, m.studentId));
+            const snaps = await Promise.all(refs.map((ref) => tx.get(ref)));
+            const changed = [];
+            snaps.forEach((snap, i) => {
+              const missing = !snap.exists();
+              const data = missing ? null : snap.data();
+              const expected = part[i].from ?? null, actual = data?.newClass ?? null;
+              if (missing || actual !== expected) {
+                const by = data?.updatedField === 'newClass' ? data.updatedBy ?? '' : '';
+                changed.push({ studentId: part[i].studentId, expected, actual, by, missing });
+              }
+            });
+            if (!changed.length) part.forEach((m, i) => {
+              tx.update(refs[i], { newClass: m.to ?? null, updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: 'newClass' });
+            });
+            return changed;
+          }));
+        } catch (e) {
+          if (!count) throw e;
+          throw friendly(`새 반 ${moves.length}건 가운데 ${count}건까지만 저장됐습니다. 표를 다시 확인해 주세요.`, e, { done: count, total: moves.length });
+        }
+        if (conflicts.length) return { ok: false, conflicts, ...(moves.length > BATCH_MAX ? { count } : {}) };
+        count += part.length;
+      }
+      return { ok: true, count };
+    },
+    /** 내가 마지막으로 '0 일반'을 넣은 등급만 빈칸으로 되돌린다. */
+    async revertGradeZero(studentIds) {
+      const ids = [...new Set(studentIds)];
+      let reverted = 0;
+      await inParts(ids, async (part) => {
+        const changed = await runTransaction(db, async (tx) => {
+          const refs = part.map((id) => doc(studentsCol, id));
+          const snaps = await Promise.all(refs.map((ref) => tx.get(ref)));
+          const me = myEmail();
+          let n = 0;
+          snaps.forEach((snap, i) => {
+            if (!snap.exists()) return;
+            const data = snap.data();
+            if (data.grade !== 0 || data.updatedBy !== me || data.updatedField !== 'grade') return;
+            tx.update(refs[i], { grade: null, updatedBy: me, updatedAt: serverTimestamp(), updatedField: 'grade' });
+            n++;
+          });
+          return n;
+        });
+        reverted += changed; // 트랜잭션이 재시도돼도 확정된 인원만 센다.
+      }, '등급 되돌리기');
+      return { reverted, skipped: ids.length - reverted };
+    },
     /**
      * 등급을 안 본(빈칸) 학생을 '0 일반'으로. 서버에서 다시 읽어 그사이 다른 선생님이 등급을 넣은 학생은 건너뛴다(트랜잭션).
      * @returns {Promise<number>} 0으로 바꾼 학생 수

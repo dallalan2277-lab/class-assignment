@@ -35,7 +35,7 @@ function hardProblem(raw, names, assignedIds) {
   const v = raw.studentIds ? { ...raw, studentIds: raw.studentIds.filter((id) => assignedIds.has(id)) } : raw;
   return {
     code: v.code, text: violationText(v, names), studentIds: (v.studentIds ?? []).slice(),
-    ...(v.relationId ? { relationId: v.relationId } : {}), classNos: classNosOf(v),
+    ...(v.relationId ? { relationId: v.relationId } : {}), classNos: classNosOf(v), raw: v,
   };
 }
 
