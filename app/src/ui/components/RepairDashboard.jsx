@@ -5,7 +5,7 @@
 import { violationLines, preferBrokenText, studentReasonTexts, counterpartText, EXCHANGE_KIND_TEXT, criteriaViolationText, academicWord, repairMinimalityLines, SOFT_TIME_LIMIT_TEXT, repairEditedNote, meanChangeCell } from '../state/teacherText.mjs';
 import { actions } from '../state/appStore.mjs';
 import { ComparisonRail, warningText } from './MetricsTable.jsx';
-import { GRADES_ASC, fmtGrade, RollingNumber } from './common.jsx';
+import { CLASSIC_GRADES_ASC as GRADES_ASC, fmtGrade, RollingNumber } from './common.jsx';
 
 const pct = (r) => `${(Math.round(r * 1000) / 10).toFixed(1)}%`;
 

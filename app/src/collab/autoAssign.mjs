@@ -193,10 +193,10 @@ export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, w
   function failure(status, diagnosis, kind) {
     if (resize && status === 'BLOCKED_BY_CRITERIA') {
       const names = { M: '남학생 수', F: '여학생 수', negative: '음의 합계', positive: '양의 합계',
-        net: '총합 점수', low: '-3 등급 인원', high: '+3 등급 인원', mean: '평균 성적(석차)' };
+        net: '총합 점수', low: '-3 등급 인원', worst: '-4 등급 인원', high: '+3 등급 인원', mean: '평균 성적(석차)' };
       const fields = (diagnosis?.fields ?? []).map(f => names[f]).filter(Boolean);
       const strong = diagnosis?.fields?.some(f => (f === 'mean' && emphasis.academic === 'strong') ||
-        (['negative', 'low'].includes(f) && emphasis.burden === 'strong'));
+        (['negative', 'low', 'worst'].includes(f) && emphasis.burden === 'strong'));
       const hint = strong ? '이 항목을 ‘보통’으로 낮추거나 다른 단계를 골라 보세요.' : '‘가장 적게 옮기기’ 또는 ‘균형 먼저’를 골라 보세요.';
       return { ok: false, status, message: '절충 기준을 모두 지킬 수 없습니다. ' + hint,
         diagnosis: { lines: [diagnosis?.narrowed === false

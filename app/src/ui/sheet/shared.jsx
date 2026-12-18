@@ -146,6 +146,14 @@ export function jumpToRows(selectors, ms = 2000) {
   return true;
 }
 
+const SCORE_KEY = 'collab-show-score';
+export function readScorePref() {
+  try { const v = globalThis.localStorage?.getItem(SCORE_KEY); return v === '1' ? true : v === '0' ? false : null; } catch { return null; }
+}
+export function writeScorePref(on) {
+  try { globalThis.localStorage?.setItem(SCORE_KEY, on ? '1' : '0'); } catch { /* 저장이 막힌 브라우저 */ }
+}
+
 /** 새 반 보기의 보기 방식 기억값('board' | 'table'). 저장값이 없으면 null(화면이 기본값을 정한다). */
 export const PLAN_VIEW_KEY = 'collab-plan-view';
 export function readPlanView() {

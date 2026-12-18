@@ -1,6 +1,6 @@
 // cells.mjs — 공동 편집 표의 칸 정의(한 곳). 순수 함수만 있고 Firebase·화면을 모른다.
 // 학생 한 명 = 문서 하나, 칸 하나 = 필드 하나. 보안 규칙(firestore.rules)의 값 검사와 범위를 똑같이 맞춘다.
-import { createDemoProject, demoGrades } from '../ui/state/demoData.mjs';
+import { createDemoProject, demoGrades, demoRanks } from '../ui/state/demoData.mjs';
 
 export const LIMITS = Object.freeze({
   classMax: 30, numberMax: 99, nameMax: 40, noteMax: 500, scoreMin: 0, scoreMax: 1000,
@@ -13,7 +13,7 @@ export const FIELDS = Object.freeze([
   { key: 'name', label: '이름', kind: 'text', max: LIMITS.nameMax, hint: '40자 이하' },
   { key: 'gender', label: '성별', kind: 'gender', hint: '남 또는 여' },
   { key: 'score', label: '성적', kind: 'number', min: LIMITS.scoreMin, max: LIMITS.scoreMax, hint: '0~1000 사이 숫자' },
-  { key: 'grade', label: '학교생활 등급', kind: 'grade', hint: '-3 ~ +3, 아직 안 봤으면 비워 둠' },
+  { key: 'grade', label: '학교생활 등급', kind: 'grade', hint: '-4 ~ +3, 아직 안 봤으면 비워 둠' },
   { key: 'note', label: '메모', kind: 'text', max: LIMITS.noteMax, hint: '500자 이하' },
   { key: 'newClass', label: '새 반', kind: 'int', min: 1, max: LIMITS.classMax, hint: '1~30 사이 숫자' },
 ]);
@@ -57,7 +57,7 @@ export function relationProblem(rel) {
 }
 
 export const GENDERS = Object.freeze(['남', '여', '']);
-export const GRADE_VALUES = Object.freeze([3, 2, 1, 0, -1, -2, -3]);
+export const GRADE_VALUES = Object.freeze([3, 2, 1, 0, -1, -2, -3, -4]);
 
 /** 빈 학생 한 줄(칸 값만). */
 export function emptyStudent() {
@@ -108,9 +108,9 @@ export function parseCell(field, raw) {
     case 'grade': {
       if (t === '' || t === '아직 안 봄') return { ok: true, value: null };
       const s = t.replace(/^\+/, '');
-      if (!/^-?\d$/.test(s)) return { ok: false, message: '학교생활 등급은 -3부터 +3 사이 정수로 넣어 주세요.' };
+      if (!/^-?\d$/.test(s)) return { ok: false, message: '학교생활 등급은 -4부터 +3 사이 정수로 넣어 주세요.' };
       const n = Number(s);
-      if (n < -3 || n > 3) return { ok: false, message: '학교생활 등급은 -3부터 +3 사이 정수로 넣어 주세요.' };
+      if (!GRADE_VALUES.includes(n)) return { ok: false, message: '학교생활 등급은 -4부터 +3 사이 정수로 넣어 주세요.' };
       return { ok: true, value: n === 0 ? 0 : n }; // -0 을 0 으로
     }
     default:
@@ -135,14 +135,14 @@ export function isValidStudent(s) {
     if (f.kind === 'number' && !(v === null || (typeof v === 'number' && Number.isFinite(v) && v >= f.min && v <= f.max))) return false;
     if (f.kind === 'text' && !(typeof v === 'string' && v.length <= f.max)) return false;
     if (f.kind === 'gender' && !GENDERS.includes(v)) return false;
-    if (f.kind === 'grade' && !(v === null || (Number.isInteger(v) && v >= -3 && v <= 3))) return false;
+    if (f.kind === 'grade' && !(v === null || GRADE_VALUES.includes(v))) return false;
   }
   const b = s[BASE_FIELD.key];
   if (!(b === undefined || b === null || (Number.isInteger(b) && b >= BASE_FIELD.min && b <= BASE_FIELD.max))) return false;
   return true;
 }
 
-const nullLast = (a, b) => (a == null && b == null ? 0 : a == null ? 1 : b == null ? -1 : a - b);
+const nullLast = (a, b, direction = 1) => (a == null && b == null ? 0 : a == null ? 1 : b == null ? -1 : (a - b) * direction);
 
 /** 정렬: 이전 반 → 번호 → 이름 → id (빈 값은 뒤로). */
 export function compareStudents(a, b) {
@@ -152,6 +152,19 @@ export function compareStudents(a, b) {
     || String(a.id ?? '').localeCompare(String(b.id ?? ''));
 }
 export const sortStudents = (list) => list.slice().sort(compareStudents);
+
+/** 새 반 안에서만 쓰는 표시 순서. 빈 값은 양방향 모두 마지막에 둔다. */
+export function planComparator(order, scoreKind) {
+  if (order === 'score') {
+    const direction = scoreKind === 'rank' ? 1 : -1;
+    return (a, b) => nullLast(a.score, b.score, direction) || compareStudents(a, b);
+  }
+  if (order === 'gradeHigh' || order === 'gradeLow') {
+    const direction = order === 'gradeHigh' ? -1 : 1;
+    return (a, b) => nullLast(a.grade, b.grade, direction) || compareStudents(a, b);
+  }
+  return compareStudents;
+}
 
 /** 이전 반별로 묶기(정렬된 순서 유지). 반이 비어 있는 학생은 key null 묶음. */
 export function groupByPrevClass(sorted) {
@@ -172,13 +185,15 @@ export function groupByPrevClass(sorted) {
 export function demoStudents(seed = 20261216) {
   const project = createDemoProject(seed);
   const grades = demoGrades(project, seed);
-  return project.students.map((s) => ({
+  const ranks = demoRanks(project.students.length, seed);
+  return project.students.map((s, i) => ({
     ...emptyStudent(),
     prevClass: Number(String(s.currentClassId).replace(/\D/g, '')) || null,
     number: s.currentNumber ?? null,
     name: `${s.name}(가상)`,
     gender: s.gender === 'M' ? '남' : s.gender === 'F' ? '여' : '',
     grade: grades.get(s.studentId),
+    score: ranks[i],
   }));
 }
 

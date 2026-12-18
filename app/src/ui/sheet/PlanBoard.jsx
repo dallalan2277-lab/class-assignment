@@ -1,6 +1,6 @@
 import { Fragment } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { sortStudents } from '../../collab/cells.mjs';
+import { planComparator } from '../../collab/cells.mjs';
 import { decideCellKey } from './gridKeys.mjs';
 import { problemCounts } from '../../collab/analysis.mjs';
 import { duplicateNameSet, filterInputStudents } from '../../collab/derived.mjs';
@@ -34,7 +34,7 @@ export function PlanKpis({ analysis, onShow }) {
   );
 }
 
-const NEG = [-3, -2, -1], POS = [1, 2, 3];
+const NEG = [-4, -3, -2, -1], POS = [1, 2, 3];
 const count = (x, grades) => grades.reduce((n, g) => n + x.gradeCounts[g], 0);
 function Distribution({ stat, max }) {
   const label = GRADES_ASC.map((g) => `${fmtGrade(g)} 등급 ${stat.gradeCounts[g]}명`).join(', ');
@@ -42,6 +42,16 @@ function Distribution({ stat, max }) {
   return (
     <div class="div-bar" role="img" aria-label={`새 ${stat.classNo}반 등급 분포, ${label}`} title={label}>
       <span class="div-neg">{segments(NEG)}</span><span class="div-axis" /><span class="div-pos">{segments(POS)}</span>
+    </div>
+  );
+}
+
+const BANDS = [['상', 'is-top'], ['중', 'is-mid'], ['하', 'is-low']];
+function AcademicBar({ stat, max }) {
+  const label = BANDS.map(([name], i) => `${name} ${stat.bands[i]}명`).join(', ');
+  return (
+    <div class="acad-bar" role="img" aria-label={`새 ${stat.classNo}반 학업 분포, ${label}`} title={label}>
+      {BANDS.map(([, cls], i) => <span key={cls} class={`acad-seg ${cls}`} style={{ width: `${100 * stat.bands[i] / max}%` }} />)}
     </div>
   );
 }
@@ -58,6 +68,9 @@ export function ClassBalanceTable({ analysis, anyScore, onGo }) {
   const anyUn = plan.classes.some((x) => x.unreviewed);
   const burden = new Set(plan.problems.burden.flatMap((p) => p.classNos));
   const max = Math.max(1, ...plan.classes.flatMap((x) => [count(x, NEG), count(x, POS)]));
+  const bands = anyScore && plan.classes.length > 0 && plan.classes.every((x) => x.bands);
+  const bandMax = bands ? Math.max(1, ...plan.classes.map((x) => x.bands[0] + x.bands[1] + x.bands[2])) : 1;
+  const bandHelp = `학년 전체를 ${settings.scoreKind === 'rank' ? '석차' : '성적'}순으로 3등분한 상·중·하 인원입니다. 자동 편성이 반마다 맞추는 기준과 같습니다.`;
   return (
     <section class="plan-balance" aria-label="반별 현황">
       <div class="plan-balance-head">
@@ -75,6 +88,10 @@ export function ClassBalanceTable({ analysis, anyScore, onGo }) {
             <th scope="col" style={{ textAlign: 'center' }}>음(−) ◀ 0 ▶ 양(+) · 인원</th>
             <th scope="col">음의 합계</th><th scope="col">양의 합계</th><th scope="col">총합 점수</th>
             {anyUn && <th scope="col">아직 안 봄</th>}
+            {bands && <th scope="col" title={bandHelp}>상/중/하</th>}
+            {bands && <th scope="col" class="acad-head" title={bandHelp}>
+              <span class="acad-key">학업{BANDS.map(([name, cls]) => <span key={cls}><i class={`acad-seg ${cls}`} aria-hidden="true" />{name}</span>)}</span>
+            </th>}
             {anyScore && <th scope="col">{academicMeanLabel(settings.scoreKind)}</th>}
           </tr></thead>
           <tbody>{plan.classes.map((x) => (
@@ -88,7 +105,10 @@ export function ClassBalanceTable({ analysis, anyScore, onGo }) {
               {GRADES_ASC.map((g) => <td key={g}>{x.gradeCounts[g]}</td>)}
               <td class="is-bar"><Distribution stat={x} max={max} /></td>
               <ScoreCell value={x.negSum} /><ScoreCell value={x.posSum} /><ScoreCell value={x.totalScore} total />
-              {anyUn && <td>{x.unreviewed}</td>}{anyScore && <td>{fmt1(x.scoreMean)}</td>}
+              {anyUn && <td>{x.unreviewed}</td>}
+              {bands && <td data-bands={x.bands.join('/')}>{x.bands.join('/')}</td>}
+              {bands && <td class="is-acad"><AcademicBar stat={x} max={bandMax} /></td>}
+              {anyScore && <td>{fmt1(x.scoreMean)}</td>}
             </tr>
           ))}</tbody>
         </table>
@@ -98,19 +118,28 @@ export function ClassBalanceTable({ analysis, anyScore, onGo }) {
 }
 
 const classText = (n) => n == null ? '미배정' : `새 ${n}반`;
-function groupRows(items, k, includeEmpty) {
+function scoreText(value, kind) {
+  if (!kind || !Number.isFinite(value)) return '';
+  const number = Number.isInteger(value) ? String(value) : fmt1(value);
+  return kind === 'rank' ? `${number}등` : number;
+}
+
+function groupRows(items, k, includeEmpty, order, scoreKind) {
   const groups = new Map();
   if (includeEmpty) for (let i = 1; i <= k; i++) groups.set(i, []);
-  for (const s of sortStudents(items)) {
+  for (const s of items) {
     const key = s.newClass ?? 'none';
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(s);
   }
+  const compare = planComparator(order, scoreKind);
+  for (const students of groups.values()) students.sort(compare);
   return [...groups].sort(([a], [b]) => (a === 'none' ? -1 : b === 'none' ? 1 : a - b))
     .map(([key, students]) => ({ key, students, label: key === 'none' ? '미배정' : key > k ? `새 ${key}반(범위 밖)` : classText(key) }));
 }
 
-export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuery, rows, analysis, selection, clear, openPreview, ...props }) {
+export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuery, rows, analysis, selection, clear, openPreview, order, setOrder, showScore, ...props }) {
+  const scoreKind = showScore ? analysis.settings.scoreKind : null;
   const options = classOptions(analysis.input.classes);
   const cls = options.some((o) => o.value === planCls) ? planCls : 'all';
   const { items } = useMemo(() => filterInputStudents(rows, { range: cls, query }), [rows, cls, query]);
@@ -128,18 +157,24 @@ export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuer
           <SlidingSeg aria-label="보기 방식" value={mode} onChange={changeView}
             options={[{ value: 'board', label: '보드' }, { value: 'table', label: '표' }]} />
         </div>
-        <div class="row">
+        <div class="row plan-filters">
           <input class="input" type="search" aria-label="학생 검색" placeholder="이름 또는 2-15" value={query}
             style={{ width: '10rem' }} onInput={(e) => setQuery(e.currentTarget.value)} />
           <select class="input" aria-label="이전 반으로 거르기" style={{ width: 'auto' }} value={String(cls)}
             onChange={(e) => setPlanCls(options[e.currentTarget.selectedIndex].value)}>
             {options.map((o) => <option key={o.value} value={String(o.value)}>{o.value === 'all' ? '이전 반 전체' : o.label}</option>)}
           </select>
+          <select class="input" aria-label="정렬" style={{ width: 'auto' }} value={order} onChange={(e) => setOrder(e.currentTarget.value)}>
+            <option value="seat">이전 반·번호순</option>
+            <option value="gradeHigh">등급 높은 순</option>
+            <option value="gradeLow">등급 낮은 순</option>
+            {scoreKind && <option value="score">{scoreKind === 'rank' ? '석차 앞선 순' : '성적 높은 순'}</option>}
+          </select>
         </div>
       </div>
       {mode === 'board'
-        ? <ClassBoard {...props} rows={rows} analysis={analysis} items={items} selection={selection} />
-        : <PlanTable {...props} k={k} list={items} hasBase={rows.some((s) => Number.isInteger(s.baseClass))} />}
+        ? <ClassBoard {...props} order={order} scoreKind={scoreKind} rows={rows} analysis={analysis} items={items} selection={selection} />
+        : <PlanTable {...props} order={order} scoreKind={scoreKind} k={k} list={items} hasBase={rows.some((s) => Number.isInteger(s.baseClass))} />}
       <div class="plan-main-foot">
         <span role="status">
           {items.length !== rows.length && <strong>검색 결과 {items.length}명 · </strong>}
@@ -155,10 +190,10 @@ export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuer
   );
 }
 
-export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, pick, move, preview, flashes, who }) {
+export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, pick, move, preview, flashes, who, order, scoreKind }) {
   const { a, b } = selection;
   const k = analysis.settings.classCount;
-  const groups = useMemo(() => groupRows(rows, k, true), [rows, k]);
+  const groups = useMemo(() => groupRows(rows, k, true, order, scoreKind), [rows, k, order, scoreKind]);
   const matches = new Set(items.map((s) => s.id));
   const hard = new Set(analysis.plan.problems.hard.flatMap((p) => p.studentIds));
   const duplicates = duplicateNameSet(rows);
@@ -189,19 +224,22 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
                 const cls = ['student-card', picked, conflict ? 'is-conflict' : changed ? 'is-moved' : '',
                   !matches.has(s.id) && 'is-dim', flash && 'is-remote'].filter(Boolean).join(' ');
                 const sameName = duplicates.has(s.name?.replace(/\s+/g, ''));
-                const title = [studentLabel(s), gradeLabel(s.grade), ...flags.map((f) => f === '!' ? '꼭 고칠 문제' : f),
+                const score = scoreText(s.score, scoreKind);
+                const title = [studentLabel(s), gradeLabel(s.grade), score && `${scoreKind === 'rank' ? '석차' : '성적'} ${score}`,
+                  ...flags.map((f) => f === '!' ? '꼭 고칠 문제' : f),
                   flash && `${who(flash.by)} 선생님이 수정`].filter(Boolean).join(' · ');
                 return (
                   <button type="button" key={s.id} data-plan-id={s.id} class={cls} aria-pressed={!!picked} title={title}
                     aria-label={title} onClick={() => pick(s.id)} style={{ scrollMarginTop: '4rem', flexDirection: 'column',
                       justifyContent: 'center', gap: '2px',
                       background: flash && !picked ? 'var(--warn-bg)' : undefined }}>
-                    <span class="card-top" style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+                    <span class="card-top">
                       <span class="card-seat" style={{ fontWeight: sameName ? 700 : undefined }}>{s.prevClass ?? '?'}-{s.number ?? '?'}</span>
                       <span class="card-name" title={studentLabel(s)}>{s.name || '(이름 없음)'}</span>
                       <span class={`card-grade ${gradeClass(s.grade)}`} title={gradeLabel(s.grade)}>{s.grade == null ? '—' : fmtGrade(s.grade)}</span>
                     </span>
-                    {flags.length > 0 && <span class="card-flags" style={{ display: 'flex', gap: '2px', width: '100%' }}>
+                    {(score || flags.length > 0) && <span class="card-flags">
+                      {score && <span class="card-score">{score}</span>}
                       {flags.map((flag) => <span class="card-flag" key={flag}>{flag}</span>)}
                     </span>}
                   </button>
@@ -216,20 +254,22 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
   );
 }
 
-export function PlanTable({ list, k, hasBase, relBy, flashes, who, changeCell, warnings, undo, offline, busy, targetClass }) {
+export function PlanTable({ list, k, hasBase, relBy, flashes, who, changeCell, warnings, undo, offline, busy, targetClass, order, scoreKind }) {
   const [frozen, onTyping] = useTyping();
-  const groups = useStableGroups(list, (items) => groupRows(items, k, false), frozen, [k]);
-  const cols = hasBase ? 8 : 7;
+  const groups = useStableGroups(list, (items) => groupRows(items, k, false, order, scoreKind), frozen, [k, order, scoreKind]);
+  const cols = 7 + (hasBase ? 1 : 0) + (scoreKind ? 1 : 0);
   return (
     <div class="sheet-wrap">
       <table class="sheet plan-sheet" data-testid="plan-students">
         <colgroup>
           <col class="col-name" /><col class="col-gender" /><col class="col-seat" /><col class="col-grade-view" />
+          {scoreKind && <col class="col-score" />}
           {hasBase ? <col class="col-base" /> : null}<col class="col-newClass" /><col class="col-changed" /><col class="col-relcount" />
         </colgroup>
         <thead>
           <tr>
             <th scope="col">이름</th><th scope="col">성별</th><th scope="col">이전 반·번호</th><th scope="col">등급</th>
+            {scoreKind && <th scope="col" class="num">{scoreKind === 'rank' ? '석차' : '성적'}</th>}
             {hasBase ? <th scope="col" class="num">기초 반</th> : null}
             <th scope="col">새 반</th><th scope="col">변경</th><th scope="col" class="num">관계</th>
           </tr>
@@ -254,6 +294,7 @@ export function PlanTable({ list, k, hasBase, relBy, flashes, who, changeCell, w
                     <td class="plan-cell">{s.gender || '—'}</td>
                     <td class="plan-cell">이전 {seatText(s)}</td>
                     <td class="plan-cell">{Number.isInteger(s.grade) ? <GradeToken grade={s.grade} /> : <span class="grade g-un">아직 안 봄</span>}</td>
+                    {scoreKind && <td class="plan-cell num">{scoreText(s.score, scoreKind) || '—'}</td>}
                     {hasBase ? <td class="plan-cell num">{Number.isInteger(s.baseClass) ? `${s.baseClass}반` : '—'}</td> : null}
                     <NewClassCell change={changeCell} student={s} k={k} flash={flashes[`${s.id}:newClass`]} who={who} onTyping={onTyping} />
                     <td class="plan-cell">{changed ? <span class="badge badge--info">변경</span> : ''}</td>

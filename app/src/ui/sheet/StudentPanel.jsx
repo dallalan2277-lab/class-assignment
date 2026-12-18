@@ -9,7 +9,7 @@ import { ConfirmModal, GRADE_META, fmtTime } from '../components/common.jsx';
 import { RelationEditor } from './RelationEditor.jsx';
 import { seatText, studentLabel } from './shared.jsx';
 
-const GRADES_LTR = [...GRADE_VALUES].sort((a, b) => a - b); // −3 … +3
+const GRADES_LTR = [...GRADE_VALUES].sort((a, b) => a - b); // −4 … +3
 const NOTE_SAVE_MS = 1500;
 const fieldName = (k) => (k === 'create' ? '처음 만듦' : FIELDS.find((f) => f.key === k)?.label ?? k);
 const toMs = (t) => (t instanceof Date ? t.getTime() : t?.toMillis?.() ?? (Number.isFinite(t) ? t : null));

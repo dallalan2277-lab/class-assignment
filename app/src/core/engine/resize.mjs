@@ -5,7 +5,7 @@ import { solveMoves } from './repair/highs.mjs';
 import { getHighs } from './solver_highs.mjs';
 import { resizeLimits } from '../validator/resizeLimits.mjs';
 
-const fields = ['M', 'F', 'negative', 'positive', 'net', 'low', 'high', 'valid', 'sum'];
+const fields = ['M', 'F', 'negative', 'positive', 'net', 'low', 'worst', 'high', 'valid', 'sum'];
 const empty = () => Object.fromEntries(fields.map(f => [f, 0]));
 function add(row, values, sign) {
   for (const f of fields) row[f] += sign * values[f];
@@ -29,11 +29,13 @@ function prepare(m) {
     v.positive += Math.max(0, g);
     v.net += g;
     v.low += Number(g === -3);
+    v.worst += Number(g === -4);
     v.high += Number(g === 3);
     const score = s.scores[m.instance.academic.subjects?.[0]];
     if (Number.isFinite(score)) { v.sum += score; v.valid++; scores.push(score); }
   }
   for (const u of m.units) add(total, u.values, 1);
+  if (total.worst) bands.worst = width.worst;
   const limits = {};
   for (const [f, delta] of Object.entries(bands)) {
     const target = total[f] / m.k;

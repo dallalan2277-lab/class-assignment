@@ -44,7 +44,7 @@ export function diagnoseBase(instance, baseAssignment, criteria) {
   const hard = validateHard(instance, baseAssignment ?? {});
   const { perClass, warnings } = balanceReport(instance, baseAssignment ?? {}, { hard });
   // [D-017] 지도 부담 집중은 고르게 나눴을 때보다 "많은" 반만 센다(적은 반은 부담이 몰린 것이 아니다).
-  const burden = warnings.filter(w => w.count > w.expected && ((w.code === 'EXTREME_CONCENTRATION' && w.grade === -3)
+  const burden = warnings.filter(w => w.count > w.expected && ((w.code === 'EXTREME_CONCENTRATION' && (w.grade === -3 || w.grade === -4))
     || (w.code === 'POS_NEG_COUNT_IMBALANCE' && w.key === 'neg')));
   const broken = [];
   for (const { type, members, relationId } of instance.relations) {
@@ -62,7 +62,7 @@ export function diagnoseBase(instance, baseAssignment, criteria) {
 }
 
 // 같은 쌍이 통째로 다른 반으로 옮겨 가도 충돌이 해결된 것은 아니다.
-const key = v => JSON.stringify([v.code ?? v.type, v.relationId, v.studentIds, v.gender, v.studentIds ? null : v.classId]);
+const key = v => JSON.stringify([v.code ?? v.type, v.relationId, v.studentIds, v.gender, v.grade, v.studentIds ? null : v.classId]);
 function difference(before, after) {
   const old = new Set(before.map(key)), now = new Set(after.map(key));
   return { before, after, resolved: before.filter(v => !now.has(key(v))),
@@ -199,7 +199,7 @@ function describe(instance, base, before, all, moves, criteria) {
         || diff.burden.resolved.some(v => {
           const grade = instance.students.find(s => s.studentId === m.studentId)?.schoolLifeGrade;
           return (v.count > v.expected ? m.fromClassId : m.toClassId) === v.classId
-            && (v.key === 'neg' ? grade < 0 : grade === -3);
+            && (v.key === 'neg' ? grade < 0 : grade === v.grade);
         });
       return [m.studentId, party ? 'party' : 'counterpart'];
     }));

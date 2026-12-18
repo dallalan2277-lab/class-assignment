@@ -7,7 +7,7 @@
 //     2) balance: 균형 지표와 경고(필수 조건이 아니므로 valid에 영향 없음)
 // - 배정표 형식: { studentId: classId } 객체 또는 [{ studentId, classId }] 목록(중복 배정 검출 가능).
 
-const GRADES = [-3, -2, -1, 0, 1, 2, 3];
+const GRADES = [-4, -3, -2, -1, 0, 1, 2, 3];
 
 function normalizeEntries(assignment) {
   if (Array.isArray(assignment)) return assignment.map((e) => (Array.isArray(e) ? { studentId: e[0], classId: e[1] } : e));
@@ -187,8 +187,8 @@ export function balanceReport(instance, assignment, opts = {}) {
     acadValidTotal: acad.validCount,
     fromMaxRange: Math.max(0, ...(instance.currentClasses || []).map((cc) => rangeOf(perClass.map((p) => p.from[cc])))),
   };
-  // 극단(+3, -3) 편중: 바닥/천장 기대값 밖
-  for (const g of [3, -3]) {
+  // 극단(+3, -3, -4) 편중: 바닥/천장 기대값 밖
+  for (const g of [3, -3, -4]) {
     perClass.forEach((p) => {
       const ex = excessOf(p.grade[g], expectedOf(totals.grade[g], p));
       if (ex > 0) warnings.push({ code: 'EXTREME_CONCENTRATION', grade: g, classId: p.classId, count: p.grade[g], expected: +expectedOf(totals.grade[g], p).toFixed(2), message: `${p.classId}: ${g > 0 ? '+' : ''}${g} 학생 ${p.grade[g]}명 (비례 기대 ${expectedOf(totals.grade[g], p).toFixed(2)}명) — 극단 등급 편중` });
@@ -201,7 +201,7 @@ export function balanceReport(instance, assignment, opts = {}) {
     });
   }
   // 순합(P-N)은 고른데 실제 구성은 다른 경우를 명시적으로 표시
-  const nonNetImbalance = summary.PRange > 2 || summary.NRange > 2 || summary.gradeExcess[3] > 0 || summary.gradeExcess[-3] > 0 || summary.posRange > 2 || summary.negRange > 2;
+  const nonNetImbalance = summary.PRange > 2 || summary.NRange > 2 || summary.gradeExcess[3] > 0 || summary.gradeExcess[-3] > 0 || summary.gradeExcess[-4] > 0 || summary.posRange > 2 || summary.negRange > 2;
   if (summary.netRange <= 1 && nonNetImbalance) warnings.push({ code: 'NET_SUM_MASKS_IMBALANCE', message: `반별 P-N 순합 차이는 ${summary.netRange}로 고르지만, P 범위 ${summary.PRange}·N 범위 ${summary.NRange}·양/음 학생 수 범위 ${summary.posRange}/${summary.negRange}로 실제 구성은 불균형` });
 
   // 권장 관계 충족

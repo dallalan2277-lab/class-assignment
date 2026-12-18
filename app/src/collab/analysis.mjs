@@ -1,15 +1,16 @@
 // analysis.mjs — 지금 표(새 반 칸 = 지금의 편성안)를 다시 계산해 "무엇이 문제인가"를 돌려준다. 저장하지 않는다(화면이 스냅샷마다 부른다).
 // - 필수 조건은 표 원자료로 다시 검사하고, 권장 관계·지도 부담은 기존 진단을 사용한다.
-// - 문장은 옛 교사용 문구(ui/state/teacherText.mjs)를 쓰고, 학생 이름·반·관계 종류만 넣는다(등급·성적·메모를 넣지 않는다).
+// - 문장은 옛 교사용 문구(ui/state/teacherText.mjs)를 쓰고, 개인별 등급·성적·메모를 넣지 않는다.
 // - core/engine 을 import 하지 않는다(화면 묶음에 엔진을 싣지 않기 위해).
 import { diagnoseBase } from '../core/validator/repairCheck.mjs';
+import { computeAcademic } from '../core/validator/validator.mjs';
 import { verifyPlan, sheetNames } from './verifyPlan.mjs';
 export { sheetNames };
 import { preferBrokenText } from '../ui/state/teacherText.mjs';
 import { normalizeSheet, settingsFor, makeInstance, inputBlockers, classNoOf } from './toInstance.mjs';
 
-const GRADE_KEYS = ['-3', '-2', '-1', '0', '1', '2', '3'];
-const GRADES = [-3, -2, -1, 0, 1, 2, 3];
+const GRADES = [-4, -3, -2, -1, 0, 1, 2, 3];
+const GRADE_KEYS = GRADES.map(String);
 const isInt = (v) => Number.isInteger(v);
 const uniq = (list) => [...new Set(list)];
 
@@ -52,7 +53,7 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
   const complete = rows.length > 0 && assignedRows.length === rows.length;
 
   const planClasses = Array.from({ length: isInt(k) && k > 0 ? k : 0 }, (_, i) => ({
-    classNo: i + 1, size: 0, M: 0, F: 0, negSum: 0, posSum: 0, totalScore: 0, gradeCounts: Object.fromEntries(GRADE_KEYS.map((g) => [g, 0])), unreviewed: 0, scoreMean: null, _sum: 0, _n: 0,
+    classNo: i + 1, size: 0, M: 0, F: 0, negSum: 0, posSum: 0, totalScore: 0, gradeCounts: Object.fromEntries(GRADE_KEYS.map((g) => [g, 0])), unreviewed: 0, scoreMean: null, bands: null, _sum: 0, _n: 0,
   }));
   for (const s of assignedRows) {
     const c = planClasses[s.newClass - 1];
@@ -75,6 +76,15 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
     const built = makeInstance(norm, relations, eff);
     conv = built.conv;
     resize = built.resize;
+    // 학업 상·중·하: 엔진·검증기가 반마다 맞추는 3등분(computeAcademic)을 그대로 쓴다. 성적이 없으면 null.
+    const acad = computeAcademic(built.instance);
+    if (acad.enabled && acad.validCount) {
+      for (const c of planClasses) c.bands = [0, 0, 0];
+      for (const s of assignedRows) {
+        const rec = acad.byStudent.get(s.id);
+        if (rec?.valid) planClasses[s.newClass - 1].bands[rec.band] += 1;
+      }
+    }
     problems.hard = verifyPlan({ students, relations, settings }, { editing: true }).hard;
     if (assignedRows.length) {
       const diag = diagnoseBase(built.instance, built.assignment, null);
@@ -84,9 +94,12 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
         });
       }
       if (complete) {
-        // 지도 부담이 고르게 나눴을 때보다 몰린 반(D-017). 등급·인원 숫자와 학생 이름은 문장에 넣지 않는다.
-        for (const classNo of uniq(diag.burden.map((w) => classNoOf(w.classId))).sort((a, b) => a - b)) {
-          problems.burden.push({ code: 'BURDEN', text: `새 ${classNo}반에 지도 부담이 고르게 나눴을 때보다 몰려 있습니다.`, studentIds: [], classNos: [classNo] });
+        // 반마다 지도 부담 쏠림 한 건, -4 쏠림은 따로 한 건(맞교환 미리 보기가 둘을 따로 견준다). 학생은 밝히지 않는다.
+        const classesOf = (list) => uniq(list.map((w) => classNoOf(w.classId)));
+        const general = classesOf(diag.burden.filter((w) => w.grade !== -4)), worst = classesOf(diag.burden.filter((w) => w.grade === -4));
+        for (const classNo of uniq([...general, ...worst]).sort((a, b) => a - b)) {
+          if (general.includes(classNo)) problems.burden.push({ code: 'BURDEN', text: `새 ${classNo}반에 지도 부담이 고르게 나눴을 때보다 몰려 있습니다.`, studentIds: [], classNos: [classNo] });
+          if (worst.includes(classNo)) problems.burden.push({ code: 'BURDEN_WORST', text: `새 ${classNo}반에 -4 등급 학생이 고르게 나눴을 때보다 몰려 있습니다.`, studentIds: [], classNos: [classNo] });
         }
       }
     }
@@ -120,5 +133,6 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
 /** 문제 수 한 줄 요약용 숫자(화면 배지·자동 편성 요약 공용). */
 export function problemCounts(analysis) {
   const p = analysis?.plan?.problems ?? { hard: [], prefer: [], burden: [] };
-  return { hard: p.hard.length, prefer: p.prefer.length, burden: p.burden.length };
+  // 지도 부담은 '몇 개 반'으로 센다(한 반에 일반 쏠림과 -4 쏠림이 함께 있어도 한 반).
+  return { hard: p.hard.length, prefer: p.prefer.length, burden: new Set(p.burden.flatMap((x) => x.classNos)).size };
 }

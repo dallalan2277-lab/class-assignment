@@ -67,13 +67,14 @@
 .cell-prevClass .sheet-input, .cell-number .sheet-input, .cell-score .sheet-input, .cell-newClass .sheet-input { text-align: right; }
 .sheet-select { cursor: pointer; }
 .sheet-grade { font-weight: 700; }
-/* 등급 색은 기존 7단계 토큰 그대로(.sheet-select 의 투명 바탕보다 앞서게) */
+/* 등급 색은 8단계 토큰 그대로(.sheet-select 의 투명 바탕보다 앞서게) */
 .sheet .sheet-grade.g-p3 { background: var(--g-p3-bg); color: var(--g-p3-fg); }
 .sheet .sheet-grade.g-p2 { background: var(--g-p2-bg); color: var(--g-p2-fg); }
 .sheet .sheet-grade.g-p1 { background: var(--g-p1-bg); color: var(--g-p1-fg); }
 .sheet .sheet-grade.g-0  { background: var(--g-0-bg);  color: var(--g-0-fg); }
 .sheet .sheet-grade.g-m1 { background: var(--g-m1-bg); color: var(--g-m1-fg); }
 .sheet .sheet-grade.g-m2 { background: var(--g-m2-bg); color: var(--g-m2-fg); }
+.sheet .sheet-grade.g-m4 { background: var(--g-m4-bg); color: var(--g-m4-fg); }
 .sheet .sheet-grade.g-m3 { background: var(--g-m3-bg); color: var(--g-m3-fg); }
 .sheet .sheet-grade.g-un { border: 0; color: var(--text-muted); font-weight: 400; background: transparent; }
 .sheet .sheet-grade:focus { outline: 2px solid var(--accent-vivid); outline-offset: -2px; }
@@ -216,12 +217,34 @@ details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
 .plan-sheet col.col-name { width: 12rem; }
 .plan-sheet col.col-gender { width: 4.5rem; }
 .plan-sheet col.col-seat { width: 8.5rem; }
-.plan-sheet col.col-grade-view { width: auto; }
+.plan-sheet col.col-grade-view { width: 7rem; }
+.plan-sheet col.col-score { width: 5rem; }
 .plan-sheet col.col-base { width: 5.5rem; }
 .plan-sheet col.col-newClass { width: 8rem; }
 .plan-sheet col.col-changed { width: 5rem; }
 .plan-sheet col.col-relcount { width: 4.5rem; }
 .sheet tbody tr td.plan-cell { padding: 0 var(--sp-2); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 좁은 화면에서도 이름부터 석차까지 함께 읽고, 나머지 열은 표 안에서 스크롤한다. */
+@media (max-width: 1000px) {
+  .plan-sheet:has(.col-score) { min-width: 0; }
+  .plan-sheet col.col-name { width: 7.5rem; }
+  .plan-sheet col.col-gender { width: 3rem; }
+  .plan-sheet col.col-seat { width: 6.75rem; }
+  .plan-sheet col.col-grade-view { width: 6rem; }
+  .plan-sheet col.col-base, .plan-sheet col.col-changed { width: 4.5rem; }
+  .plan-sheet col.col-newClass { width: 6rem; }
+  .plan-sheet col.col-relcount { width: 3rem; }
+}
+@media (max-width: 520px) {
+  .plan-sheet col.col-name { width: 5.75rem; }
+  .plan-sheet col.col-gender { width: 2.5rem; }
+  .plan-sheet col.col-seat { width: 5.75rem; }
+  .plan-sheet col.col-grade-view { width: 5rem; }
+  .plan-sheet col.col-score { width: 3.5rem; }
+  .plan-sheet thead th, .plan-sheet tbody tr td.plan-cell { padding-inline: 4px; font-size: 0.8125rem; }
+  .plan-sheet .grade { padding-inline: 4px; gap: 3px; font-size: 0.75rem; }
+  .plan-sheet tbody tr td.plan-cell:nth-child(3) { font-size: 0.75rem; }
+}
 
 /* 문제 문장·가는 단추로 찾아간 줄: 2초 강조(초점도 그 줄로 옮긴다) */
 .sheet tbody tr.is-target td, .plan-stats tr.is-target > * { background: var(--warn-bg); }
@@ -259,6 +282,7 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 :is(.grade-pill, .sp-grade, .sp-grade-name, .card-grade).g-0  { --gs: var(--g-0-soft);  --gi: var(--g-0-ink); }
 :is(.grade-pill, .sp-grade, .sp-grade-name, .card-grade).g-m1 { --gs: var(--g-m1-soft); --gi: var(--g-m1-ink); }
 :is(.grade-pill, .sp-grade, .sp-grade-name, .card-grade).g-m2 { --gs: var(--g-m2-soft); --gi: var(--g-m2-ink); }
+:is(.grade-pill, .sp-grade, .sp-grade-name, .card-grade).g-m4 { --gs: var(--g-m4-soft); --gi: var(--g-m4-ink); }
 :is(.grade-pill, .sp-grade, .sp-grade-name, .card-grade).g-m3 { --gs: var(--g-m3-soft); --gi: var(--g-m3-ink); }
 
 /* ── 한 줄 머리(50px) ── */
@@ -495,6 +519,7 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .grade-pill-sym { flex: none; font-size: 0.66em; letter-spacing: -1px; }
 .grade-pill-num { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
 .grade-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.grade-pill.g-m4 { line-height: 1.4; }
 .grade-pill.g-un { background: transparent; color: var(--text-muted); border: 1px dashed var(--line-strong); padding-left: 8px; }
 .grade-pill.g-un::before { display: none; }
 
@@ -554,7 +579,7 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .sp-mini { min-height: 28px; padding: 0 var(--sp-2); font-size: var(--fs-sm); }
 
 /* 등급 7단추 + 아직 안 봄 */
-.sp-grades { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.sp-grades { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
 .sp-grade {
   min-width: 0; height: 34px; padding: 0; border: 1px solid var(--line-strong); border-radius: 6px; cursor: pointer;
   background: var(--surface); color: var(--text); font: inherit; font-weight: 700; font-variant-numeric: tabular-nums;
@@ -569,6 +594,7 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .sp-grade-desc { color: var(--text-muted); line-height: 1.5; }
 .sp-grade-desc strong { color: var(--text); margin-right: 4px; }
 .sp-grade-desc .sp-grade-name { color: var(--gi, var(--text)); }
+.sp-grade-desc .sp-grade-name.g-m4 { background: transparent; }
 
 /* 교우관계(세로 배치) — 옛 .rel-panel(표 아래 펼침 줄) 배치를 패널 안에서만 덮어쓴다 */
 .student-panel .rel-panel { position: static; display: flex; flex-direction: column; gap: var(--sp-2); max-width: none; margin: 0; font-size: var(--fs-sm); }
@@ -747,7 +773,22 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
   .balance-table thead { z-index: 1; }
   .balance-table thead th:first-child { position: sticky; left: 0; }
 }
+@media (min-width: 740px) and (max-width: 900px) {
+  .balance-table :is(th, td) { padding-inline: 2px; }
+}
 .balance-table td.is-bar { width: 40%; min-width: 12rem; text-align: left; }
+/* 학업 상·중·하: 한 색의 진하기 3단계(상이 가장 진함). 등급 막대(붉은색~초록색)·파란 단추와 겹치지 않는 보라색. */
+.balance-table td.is-acad { width: 9rem; min-width: 7rem; text-align: left; }
+.balance-table th.acad-head { text-align: left; }
+.acad-bar { display: flex; align-items: stretch; height: 14px; min-width: 6rem; }
+.acad-seg { height: 100%; min-width: 0; }
+.acad-bar .acad-seg + .acad-seg { box-shadow: inset 1px 0 0 var(--surface); }
+.acad-seg.is-top { background: var(--acad-top); }
+.acad-seg.is-mid { background: var(--acad-mid); }
+.acad-seg.is-low { background: var(--acad-low); }
+.acad-key { display: inline-flex; align-items: center; gap: 6px; }
+.acad-key > span { display: inline-flex; align-items: center; gap: 3px; }
+.acad-key .acad-seg { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .balance-table tr.is-target > * { background: var(--warn-bg); }
 .balance-table td.is-bad { color: var(--err-fg); font-weight: 700; }
 .div-bar { display: grid; grid-template-columns: minmax(0, 1fr) 2px minmax(0, 1fr); align-items: center; height: 14px; min-width: 8rem; }
@@ -756,6 +797,7 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .div-bar .div-axis { width: 2px; height: 18px; background: var(--line-strong); border-radius: 1px; }
 .div-seg { height: 100%; min-width: 0; }
 .div-seg + .div-seg { box-shadow: inset 1px 0 0 var(--surface); }
+.div-seg.g-m4 { background: var(--g-m4-bg); }
 .div-seg.g-m3 { background: var(--g-m3-bg); }
 .div-seg.g-m2 { background: var(--g-m2-bg); }
 .div-seg.g-m1 { background: var(--g-m1-bg); }
@@ -771,6 +813,12 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .plan-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .plan-main-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); min-height: 44px; padding: 5px var(--sp-3); border-bottom: 1px solid var(--line); }
 .plan-main-head h3 { font-size: var(--fs-md); }
+.plan-main-head .plan-filters { gap: var(--sp-2); }
+@media (max-width: 520px) {
+  .plan-main-head .plan-filters { width: 100%; }
+  .plan-filters input[type="search"] { flex: 1 0 100%; }
+  .plan-filters select { flex: 1; }
+}
 .plan-main-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 44px; padding: 5px var(--sp-3); border-top: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); }
 .plan-main .sheet-wrap { flex: 1 1 auto; min-height: 0; max-height: none; border: 0; border-radius: 0; }
 .plan-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -817,8 +865,23 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .sheet-app .student-card .card-name { flex-grow: 1 !important; flex-basis: 0 !important; }
 /* 묶음 마크업(.card-top 한 줄 + .card-flags 둘째 줄)을 쓰는 카드도 같은 모양 */
 .sheet-app .student-card:has(> .card-top) { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
-.sheet-app .student-card .card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.sheet-app .student-card .card-flags { display: flex; flex-wrap: wrap; gap: 3px; }
+.sheet-app .student-card .card-top { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
+/* 석차·성적은 둘째 줄 맨 앞(이전 반-번호 바로 아래)에 흐린 글자로 둔다. 첫 줄은 이름이 폭을 다 쓴다. */
+.sheet-app .student-card .card-score { flex: none; white-space: nowrap; font-size: 0.6875rem; line-height: 1.5; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sheet-app .student-card .card-score:not(:last-child) { margin-right: 2px; }
+/* 1366px 안팎에서 7개 반을 가로로 밀지 않고 한 번에 본다: 칸 사이와 카드 안 여백만 조금 줄인다(이름 네 글자가 들어가는 폭). */
+@media (min-width: 1340px) and (max-width: 1630px) {
+  .class-board:has(.card-score):has(> :nth-child(7)) {
+    grid-auto-columns: minmax(8rem, 1fr); gap: 4px; padding-inline: var(--sp-2);
+    & .lane-head { padding-inline: var(--sp-2); }
+    & .lane-body { padding-inline: 4px; }
+    & .student-card { padding-inline: 5px; }
+    & .student-card .card-top { gap: 4px; }
+    & .card-name { font-size: 0.8125rem; }
+    & .card-grade { padding-inline: 4px; }
+  }
+}
+.sheet-app .student-card .card-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; width: 100%; }
 .sheet-app .student-card .card-flags:empty { display: none; }
 .sheet-app .student-card.is-picked-a { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .sheet-app .student-card.is-picked-b { border-color: var(--pick-b); background: var(--pick-b-soft); box-shadow: inset 0 0 0 1px var(--pick-b); }

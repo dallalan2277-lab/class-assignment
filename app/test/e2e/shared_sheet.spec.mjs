@@ -265,7 +265,7 @@ async function main() {
   // 조건 4: 같은 순간 서로 다른 학생 / 같은 학생의 다른 칸을 고쳐도 둘 다 남는다.
   await runner.scenario('조건 4 — 동시에 서로 다른 학생(그리고 같은 학생의 다른 칸)을 고쳐도 모두 남음', async () => {
     const [s3, s4, s5] = [st.rows[2], st.rows[3], st.rows[4]];
-    // 가상 명단에는 성적이 없어 성적 열이 숨어 있다 → 두 화면 모두 [성적 열 보이기]
+    // 두 화면 모두 성적 열이 보이는 상태에서 고친다.
     await ensureScoreColumn(st.pA); await ensureScoreColumn(st.pB);
     // 두 문맥이 미리 칸을 눌러 둔 뒤 같은 순간 Enter
     await cell(st.pA, s3.id, 'score').click(); await cell(st.pA, s3.id, 'score').fill('91');
@@ -284,6 +284,15 @@ async function main() {
     await Promise.all([cell(st.pA, s5.id, 'note').press('Enter'), cell(st.pB, s5.id, 'newClass').selectOption(st.newClass5)]);
     await waitValue(st.pA, s5.id, 'note', 'A 메모(가상)'); await waitValue(st.pB, s5.id, 'newClass', st.newClass5);
     await gotoTab(st.pA, 'plan'); await showPlanTable(st.pA); await waitValue(st.pA, s5.id, 'newClass', st.newClass5);
+    await openPlanSettings(st.pA);
+    await st.pA.locator(UI.planSettingsDrawer).getByRole('button', { name: '성적(높을수록 좋음)' }).click();
+    await closePlanSettings(st.pA);
+    await st.pA.getByLabel('정렬', { exact: true }).selectOption({ label: '성적 높은 순' });
+    await st.pA.locator('.plan-main [aria-label="보기 방식"]').getByRole('button', { name: '보드', exact: true }).click();
+    const card = id => st.pA.locator(`.student-card[data-plan-id="${id}"]`);
+    check(await card(s3.id).locator('.card-score').innerText() === '91' && await card(s4.id).locator('.card-score').innerText() === '78.5'
+      && (await card(s4.id).getAttribute('aria-label')).includes('성적 78.5'), '성적 보드에서 정수와 소수 한 자리 표시');
+    await showPlanTable(st.pA);
     await gotoTab(st.pB, 'input'); await waitValue(st.pB, s5.id, 'note', 'A 메모(가상)');
     await gotoTab(st.pA, 'input');
     const v5 = await serverStudent(s5.id);
@@ -332,13 +341,14 @@ async function main() {
     check(true, 'B 가 Esc → 입력 취소, 최신 값(A 의 수정)이 보임');
 
     const sc = cell(st.pB, s8.id, 'score');
+    const original = (await serverStudent(s8.id)).score;
     await sc.click(); await sc.fill('1500'); await sc.press('Enter');
     const msg = await st.pB.locator(`td:has([data-cell="${s8.id}:score"]) .cell-error`).textContent({ timeout: T });
     check(/0~1000/.test(msg) && await sc.getAttribute('aria-invalid') === 'true', '잘못된 성적(1500) → 그 칸에 쉬운 말로 알림', msg);
     await sleep(300);
-    check((await serverStudent(s8.id)).score === null, '잘못된 값은 서버에 저장되지 않음');
+    check((await serverStudent(s8.id)).score === original, '잘못된 값은 서버에 저장되지 않음');
     await sc.press('Escape');
-    check(await st.pB.locator(`td:has([data-cell="${s8.id}:score"]) .cell-error`).count() === 0 && await sc.inputValue() === '', 'Esc → 알림이 사라지고 원래 값으로');
+    check(await st.pB.locator(`td:has([data-cell="${s8.id}:score"]) .cell-error`).count() === 0 && await sc.inputValue() === String(original), 'Esc → 알림이 사라지고 원래 값으로');
 
     // 줄 옮김(독립 검수 ③): B 가 메모를 치는 중에 A 가 그 학생의 '이전 반'을 바꿔도
     // B 의 입력 칸·초점·글자가 그대로이고, 반쯤 쓴 메모가 저장되지 않는다.
@@ -485,6 +495,70 @@ async function main() {
     await s2.pB.evaluate(() => { window.__noReload = 'B-2'; });
   });
 
+  await runner.scenario('반편성 — 가상 명단의 석차, 새 반 안 정렬과 입력 탭 숨김 연동', async () => {
+    const page = s2.pA;
+    const students = await serverStudents();
+    const byId = new Map(students.map(s => [s.id, s]));
+    check((await serverSettings())?.scoreKind === 'rank' && students.length === 136 &&
+      students.map(s => s.score).sort((a, b) => a - b).every((v, i) => v === i + 1), '가상 명단 채우기 직후 석차 1~136등 저장');
+    await gotoTab(page, 'plan');
+    const board = page.locator('.plan-main [aria-label="보기 방식"]').getByRole('button', { name: '보드', exact: true });
+    await board.click();
+    const cards = await page.locator('.student-card').evaluateAll(els => els.map(el => ({
+      id: el.dataset.planId, text: el.querySelector('.card-score')?.textContent, title: el.title, label: el.getAttribute('aria-label'),
+    })));
+    check(cards.length === 136 && cards.every(c => c.text === `${byId.get(c.id).score}등` &&
+      c.title.includes(`석차 ${c.text}`) && c.label === c.title), '카드와 읽기용 설명에 학생별 석차 표시');
+    const sort = page.getByLabel('정렬', { exact: true });
+    await sort.selectOption({ label: '등급 낮은 순' });
+    const lanes = await page.locator('.class-lane').evaluateAll(els => els.map(el => ({
+      no: Number(el.dataset.classNo), ids: [...el.querySelectorAll('.student-card')].map(c => c.dataset.planId),
+    })));
+    check(lanes.length === 5 && lanes.every(({ no, ids }) => {
+      const group = students.filter(s => s.newClass === no);
+      return ids.length === group.length && ids.every(id => byId.get(id).newClass === no)
+        && byId.get(ids[0]).grade === Math.min(...group.map(s => s.grade));
+    }), '각 새 반 첫 카드는 그 반 최저 등급');
+    await showPlanTable(page);
+    const rank = page.getByTestId('plan-students').getByRole('columnheader', { name: '석차', exact: true });
+    check(await rank.isVisible() && await sort.inputValue() === 'gradeLow', '표에도 석차 열과 정렬 유지');
+    await sort.selectOption({ label: '석차 앞선 순' });
+    const sorted = await page.locator('.plan-sheet tbody').evaluateAll(groups =>
+      groups.map(g => [...g.querySelectorAll('[data-plan-id]')].map(tr => tr.dataset.planId)));
+    check(sorted.length === 5 && sorted.every(ids => ids.every((id, i) => !i || byId.get(ids[i - 1]).score < byId.get(id).score)), '표에서 각 반 석차순');
+    await gotoTab(page, 'input');
+    await page.getByRole('button', { name: '석차 열 숨기기' }).click();
+    await gotoTab(page, 'plan');
+    check(await rank.count() === 0 && await sort.locator('option[value="score"]').count() === 0 && await sort.inputValue() === 'seat', '입력에서 숨기면 석차 열·정렬도 사라짐');
+    await board.click();
+    check(await page.locator('.student-card').count() === 136 && await page.locator('.card-score, .student-card[title*="석차"], .student-card[aria-label*="석차"]').count() === 0, '보드와 읽기용 설명에서도 석차 숨김');
+    await gotoTab(page, 'input');
+    await page.getByRole('button', { name: '석차 열 보이기' }).click();
+  });
+
+  await runner.scenario('학교생활 −4 — 학생 상세에서 선택, 반별 합계와 새로고침 후 저장 확인', async () => {
+    const page = s2.pA;
+    const { id, newClass } = (await serverStudents()).find(s => s.grade === 0);
+    await gotoTab(s2.pB, 'plan');
+    const row = s2.pB.locator(`[data-testid="class-stats"] tr[data-class-no="${newClass}"]`);
+    const [neg, total] = await row.evaluate(tr => [Number(tr.dataset.neg), Number(tr.dataset.total)]);
+    await page.click(`[data-relbtn="${id}"]`);
+    await page.getByRole('button', { name: '−4 특별 지도 필요', exact: true }).click();
+    await waitValue(page, id, 'grade', '-4');
+    const pill = page.locator(`tr[data-id="${id}"] .grade-pill-num`);
+    check(await pill.innerText() === '−4', '입력 표에 −4가 표시됨');
+    await s2.pB.waitForSelector(`tr[data-class-no="${newClass}"][data-neg="${neg - 4}"][data-total="${total - 4}"]`, { timeout: T });
+    check(await row.locator('td').nth(2).innerText() === '1', '다른 교사 표에 −4 한 명, 음의 합계와 총합 각각 4점 감소');
+    await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
+    await page.reload();
+    await waitValue(page, id, 'grade', '-4');
+    check(await pill.innerText() === '−4', '새로고침 뒤에도 −4가 남음');
+    await cell(page, id, 'grade').selectOption('0');
+    await gotoTab(s2.pB, 'input');
+    await waitValue(s2.pB, id, 'grade', '0');
+    await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
+  });
+
   await runner.scenario('새 ⑨ — 등급을 안 본 학생이 있으면 자동 편성이 꺼지고 이유와 가는 단추가 보임', async () => {
     const before = await serverStudents();
     check(before.length === 136 && before.every((s) => Number.isInteger(s.grade) && Math.abs(s.grade) <= 3), '연습용 136명 모두 학교생활 등급이 있음');
@@ -500,9 +574,8 @@ async function main() {
     }
     await gotoTab(s2.pA, 'plan');
     check(await run.isDisabled(), '자동 편성 단추가 꺼져 있음');
-    // 가상 명단은 모두 기초 반이 있다 → 설정을 저장하기 전에도 기본 방식은 "기초 배정안 보정"
-    const note = await s2.pA.locator('[data-testid="owner-panel"] .plan-note').first().innerText();
-    check(note.includes('기본값(새 학급 5개 · 기초 배정안 보정 · 성적)') && await run.innerText() === '자동 보정', '설정 저장 전 기본값: 기초 반이 모두 있으면 보정 방식·학급 수 = 기초 반 수', note);
+    const note = await s2.pA.locator('[data-testid="owner-panel"] .plan-bar-title').innerText();
+    check(note.includes('기초 배정안 보정 · 새 학급 5개 · 석차') && await run.innerText() === '자동 보정', '가상 명단의 기초 반 수와 보정 방식·석차 확인', note);
     await showSide(s2.pA, '자동 편성'); // 편성할 수 없는 이유는 오른쪽 검토 판의 "자동 편성" 칸에 있다
     const why = await s2.pA.locator('[data-testid="auto-blockers"]').innerText();
     check(/등급을 아직 안 본 학생이 2명/.test(why) && /이전 1반 1명/.test(why) && /이전 2반 1명/.test(why), '바로 옆에 이유(안 본 학생 수와 이전 반별 인원)', why.split('\n').slice(0, 3).join(' / '));

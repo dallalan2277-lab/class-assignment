@@ -24,7 +24,7 @@ const ENGINE_TYPE = Object.freeze({
   must_separate: 'MUST_SEPARATE', must_together: 'MUST_TOGETHER', prefer_separate: 'PREFER_SEPARATE', prefer_together: 'PREFER_TOGETHER',
 });
 const GENDER = Object.freeze({ 남: 'M', 여: 'F' });
-const GRADES = [-3, -2, -1, 0, 1, 2, 3];
+const GRADES = [-4, -3, -2, -1, 0, 1, 2, 3];
 
 const isInt = (v) => Number.isInteger(v);
 const isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
@@ -129,16 +129,20 @@ export function capacity(n, k, baseSize) {
 // 표나 방 설정에 기록하지 않고 이번 계산에 쓸 복사본에만 적용한다.
 const EMPHASIS = {
   academic: { weights: ['acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'], factors: { off: 0, weak: 0.2, normal: 1, strong: 3 } },
-  burden: { weights: ['neg', 'N', 'g-3', 'g-2', 'g-1'], factors: { weak: 0.25, normal: 1, strong: 2 } },
+  burden: { weights: ['neg', 'N', 'g-4', 'g-3', 'g-2', 'g-1'], factors: { weak: 0.25, normal: 1, strong: 2 } },
   mixing: { weights: ['from'], factors: { weak: 0.25, normal: 1, strong: 4 } },
 };
 
-function balanceWeights(emphasis) {
+function balanceWeights(emphasis, active) {
   const weights = { ...DEFAULT_BALANCE.weights, female: 3, net: 1 };
   for (const [group, rule] of Object.entries(EMPHASIS)) {
     const level = emphasis[group];
     if (!Object.hasOwn(rule.factors, level)) continue;
-    for (const key of rule.weights) weights[key] *= rule.factors[level];
+    for (const key of rule.weights) {
+      // -4가 없는 표는 새 항목을 조정하지 않고 기존과 같은 지표만 최적화한다.
+      if (key === 'g-4' && !active.some(s => s.grade === -4)) continue;
+      weights[key] *= rule.factors[level];
+    }
   }
   return weights;
 }
@@ -202,7 +206,7 @@ export function makeInstance(norm, relations, eff, emphasis = {}) {
     students,
     relations: conv.relations.map(({ relationType, ...r }) => r),
     fixed: conv.fixed.map(({ relationId, ...f }) => f),
-    balance: { ...DEFAULT_BALANCE, weights: resize || !repair ? balanceWeights(emphasis) : { ...DEFAULT_BALANCE.weights } },
+    balance: { ...DEFAULT_BALANCE, weights: resize || !repair ? balanceWeights(emphasis, active) : { ...DEFAULT_BALANCE.weights } },
     source: { kind: 'collab-sheet' },
   };
   if (resize) instance.resize = { baseAssignment, current: assignment, emphasis };

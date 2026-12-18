@@ -1,5 +1,5 @@
 import { hardOk } from '../model.mjs';
-import { counts, within, candidate, better } from './model.mjs';
+import { burdenFields, counts, within, candidate, better } from './model.mjs';
 
 const X = (a, c) => 'x' + a + '_' + c;
 const term = (v, name) => v ? (v < 0 ? '- ' : '+ ') + Math.abs(v) + ' ' + name : '';
@@ -38,7 +38,7 @@ function lp(m, limits, phase, best) {
       row(col(v => v.sum - mean[1] * v.valid), '<=', 0);
     }
     if (phase === 'moves') continue;
-    for (const field of ['extreme', 'neg']) {
+    for (const field of burdenFields) {
       if (!m.totals[field] || m.oldProblems.has(field + c)) continue;
       const flag = 'b' + field + c;
       binary.push(flag);

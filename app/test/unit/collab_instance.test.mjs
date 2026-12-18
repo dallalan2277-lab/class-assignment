@@ -53,6 +53,7 @@ test('effectiveSettings: 설정이 없으면 기초 반이 다 있을 때 보정
 
 test('전체 자동: 가상 136명 → ca-instance/0.1, 정원 floor~ceil, 기본 가중치와 총합, 성적 없으면 성적 미사용', () => {
   const sheet = { ...demo(), settings: { classCount: 5, mode: 'full', scoreKind: 'score' } };
+  for (const s of sheet.students) s.score = null;
   const snapshot = JSON.stringify(sheet);
   const r = buildInstance(sheet);
   assert.equal(r.ok, true, r.message);
@@ -80,6 +81,7 @@ test('전체 자동: 가상 136명 → ca-instance/0.1, 정원 floor~ceil, 기�
 test('성적 종류: 성적(높을수록 좋음)·석차(낮을수록 좋음)는 옛 academicSettingsFor 와 같은 모양', () => {
   const sheet = demo();
   sheet.students[0].score = 88; sheet.students[1].score = 71.5;
+  sheet.students[2].score = null;
   const s = buildInstance(sheet);
   assert.deepEqual(s.instance.academic, { enabled: true, subjects: ['성적'], direction: 'higher_better', aggregate: 'mean_of_available', minSubjects: 1 });
   assert.deepEqual(s.instance.students[0].scores, { 성적: 88 });
@@ -101,7 +103,9 @@ test('보정 방식: 학급 = 기초 반 번호, 필수 정원 = 기초 인원 �
   assert.equal(r.baseAssignment.d0, `N${sheet.students[0].baseClass}`);
   assert.equal(r.criteria.genderTolerance, 1);
   assert.equal(r.criteria.softMoveBudget, 3);
-  assert.equal(r.criteria.limitAcademic, false, '성적이 없으면 반 평균 제한도 없다');
+  assert.equal(r.criteria.limitAcademic, true, '성적이 있으면 반 평균 제한을 적용한다');
+  for (const s of sheet.students) s.score = null;
+  assert.equal(buildInstance(sheet).criteria.limitAcademic, false, '성적이 없으면 반 평균 제한도 없다');
 });
 
 test('빈 줄은 건너뛰고, 새 반이 학급 수보다 크거나 빈 학생은 배정에서 뺀다', () => {

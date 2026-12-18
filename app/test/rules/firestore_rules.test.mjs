@@ -116,7 +116,8 @@ test('구성원: 허용 밖 필드·범위 밖 값·잘못된 종류·남의 이
   const ref = db.doc('rooms/main/students/s1');
   await assertFails(ref.update({ ...cell(HOMEROOM, 'grade', 1), secret: 'x' }));
   await assertFails(ref.update(cell(HOMEROOM, 'grade', 4)));
-  await assertFails(ref.update(cell(HOMEROOM, 'grade', -4)));
+  await assertSucceeds(ref.update(cell(HOMEROOM, 'grade', -4)));
+  await assertFails(ref.update(cell(HOMEROOM, 'grade', -5)));
   await assertFails(ref.update(cell(HOMEROOM, 'grade', 1.5)));
   await assertFails(ref.update(cell(HOMEROOM, 'grade', '1')));
   await assertFails(ref.update(cell(HOMEROOM, 'score', 1001)));

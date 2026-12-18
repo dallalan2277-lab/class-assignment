@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { analyzeSheet } from '../../src/collab/analysis.mjs';
+import { analyzeSheet, problemCounts } from '../../src/collab/analysis.mjs';
+import { demoSheet } from '../../src/collab/cells.mjs';
 import {
   sheetSig, problemKey, computeSheetBundles, buildPlanOperation, previewMoves, previewUndo, resolvePlanPair,
 } from '../../src/collab/swapPreview.mjs';
@@ -304,4 +305,34 @@ test('0 일반 되돌리기는 마지막에 내가 등급 0을 넣은 학생만 
   assert.deepEqual(store.get('a'), { ...zero, grade: null, updatedAt: 123 });
   assert.deepEqual(['b', 'c', 'd'].map((id) => store.get(id).grade), [0, 0, -1]);
   assert.deepEqual(await backend.revertGradeZero(['a']), { reverted: 0, skipped: 1 });
+});
+
+test('이미 지도 부담이 몰린 반에 -4 학생을 더하면 새 쏠림으로 세고, 빼면 풀린 것으로 센다', () => {
+  const d = demoSheet();
+  const students = d.students.map((s, i) => ({ id: `d${i}`, ...s, score: null }));
+  const relations = d.relations.map((r, j) => ({ id: `r${j}`, type: r.type, members: r.memberIdx.map(i => `d${i}`), ...(r.classNo ? { classNo: r.classNo } : {}), note: r.note }));
+  const tied = new Set(relations.flatMap(r => r.members));
+  for (let c = 1; c <= d.classCount; c++) students.find(s => s.newClass === c && !tied.has(s.id) && s.grade === 0).grade = -4;
+  const data = { students, relations, settings: { classCount: d.classCount, mode: 'repair', scoreKind: 'score' } };
+  const before = analyzeSheet(data);
+  const crowded = before.plan.problems.burden.find(p => p.code === 'BURDEN').classNos[0];
+  assert.ok(!before.plan.problems.burden.some(p => p.code === 'BURDEN_WORST'), '반마다 -4 한 명이면 -4 쏠림은 없다');
+  const from = [1, 2, 3, 4, 5].find(c => c !== crowded);
+  const worst = students.find(s => s.newClass === from && s.grade === -4);
+  const plain = students.find(s => s.newClass === crowded && s.grade === 0 && !tied.has(s.id) && s.gender === worst.gender);
+  const op = buildPlanOperation({ ...data, mode: 'swap', sourceIds: [worst.id], targetIds: [plain.id] });
+  const p = previewMoves({ ...data, moves: op.moves, before });
+  assert.equal(p.afterAnalysis.plan.classes[crowded - 1].gradeCounts['-4'], 2);
+  assert.equal(p.verdict, 'SOFT_WORSE');
+  assert.deepEqual(p.burden.introduced.map(problemKey), [`BURDEN_WORST|${crowded}`]);
+  assert.ok(p.burden.introduced[0].text.includes('-4 등급'));
+  assert.ok(p.burden.remaining.map(problemKey).includes(`BURDEN|${crowded}`), '원래 있던 쏠림은 그대로 남은 문제');
+  // 한 반에 두 가지 쏠림이 있어도 '몇 개 반'은 한 반으로 센다
+  assert.equal(problemCounts(p.afterAnalysis).burden, new Set(p.afterAnalysis.plan.problems.burden.flatMap(x => x.classNos)).size);
+  // 되돌리는 맞교환은 -4 쏠림만 풀린 것으로 센다
+  const after = { ...data, students: students.map(s => ({ ...s, newClass: op.moves.find(m => m.studentId === s.id)?.to ?? s.newClass })) };
+  const back = buildPlanOperation({ ...after, mode: 'swap', sourceIds: [worst.id], targetIds: [plain.id] });
+  const undo = previewMoves({ ...after, moves: back.moves, before: analyzeSheet(after) });
+  assert.deepEqual(undo.burden.resolved.map(problemKey), [`BURDEN_WORST|${crowded}`]);
+  assert.deepEqual(undo.burden.introduced, []);
 });

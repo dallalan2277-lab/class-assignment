@@ -1,7 +1,7 @@
 // GradeBarChart.jsx — 학급별 7단계 누적 가로 막대(왼쪽 −3 → 오른쪽 +3, 막대 전체 = 그 반 인원).
 // 음 | 0 | 양 사이에 옅은 경계선 2개. 좁은 구간은 숫자를 막대 아래에 따로 적고, 구간을 누르면 아래에 자세히 보여 준다.
 import { useState } from 'preact/hooks';
-import { GRADES_ASC, GRADE_META, GradeToken, fmtGrade, SlidingSeg, RollingNumber } from './common.jsx';
+import { CLASSIC_GRADES_ASC as GRADES_ASC, GRADE_META, GradeToken, fmtGrade, SlidingSeg, RollingNumber } from './common.jsx';
 
 const INSIDE_MIN_PCT = 8; // 이보다 좁으면 숫자를 막대 밖에 적는다
 

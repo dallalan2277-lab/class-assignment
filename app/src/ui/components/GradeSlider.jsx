@@ -2,7 +2,7 @@
 // 오른쪽에 7단계 이름과 설명을 항상 같이 보여 준다. 학생당 등급은 하나뿐이다(양·음을 따로 매기지 않는다).
 // 조작: 끌기 · 줄 누르기 · ↑/↓ · Home(+3)/End(−3) · 0 · Enter(확인하고 다음 학생) · Esc(명단으로)
 import { useRef, useState, useLayoutEffect } from 'preact/hooks';
-import { GRADES_DESC, GRADE_META, GradeToken, gradeText } from './common.jsx';
+import { CLASSIC_GRADES_DESC as GRADES_DESC, GRADE_META, GradeToken, gradeText } from './common.jsx';
 
 export function GradeSlider({ value = 0, reviewed = false, onChange, onConfirm, onEscape, disabled = false, studentName = '', tour = 's2-grade-slider' }) {
   const railRef = useRef(null);

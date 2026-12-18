@@ -182,7 +182,7 @@
 .progress::before { content: ''; display: block; width: 35%; height: 100%; background: var(--accent); border-radius: 3px; animation: slide 1.4s var(--ease) infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 
-/* ---------- 7단계 등급 표시(색 + 기호 + 숫자, 필요하면 글자) ---------- */
+/* ---------- 8단계 등급 표시(색 + 기호 + 숫자, 필요하면 글자) ---------- */
 .grade { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: var(--radius-sm); font-weight: 700; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; border: 1px solid transparent; line-height: 1.5; }
 .grade-sym { font-size: 0.72em; letter-spacing: -1px; }
 .g-p3 { background: var(--g-p3-bg); color: var(--g-p3-fg); }
@@ -191,6 +191,7 @@
 .g-0  { background: var(--g-0-bg);  color: var(--g-0-fg); }
 .g-m1 { background: var(--g-m1-bg); color: var(--g-m1-fg); }
 .g-m2 { background: var(--g-m2-bg); color: var(--g-m2-fg); }
+.g-m4 { background: var(--g-m4-bg); color: var(--g-m4-fg); }
 .g-m3 { background: var(--g-m3-bg); color: var(--g-m3-fg); }
 .g-un { background: var(--surface); color: var(--g-un-fg); border: 1.5px dashed var(--text-faint); }
 

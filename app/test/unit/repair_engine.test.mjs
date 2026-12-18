@@ -119,6 +119,16 @@ test('7. 지도 부담 경고만 완화하며 근거에 등급·성적·메모�
   assert.equal((await runRepair({ ...d, criteria: { relieveBurden: false } })).movedCount, 0);
 });
 
+test('-4 두 명을 갈라 놓고 같은 반의 -3 쏠림과 따로 센다', async () => {
+  const d = fixture(['xxxx', 'xxxx'], { grades: [-4, -4, -3, -3] });
+  const before = diagnoseBase(d.instance, d.baseAssignment);
+  assert.deepEqual(before.burden.map(w => w.grade).filter(Boolean).sort(), [-3, -4]);
+  const r = await runRepair({ ...d, criteria: { softMoveBudget: 4 } });
+  assert.deepEqual(r.comparison.burden.resolved.map(w => w.grade).filter(Boolean).sort(), [-3, -4]);
+  assert.equal(r.comparison.burden.after.length, 0);
+  assert.deepEqual(r.comparison.perClass.map(c => c.after.grade[-4]), [1, 1]);
+});
+
 test('8. 필수 조건 불가능, 기준에 막힘, 시간 초과를 구분하고 가정만 보고한다', async () => {
   const d = separate();
   fix(d, 0, 1); fix(d, 1, 1);

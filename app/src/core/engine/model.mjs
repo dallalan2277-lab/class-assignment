@@ -3,7 +3,7 @@
 // 주의: 검증기(poc/synthetic/validator.mjs)와 코드를 공유하지 않는다. 같은 정의(instance.balance)를 독립 구현해
 //       벤치마크에서 "엔진 목적값 = 검증기 재계산 점수"를 대조한다.
 
-export const FEATURE_BASE = ['male', 'female', 'pos', 'neg', 'P', 'N', 'net', 'g+3', 'g-3', 'g+2', 'g-2', 'g+1', 'g-1', 'acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'];
+export const FEATURE_BASE = ['male', 'female', 'pos', 'neg', 'P', 'N', 'net', 'g+3', 'g-3', 'g-4', 'g+2', 'g-2', 'g+1', 'g-1', 'acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'];
 
 export class UnionFind {
   constructor(n) { this.p = Array.from({ length: n }, (_, i) => i); }

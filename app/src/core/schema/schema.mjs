@@ -5,7 +5,10 @@
 
 export const FORMAT_VERSION = 1;
 
-/** 학교생활 종합 특성: 학생당 단 하나의 7단계 정수 등급 (양·음 이중 평가 없음). */
+/**
+ * 옛 단계형 화면(?classic)의 제출 파일·집계가 받는 7단계 등급 (양·음 이중 평가 없음).
+ * 공동 편집 표는 -4 ~ +3의 8단계이고 그 범위는 collab/cells.mjs 의 GRADE_VALUES 가 정한다(이름은 아래 GRADE_LABELS 를 함께 쓴다).
+ */
 export const GRADES = Object.freeze([-3, -2, -1, 0, 1, 2, 3]);
 
 export const GRADE_LABELS = Object.freeze({
@@ -15,6 +18,7 @@ export const GRADE_LABELS = Object.freeze({
   0: '일반',
   [-1]: '관심 지도 필요',
   [-2]: '지속적 지도 필요',
+  [-4]: '특별 지도 필요',
   [-3]: '집중 지도 필요',
 });
 

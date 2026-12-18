@@ -36,6 +36,46 @@ function small(n = 12, k = 3) {
 const REPAIR3 = { classCount: 3, mode: 'repair', scoreKind: 'score' };
 const classOf = (r, students) => (id) => r.assignment[id] ?? students.find((s) => s.id === id).newClass;
 
+for (const n of [7, 3]) for (const level of ['full', 'compromise', 'balance']) {
+  test(`-4 등급 ${n}명 · 가상 136명 ${level} 7개 반에 한 명씩 분산`, async () => {
+    const sheet = { ...demo(), settings: { ...REPAIR3, classCount: 7, mode: level === 'full' ? 'full' : 'repair' } };
+    const tied = new Set(sheet.relations.filter(r => r.type === 'must_together').flatMap(r => r.members));
+    for (const s of sheet.students.filter(s => !tied.has(s.id)).slice(0, n)) s.grade = -4;
+    const result = await runAuto(sheet, { workerFactory: factory({ loadHighs: level === 'compromise' }), resizeLevel: level });
+    assert.ok(result.ok, result.message);
+    const students = sheet.students.map(s => ({ ...s, newClass: result.assignment[s.id] }));
+    const counts = analyzeSheet({ ...sheet, students }).plan.classes.map(c => c.gradeCounts[-4]);
+    assert.deepEqual(counts.sort(), [...Array(7 - n).fill(0), ...Array(n).fill(1)]);
+    if (level === 'compromise' && n === 7) {
+      const related = new Set(sheet.relations.flatMap(r => r.members));
+      const free = students.filter(s => !related.has(s.id));
+      const a = free.find(s => s.grade === -4);
+      const b = free.find(s => s.grade !== -4 && s.newClass !== a.newClass && s.gender === a.gender);
+      [a.newClass, b.newClass] = [b.newClass, a.newClass];
+      const { hard } = verifyPlan({ ...sheet, students }, { resizeLevel: level });
+      assert.equal(hard.filter(h => h.code === 'RESIZE_CRITERIA' && h.text.includes('-4 등급 인원')).length, 2);
+    }
+  });
+}
+
+test('-4가 있을 때만 기본 가중치 6을 지도 부담 설정에 따라 조정한다', () => {
+  const sheet = { students: small(), settings: { mode: 'full', classCount: 3 } };
+  const weight = burden => buildInstance(sheet, { emphasis: { burden } }).instance.balance.weights['g-4'];
+  assert.equal(weight('weak'), 6);
+  sheet.students[0].grade = -4;
+  assert.deepEqual(['weak', 'normal', 'strong'].map(weight), [1.5, 6, 12]);
+});
+
+test('필수 동반인 -4 두 명을 갈라야 하는 절충 기준은 적용하지 않고 이유를 알린다', async () => {
+  const students = small(12, 2).map((s, i) => ({ ...s, grade: i < 3 ? -4 : i < 8 ? -2 : 0 }));
+  const relations = [{ id: 'r', type: 'must_together', members: ['s0', 's1'] }];
+  const blocked = await runAuto({ students, relations, settings: REPAIR3 },
+    { workerFactory: factory({ loadHighs: true }), emphasis: { burden: 'strong' } });
+  assert.equal(blocked.status, 'BLOCKED_BY_CRITERIA');
+  assert.match(blocked.diagnosis.lines.join(' '), /-4 등급 인원/);
+  assert.match(blocked.message, /보통/);
+});
+
 test('① 문제 없는 기초 배정안은 0명 이동(NO_CHANGE_NEEDED)', async () => {
   const { students } = demo();
   for (const s of students) s.grade = 0; // 지도 부담 집중도 없게

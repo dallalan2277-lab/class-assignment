@@ -30,6 +30,11 @@ function shuffle(list, rand) {
   return a;
 }
 
+/** 공동 편집 연습용 석차. 명단과 등급을 섞는 난수와 독립적이다. */
+export function demoRanks(count, seed) {
+  return shuffle(Array.from({ length: count }, (_, i) => i + 1), rng(seed + 11));
+}
+
 /** 가상 프로젝트(명단 + 새 학급 설정). 성적은 쓰지 않는 설정(체험을 단순하게). */
 export function createDemoProject(seed = 20261216) {
   const rand = rng(seed);

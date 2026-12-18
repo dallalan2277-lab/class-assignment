@@ -14,20 +14,13 @@ import { ImportPanel } from './ImportPanel.jsx';
 import { OwnerDrawer } from './OwnerDrawer.jsx';
 import { StudentPanel } from './StudentPanel.jsx';
 import { Dialog, SidePanel, useDocked } from './shell.jsx';
-import { classOptions, inClass, jumpToRows, relationsByStudent, useStableGroups, useTyping } from './shared.jsx';
+import { classOptions, inClass, jumpToRows, readScorePref, relationsByStudent, useStableGroups, useTyping, writeScorePref } from './shared.jsx';
 
 const FIELD = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
-const SCORE_KEY = 'collab-show-score';
 const ZERO = `${GRADE_META[0].num} ${GRADE_META[0].name}`;
 const compact = (v) => String(v ?? '').replace(/\s+/g, '');
 const isInt = (v) => Number.isInteger(v);
 
-function readScorePref() {
-  try { const v = globalThis.localStorage?.getItem(SCORE_KEY); return v === '1' ? true : v === '0' ? false : null; } catch { return null; }
-}
-function writeScorePref(on) {
-  try { globalThis.localStorage?.setItem(SCORE_KEY, on ? '1' : '0'); } catch { /* 저장이 막힌 브라우저 */ }
-}
 const rangeText = (r) => (r === 'all' ? '전체' : r === 'none' ? '이전 반 미입력' : `이전 ${r}반`);
 
 /** 이전 반 진행 칩: 반 고르기(라디오) + 반마다 등급 넣은 수. 반이 많으면 한 줄 가로 스크롤 + 끝 단추. */

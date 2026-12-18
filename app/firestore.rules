@@ -55,7 +55,7 @@ service cloud.firestore {
         && d.name is string && d.name.size() <= 40
         && d.gender in ['남', '여', '']
         && (d.score == null || (d.score is number && d.score >= 0 && d.score <= 1000))
-        && optInt(d.grade, -3, 3)
+        && optInt(d.grade, -4, 3)
         && d.note is string && d.note.size() <= 500
         && optInt(d.newClass, 1, 30)
         && d.updatedBy == myEmail()

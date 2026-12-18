@@ -49,14 +49,17 @@
   --warn-bg: #fff6e0;  --warn-fg: #7a4f01;  --warn-line: #f2c96b;
   --err-bg: #ffecec;   --err-fg: #b42318;   --err-line: #f5a6a0;
 
-  /* 학교생활 종합 등급 7단계(색 + 기호 + 숫자 + 글자를 항상 함께 쓴다) */
+  /* 학교생활 종합 등급 8단계(색 + 기호 + 숫자 + 글자를 항상 함께 쓴다) */
   --g-p3-bg: #14532d;  --g-p3-fg: #ffffff;
   --g-p2-bg: #22764a;  --g-p2-fg: #ffffff;
   --g-p1-bg: #d3f0df;  --g-p1-fg: #14532d;
   --g-0-bg: #e5e8eb;  --g-0-fg:  #2b2f36;
   --g-m1-bg: #ffe4c1;  --g-m1-fg: #6b3a00;
   --g-m2-bg: #f59c47;  --g-m2-fg: #3d1f00;
+  --g-m4-bg: #5c1010;  --g-m4-fg: #ffffff;
   --g-m3-bg: #b3261e;  --g-m3-fg: #ffffff;
+  /* 학업 상·중·하 막대(반별 균형 표): 보라 한 색의 3단계 */
+  --acad-top: #3a2496;  --acad-mid: #6a4ce2;  --acad-low: #a79bf0;
   --g-un-fg: #4e5968;  /* 미검토: 채우지 않고 점선 테두리 + "미검토" 글자 */
 
   /* 등급 연한 배지(공동 편집 표의 칸·상세 패널). soft = 바탕, ink = 글자·왼쪽 강조선. 대비 ≥ 4.5:1 */
@@ -66,6 +69,7 @@
   --g-0-soft: #f2f4f6;   --g-0-ink: #333d4b;
   --g-m1-soft: #fff4e2;  --g-m1-ink: #7a4a00;
   --g-m2-soft: #ffe9d6;  --g-m2-ink: #8a3a00;
+  --g-m4-soft: #f4d5d2;  --g-m4-ink: #6b0f0a;
   --g-m3-soft: #fde8e6;  --g-m3-ink: #9b1c14;
 
   --radius-sm: 8px;

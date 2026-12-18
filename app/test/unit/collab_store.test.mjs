@@ -40,7 +40,7 @@ const sdk = {
   },
   runTransaction: async (_db, fn) => {
     const ops = sdk.writeBatch();
-    const result = await fn({ get: async (p) => ({ exists: () => data.has(key(p)), data: () => data.get(key(p)) }), update: ops.update });
+    const result = await fn({ get: async (p) => ({ exists: () => data.has(key(p)), data: () => data.get(key(p)) }), set: ops.set, update: ops.update });
     await ops.commit();
     return result;
   },
@@ -184,7 +184,9 @@ test('덧붙여 가져오기·연습용 채우기: 중간에 실패하면 넣던
   await assert.rejects(b.importStudents(rows(401)), /넣던 것을 모두 되돌렸습니다/);
   assert.deepEqual([...data.keys()], [stu(0)]);
   const d = fresh();
+  data.set('db/rooms/main', {});
   assert.equal(await d.fillDemo(), 136);
+  assert.deepEqual(data.get('db/rooms/main').settings, { classCount: 5, mode: 'repair', scoreKind: 'rank' });
   assert.equal(sizes.length, 1, '가상 학생 136명과 가상 관계가 한 묶음');
   assert.equal(keys('students/').length, 136);
   assert.ok(keys('students/').every((key) => Number.isInteger(data.get(key).grade)), '연습용 학생 전원의 등급을 함께 저장');

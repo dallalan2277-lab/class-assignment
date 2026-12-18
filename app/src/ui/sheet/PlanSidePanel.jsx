@@ -94,7 +94,7 @@ function Delta({ label, before, after, compare = false }) {
 function Changes({ preview, analysis, anyScore, onGo }) {
   const { hard, prefer, burden, classes, baseMoved } = preview;
   const sexes = (x) => `${x.M}/${x.F}`;
-  const signs = ({ gradeCounts: g }) => `${g[-3] + g[-2] + g[-1]}/${g[1] + g[2] + g[3]}`;
+  const signs = ({ gradeCounts: g }) => `${g[-4] + g[-3] + g[-2] + g[-1]}/${g[1] + g[2] + g[3]}`;
   return (
     <>
       <table class="delta-table" aria-label="조건 변화"><tbody>

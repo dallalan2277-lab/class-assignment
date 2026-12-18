@@ -1,7 +1,8 @@
 import { buildModel } from '../model.mjs';
 import { computeAcademic } from '../../validator/validator.mjs';
 
-export const fields = ['size', 'M', 'F', 'sum', 'valid', 'extreme', 'neg'];
+export const burdenFields = ['extreme', 'worst', 'neg'];
+export const fields = ['size', 'M', 'F', 'sum', 'valid', ...burdenFields];
 export function add(row, values, sign) {
   for (const name of fields) row[name] += sign * values[name];
 }
@@ -12,17 +13,18 @@ export function repairModel(instance, base, diagnosis) {
   const byId = new Map(m.students.map(s => [s.studentId, s]));
   m.baseline = diagnosis.perClass.map(p => ({
     size: p.size, M: p.M, F: p.F, sum: p.acadSumRaw ?? 0, valid: p.acadValid ?? 0,
-    extreme: p.grade[-3], neg: p.neg, mean: p.acadMean,
+    extreme: p.grade[-3], worst: p.grade[-4], neg: p.neg, mean: p.acadMean,
   }));
-  m.totals = { extreme: 0, neg: 0 };
-  for (const row of m.baseline) for (const key of ['extreme', 'neg']) m.totals[key] += row[key];
+  m.totals = { extreme: 0, worst: 0, neg: 0 };
+  for (const row of m.baseline) for (const key of burdenFields) m.totals[key] += row[key];
   m.original = m.units.map(u => {
-    const v = u.values = { size: u.size, M: u.males, F: u.females, sum: 0, valid: 0, extreme: 0, neg: 0 };
+    const v = u.values = { size: u.size, M: u.males, F: u.females, sum: 0, valid: 0, extreme: 0, worst: 0, neg: 0 };
     u.cost = m.classes.map(c => u.members.filter(id => base[id] !== c.classId).length);
     for (const id of u.members) {
       const grade = byId.get(id).schoolLifeGrade, rec = academic.get(id);
       if (rec?.valid) { v.sum += rec.raw; v.valid++; }
       if (grade === -3) v.extreme++;
+      if (grade === -4) v.worst++;
       if (grade < 0) v.neg++;
     }
     return u.fixedClass >= 0 ? u.fixedClass : u.cost.indexOf(Math.min(...u.cost));
@@ -39,7 +41,7 @@ export function repairModel(instance, base, diagnosis) {
     });
   }
   m.oldProblems = new Set(m.pairs.flatMap((p, i) => p.broken ? [i] : []));
-  for (const w of diagnosis.burden) m.oldProblems.add((w.key ?? 'extreme') + m.cidx.get(w.classId));
+  for (const w of diagnosis.burden) m.oldProblems.add((w.grade === -4 ? 'worst' : w.key ?? 'extreme') + m.cidx.get(w.classId));
   return m;
 }
 
@@ -80,7 +82,7 @@ export function problems(m, x, rows) {
   m.pairs.forEach(({ a, b, sep }, i) => { if ((x[a] === x[b]) === sep) out.add(i); });
   // 검증기의 floor~ceil 범위를 벗어나는 첫 정수 경계. 음수 인원은 두 명부터.
   rows.forEach((row, c) => {
-    for (const k of ['extreme', 'neg']) {
+    for (const k of burdenFields) {
       const n = m.students.length, delta = n * row[k] - m.totals[k] * row.size; // [D-017] 많은 쪽만 센다
       if (n && delta >= (k === 'neg' ? 2 : 1) * n) out.add(k + c);
     }

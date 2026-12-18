@@ -14,6 +14,15 @@ const input = {
   students, settings: { classCount: 10, scoreKind: 'score' },
   relations: [{ type: 'must_separate', members: ['학생0', '학생3'], note: '비공개관계' }],
 };
+test('교사용 내보내기에서 -4 등급을 보존한다', async () => {
+  for (const format of ['xlsx', 'csv']) {
+    const data = { ...input, students: [{ ...students[0], grade: -4 }] };
+    const result = await buildExport(data, { kind: 'teacher', format, XLSX, includeSensitive: ['grade'] });
+    const [columns, row] = readBack(result, format);
+    assert.equal(String(row[columns.indexOf('등급')]), '-4');
+  }
+});
+
 function readBack(result, format) {
   assert.ok(result.ok);
   assert.ok(result.fileName.endsWith('.' + format));

@@ -24,7 +24,8 @@ export function problemKey(problem) {
     // 빈 반은 정원 미달이 0명까지 간 것이다. 같은 반의 정원 문제로 이어서 견준다.
     case 'EMPTY_CLASS': return `CAPACITY_VIOLATION|${classNo}`;
     case 'CAPACITY_VIOLATION':
-    case 'BURDEN': return `${code}|${classNo}`;
+    case 'BURDEN':
+    case 'BURDEN_WORST': return `${code}|${classNo}`;
     case 'GENDER_RULE_VIOLATION': return `${code}|${classNo}|${raw.gender}`;
     default: return `${code}|${relationId ?? studentIds.slice().sort().join(',')}`;
   }

@@ -446,10 +446,10 @@ export function connectBackend(loc = globalThis.location) {
     },
     /**
      * 연습용 가상 명단 채우기(136명의 학교생활 등급·기초 반·새 반과 가상 관계, cells.demoSheet).
-     * 학생과 관계를 한 batch 로 넣는다(전부 아니면 전무).
+     * 학생·관계·석차 설정을 한 번에 넣는다(전부 아니면 전무).
      */
     async fillDemo() {
-      const { students: list, relations } = demoSheet();
+      const { students: list, relations, classCount } = demoSheet();
       const refs = list.map(() => doc(studentsCol));
       const writes = [
         ...list.map((s, i) => [refs[i], { ...s, ...stampCreate() }]),
@@ -458,7 +458,12 @@ export function connectBackend(loc = globalThis.location) {
           createdBy: myEmail(), createdAt: serverTimestamp(),
         }]),
       ];
-      await createAll(writes, '연습용 명단 채우기');
+      await track(runTransaction(db, async (tx) => {
+        // 새 방은 기초 배정안 보정으로 시작하고, 기존 방은 다른 편성 기준을 보존한다.
+        const settings = (await tx.get(roomRef)).data()?.settings ?? { classCount, mode: 'repair' };
+        for (const [ref, data] of writes) tx.set(ref, data);
+        tx.update(roomRef, { settings: { ...settings, scoreKind: 'rank' } });
+      }));
       return list.length;
     },
     /** 모두 지우기(담당자): 학생과 관계. 지울 대상은 서버에서 읽는다(못 읽으면 아무것도 안 지움). @returns {Promise<number>} 지운 학생 수 */
@@ -486,7 +491,7 @@ export function connectBackend(loc = globalThis.location) {
         addSelf: await run(() => setDoc(doc(membersCol, myEmail() || 'nobody@example.com'), { name: '외부인', addedAt: serverTimestamp() })),
         listRelations: await run(() => getDocs(relationsCol)),
         addRelation: await run(() => setDoc(doc(relationsCol), { type: 'must_separate', members: [studentId, `${studentId}-2`], note: '', createdBy: myEmail(), createdAt: serverTimestamp() })),
-        updateSettings: await run(() => updateDoc(roomRef, { settings: { classCount: 5, mode: 'full', scoreKind: 'score' } })),
+        updateSettings: await run(() => updateDoc(roomRef, { settings: { classCount: 5, mode: 'full', scoreKind: 'rank' } })),
       };
     };
   }

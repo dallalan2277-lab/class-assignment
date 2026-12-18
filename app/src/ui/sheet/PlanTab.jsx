@@ -6,7 +6,7 @@ import { ConfirmModal } from '../components/common.jsx';
 import { PlanActionBar, useAutoAssign } from './PlanOwner.jsx';
 import { ClassBalanceTable, PlanKpis, PlanMain } from './PlanBoard.jsx';
 import { PlanSidePanel } from './PlanSidePanel.jsx';
-import { jumpToRows, readPlanView, relationsByStudent, studentLabel, useMedia, writePlanView } from './shared.jsx';
+import { jumpToRows, readPlanView, readScorePref, relationsByStudent, studentLabel, useMedia, writePlanView } from './shared.jsx';
 import { useDocked } from './shell.jsx';
 
 function calculate(sheet, selection, bundles) {
@@ -33,6 +33,8 @@ export function PlanTab({
   const mode = preference ?? (settings.classCount <= 6 && wide ? 'board' : 'table');
   const [query, setQuery] = useState('');
   const [planCls, setPlanCls] = useState('all');
+  const [order, setOrder] = useState('seat');
+  const [scorePref] = useState(readScorePref);
   const [pending, setPending] = useState(null);
   const [filter, setFilter] = useState(null);
   const [tab, setTab] = useState(isOwner && (auto.running || auto.result || (!analysis.canRun.ok && !plan.assigned)) ? 'auto' : 'problems');
@@ -51,6 +53,10 @@ export function PlanTab({
     return students.filter((s) => !blank.has(s.id));
   }, [students, analysis.blankRows]);
   const anyScore = rows.some((s) => typeof s.score === 'number');
+  const showScore = anyScore && scorePref !== false;
+  useEffect(() => {
+    if (!showScore && order === 'score') setOrder('seat');
+  }, [showScore, order]);
   const byId = useMemo(() => new Map(rows.map((s) => [s.id, s])), [rows]);
   const relBy = useMemo(() => relationsByStudent(relations), [relations]);
   const bundles = useMemo(() => computeSheetBundles(sheet).byStudent, [sheet]);
@@ -241,18 +247,18 @@ export function PlanTab({
       <PlanActionBar {...{ backend, rows, relations, analysis, rawSettings, isOwner, control, practice, offline, anyScore, openImport }} />
       <PlanKpis analysis={analysis} onShow={showProblems} />
       {plan.assigned === 0 && <p class="small muted" data-screen="plan-unassigned">아직 새 반이 정해진 학생이 없습니다. {isOwner ? '편성 기준을 확인하고 자동 편성을 시작하거나 직접 배정하세요.' : '담당 선생님이 편성하면 여기에 나타납니다.'}</p>}
-      <ClassBalanceTable analysis={analysis} anyScore={anyScore} onGo={onGo} />
+      <ClassBalanceTable analysis={analysis} anyScore={showScore} onGo={onGo} />
       {!docked && <div class="row">
         <button type="button" class="btn" onClick={() => showProblems(null)}>문제</button>
         <button type="button" class="btn" onClick={() => show('move')}>옮기기</button>
         {isOwner && <button type="button" class="btn" onClick={showAuto}>자동 편성 결과</button>}
       </div>}
       <div class="plan-workspace" style={docked ? { minHeight: '11rem' } : { height: '75dvh', gridTemplateRows: 'minmax(0, 1fr)' }}>
-        <PlanMain {...common} {...{ mode, changeView, planCls, setPlanCls, query, setQuery, rows, flashes, who, pick, changeCell, warnings }}
+        <PlanMain {...common} {...{ mode, changeView, planCls, setPlanCls, order, setOrder, showScore, query, setQuery, rows, flashes, who, pick, changeCell, warnings }}
           openPreview={docked ? null : () => show('move')}
           targetClass={pending?.classNos?.[0]} />
         <PlanSidePanel {...common} {...{ tab, docked, open, filter, showProblems, onGo, begin, gather, operation, apply,
-          error, history, control, anyScore, byId, isOwner, goInput, openImport }}
+          error, history, control, anyScore: showScore, byId, isOwner, goInput, openImport }}
           setTab={(next) => next === 'problems' ? showProblems(null) : show(next)} close={() => setOpen(false)} />
       </div>
       {confirm && <ConfirmModal title="이전 새 반으로 되돌릴까요?" confirmLabel="되돌리기" disabled={offline || busy}

@@ -82,7 +82,7 @@ export function verifyPlan({ students = [], relations = [], settings = null }, {
 
 // 엔진의 묶음·합계·경계값은 쓰지 않는다. 표에서 학생을 직접 모아 다시 계산한다.
 function checkCompromise(rows, where, classes, hard, emphasis) {
-  const { gender, points, extreme, negative, low, academic } = resizeLimits(emphasis);
+  const { gender, points, extreme, negative, low, worst, academic } = resizeLimits(emphasis);
   const k = classes.length;
   const sum = list => list.reduce((a, b) => a + b, 0);
   const scores = list => list.map(s => s.score).filter(Number.isFinite);
@@ -93,6 +93,7 @@ function checkCompromise(rows, where, classes, hard, emphasis) {
     ['남학생 수', gender, s => Number(s.gender === '남')], ['여학생 수', gender, s => Number(s.gender === '여')],
     ['음의 합계', negative, s => Math.min(0, s.grade)], ['양의 합계', points, s => Math.max(0, s.grade)],
     ['총합 점수', points, s => s.grade], ['-3 등급 인원', low, s => Number(s.grade === -3)],
+    ['-4 등급 인원', worst, s => Number(s.grade === -4)],
     ['+3 등급 인원', extreme, s => Number(s.grade === 3)],
   ];
   for (const { classId } of classes) {

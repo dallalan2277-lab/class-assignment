@@ -2,10 +2,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { GRADE_LABELS } from '../../core/schema/schema.mjs';
 
-export const GRADES_DESC = [3, 2, 1, 0, -1, -2, -3]; // 슬라이더: 위가 +3
-export const GRADES_ASC = [-3, -2, -1, 0, 1, 2, 3];  // 막대: 왼쪽이 −3
+export const GRADES_DESC = [3, 2, 1, 0, -1, -2, -3, -4]; // 공동 편집 표
+export const CLASSIC_GRADES_DESC = GRADES_DESC.filter(g => g >= -3);
+export const CLASSIC_GRADES_ASC = [...CLASSIC_GRADES_DESC].reverse();
+export const GRADES_ASC = [-4, -3, -2, -1, 0, 1, 2, 3];  // 막대: 왼쪽이 −4
 
-/** 7단계 등급 표시 규칙(05 §5.3): 색 + 기호 + 숫자 + 글자를 항상 함께 쓴다. */
+/** 8단계 등급 표시 규칙(05 §5.3): 색 + 기호 + 숫자 + 글자를 항상 함께 쓴다. */
 export const GRADE_META = Object.freeze({
   3: { cls: 'g-p3', sym: '▲▲▲', num: '+3', name: GRADE_LABELS[3], desc: '학급 분위기를 앞장서 이끌고, 주변 친구들에게 꾸준히 좋은 영향을 줍니다.' },
   2: { cls: 'g-p2', sym: '▲▲', num: '+2', name: GRADE_LABELS[2], desc: '수업과 학급 일에 적극적이고, 친구들에게 좋은 영향을 줍니다.' },
@@ -13,6 +15,7 @@ export const GRADE_META = Object.freeze({
   0: { cls: 'g-0', sym: '●', num: '0', name: GRADE_LABELS[0], desc: '특별히 드러나는 점 없이 무난하게 생활합니다.' },
   [-1]: { cls: 'g-m1', sym: '▼', num: '−1', name: GRADE_LABELS[-1], desc: '가끔 지도가 필요합니다. 관심을 두고 지켜보면 좋습니다.' },
   [-2]: { cls: 'g-m2', sym: '▼▼', num: '−2', name: GRADE_LABELS[-2], desc: '수업·생활에서 지도가 자주 필요하고, 주변에 영향을 줄 때가 있습니다.' },
+  [-4]: { cls: 'g-m4', sym: '▼▼▼▼', num: '−4', name: GRADE_LABELS[-4], desc: '문제 행동이 매우 심해 학급 전체에 큰 피해를 줍니다. 꼭 필요한 경우에만 고릅니다.' },
   [-3]: { cls: 'g-m3', sym: '▼▼▼', num: '−3', name: GRADE_LABELS[-3], desc: '지도가 매우 자주 필요하고, 학급 운영에 큰 영향을 줍니다.' },
 });
 
@@ -150,7 +153,7 @@ export const fmtDateTime = (t) => {
 export const genderText = (g) => (g === 'M' ? '남' : g === 'F' ? '여' : '—');
 export const fmt1 = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(1) : '—');
 
-/** 등급 7칸 작은 누적 막대(미리보기 전후 비교용). 음 | 0 | 양 사이에 옅은 경계 2개. */
+/** 등급 8칸 작은 누적 막대(미리보기 전후 비교용). 음 | 0 | 양 사이에 옅은 경계 2개. */
 export function MiniGradeBar({ grade, label }) {
   const total = GRADES_ASC.reduce((n, g) => n + (grade?.[g] ?? 0), 0) || 1;
   const parts = [];

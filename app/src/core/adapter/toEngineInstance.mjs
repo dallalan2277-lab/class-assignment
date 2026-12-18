@@ -12,7 +12,7 @@ export const ENGINE_SCHEMA_VERSION = 'ca-instance/0.1';
 export const DEFAULT_BALANCE = Object.freeze({
   weights: Object.freeze({
     male: 3, pos: 4, neg: 4, P: 2, N: 2,
-    'g+3': 3, 'g-3': 3, 'g+2': 2, 'g-2': 2, 'g+1': 1, 'g-1': 1,
+    'g+3': 3, 'g-3': 3, 'g-4': 6, 'g+2': 2, 'g-2': 2, 'g+1': 1, 'g-1': 1,
     acadDev: 2, acadTop: 1, acadMid: 1, acadLow: 1, acadMissing: 2, from: 0.5,
   }),
   lambdaSum: 0.25, preferSeparatePenalty: 3, preferTogetherPenalty: 3, bands: 3,

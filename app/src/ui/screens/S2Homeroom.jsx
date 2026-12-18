@@ -8,7 +8,7 @@ import { searchStudents } from '../../core/collect/collector.mjs';
 import { GradeSlider } from '../components/GradeSlider.jsx';
 import { LiveBoardView } from '../components/LiveBoardView.jsx';
 import { homeroomPracticeBoard } from '../tutorial/tourSandbox.mjs';
-import { ActionButton, UnsavedSaveBar, UndoToast, Banner, ConfirmModal, FileButton, GradeToken, GRADES_DESC, GRADE_META, SecretField, genderText } from '../components/common.jsx';
+import { ActionButton, UnsavedSaveBar, UndoToast, Banner, ConfirmModal, FileButton, GradeToken, CLASSIC_GRADES_DESC as GRADES_DESC, GRADE_META, SecretField, genderText } from '../components/common.jsx';
 
 function OpenFile({ state }) {
   const [file, setFile] = useState(null);

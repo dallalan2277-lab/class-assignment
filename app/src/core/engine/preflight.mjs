@@ -18,7 +18,7 @@ export function preflight(instance, { requireReviewed = true } = {}) {
   // 0) 입력 준비 상태
   const unreviewed = students.filter((s) => !s.gradeReviewed).map((s) => s.studentId);
   if (requireReviewed && unreviewed.length) block('UNREVIEWED_GRADES', `종합 등급 미검토 학생 ${unreviewed.length}명 (미검토 0을 확정 0으로 처리하지 않음)`, { studentIds: unreviewed });
-  const badGrade = students.filter((s) => ![-3, -2, -1, 0, 1, 2, 3].includes(s.schoolLifeGrade)).map((s) => s.studentId);
+  const badGrade = students.filter((s) => ![-4, -3, -2, -1, 0, 1, 2, 3].includes(s.schoolLifeGrade)).map((s) => s.studentId);
   if (badGrade.length) err('INVALID_GRADE', `허용되지 않은 등급 값 ${badGrade.length}명`, { studentIds: badGrade });
 
   // 1) 참조 오류

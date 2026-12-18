@@ -10,6 +10,41 @@ import { demoSheet } from '../../src/collab/cells.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, '..', '..', 'src');
 
+test('학업 상·중·하: 학년을 석차순으로 3등분한 인원을 반마다 센다(성적이 없으면 null)', () => {
+  const { students, classCount } = demoSheet();
+  const rows = students.map((s, i) => ({ ...s, id: `s${String(i).padStart(3, '0')}` }));
+  const settings = { classCount, mode: 'full', scoreKind: 'rank' };
+  const { classes } = analyzeSheet({ students: rows, settings }).plan;
+  const total = [0, 1, 2].map(b => classes.reduce((n, c) => n + c.bands[b], 0));
+  assert.deepEqual(total, [46, 45, 45]); // 136명: floor(i*3/136)
+  for (const c of classes) {
+    assert.equal(c.bands[0] + c.bands[1] + c.bands[2], c.size);
+    // 석차는 작은 수가 상위: 1~46등이 상
+    const top = rows.filter(s => s.newClass === c.classNo && s.score <= 46).length;
+    const low = rows.filter(s => s.newClass === c.classNo && s.score > 91).length;
+    assert.deepEqual([c.bands[0], c.bands[2]], [top, low]);
+  }
+  // 성적(높을수록 상위)으로 읽으면 상·하가 뒤집힌다
+  const asScore = analyzeSheet({ students: rows, settings: { ...settings, scoreKind: 'score' } }).plan.classes;
+  assert.deepEqual(asScore.map(c => c.bands[0]), classes.map(c => rows.filter(s => s.newClass === c.classNo && s.score > 90).length));
+  // 성적이 빈 학생은 세지 않고, 한 명도 없으면 null
+  const partial = rows.map((s, i) => (i === 0 ? { ...s, score: null } : s));
+  const first = analyzeSheet({ students: partial, settings }).plan.classes.find(c => c.classNo === partial[0].newClass);
+  assert.equal(first.bands[0] + first.bands[1] + first.bands[2], first.size - 1);
+  const none = analyzeSheet({ students: rows.map(s => ({ ...s, score: null })), settings }).plan.classes;
+  assert.ok(none.every(c => c.bands === null));
+});
+
+test('-4 등급의 음의 합계와 총합, 같은 반에 둘이면 지도 부담 표시', () => {
+  const students = small();
+  const plan = () => analyzeSheet({ students, settings: { classCount: 3, mode: 'full' } }).plan;
+  students[0].grade = -4;
+  const c = plan().classes[0];
+  assert.deepEqual([c.gradeCounts[-4], c.negSum, c.totalScore], [1, -4, -4]);
+  students[3].grade = -4;
+  assert.ok(plan().problems.burden.some(p => p.classNos.includes(1) && p.text.includes('-4 등급')));
+});
+
 function demo() {
   const d = demoSheet();
   const students = d.students.map((s, i) => ({ id: `d${i}`, ...s }));
@@ -51,7 +86,7 @@ test('analysis 는 core/engine 을 (간접으로도) import 하지 않는다', (
 });
 
 test('가상 136명 보정 연습 표: 꼭 고칠 문제·되도록 조건·반별 현황·기초 대비', () => {
-  const sheet = { ...demo(), settings: { classCount: 5, mode: 'repair', scoreKind: 'score' } };
+  const sheet = { ...demo(), settings: { classCount: 5, mode: 'repair', scoreKind: 'rank' } };
   const a = analyzeSheet(sheet);
   assert.equal(a.total, 136);
   assert.equal(a.plan.assigned, 136);
@@ -64,7 +99,8 @@ test('가상 136명 보정 연습 표: 꼭 고칠 문제·되도록 조건·반�
   assert.match(sep.text, /꼭 다른 반이어야 하는데\(필수 분리\) 같은 반\(새 \d반\)에 있습니다/);
   assert.deepEqual(a.plan.classes.map((c) => c.size), [28, 27, 27, 27, 27]);
   assert.equal(a.plan.classes.reduce((s, c) => s + c.M, 0), 67);
-  assert.ok(a.plan.classes.every((c) => c.unreviewed === 0 && c.scoreMean === null));
+  assert.ok(a.plan.classes.every((c) => c.unreviewed === 0));
+  assert.deepEqual(a.plan.classes.map(c => c.scoreMean), [1728 / 28, 1866 / 27, 1925 / 27, 2176 / 27, 1621 / 27]);
   assert.equal(Object.values(a.plan.classes[0].gradeCounts).reduce((x, y) => x + y, 0), 28);
   assert.deepEqual(a.plan.compare, { total: 136, kept: 136, moved: 0, movedStudents: [] });
   assert.equal(a.canRun.ok, true);
