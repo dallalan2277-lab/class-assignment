@@ -445,7 +445,7 @@ export function connectBackend(loc = globalThis.location) {
       return list.length;
     },
     /**
-     * 연습용 가상 명단 채우기(합성 자료 136명 + 가상 기초 반 + 가상 관계 몇 건 — 보정 연습용, cells.demoSheet).
+     * 연습용 가상 명단 채우기(136명의 학교생활 등급·기초 반·새 반과 가상 관계, cells.demoSheet).
      * 학생과 관계를 한 batch 로 넣는다(전부 아니면 전무).
      */
     async fillDemo() {

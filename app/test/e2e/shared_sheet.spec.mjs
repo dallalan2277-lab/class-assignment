@@ -290,15 +290,15 @@ async function main() {
     check(v5.note === 'A 메모(가상)' && v5.newClass === Number(st.newClass5) && v5.updatedBy, '같은 학생의 서로 다른 칸(메모·새 반)도 둘 다 남음(두 화면·서버)', { note: v5.note, newClass: v5.newClass });
 
     // 학생 20명을 A·B 가 번갈아 한꺼번에(서로 다른 학생)
-    const pairs = st.rows.slice(10, 30);
-    const jobs = pairs.map((s, i) => async () => {
-      const p = i % 2 ? st.pB : st.pA;
-      await cell(p, s.id, 'grade').selectOption(String((i % 7) - 3));
-    });
-    await Promise.all(jobs.map((j) => j()));
-    for (const [i, s] of pairs.entries()) for (const p of [st.pA, st.pB]) await waitValue(p, s.id, 'grade', String((i % 7) - 3));
+    const pairs = await Promise.all(st.rows.slice(10, 30).map(async ({ id }, i) => {
+      const input = cell(i % 2 ? st.pB : st.pA, id, 'grade');
+      const grade = Number(await input.inputValue());
+      return { id, input, next: grade === 3 ? -3 : grade + 1 };
+    }));
+    await Promise.all(pairs.map(({ input, next }) => input.selectOption(String(next))));
+    for (const { id, next } of pairs) for (const p of [st.pA, st.pB]) await waitValue(p, id, 'grade', String(next));
     const vals = await Promise.all(pairs.map((s) => serverStudent(s.id)));
-    check(vals.every((v, i) => v.grade === (i % 7) - 3), `A·B 가 번갈아 동시에 고친 ${pairs.length}명 등급이 두 화면과 서버에 모두 남음`);
+    check(vals.every((v, i) => v.grade === pairs[i].next), `A·B 가 번갈아 동시에 고친 ${pairs.length}명 등급이 두 화면과 서버에 모두 남음`);
   });
 
   // 덤: B 를 끊었다가 다시 연결
@@ -486,19 +486,38 @@ async function main() {
   });
 
   await runner.scenario('새 ⑨ — 등급을 안 본 학생이 있으면 자동 편성이 꺼지고 이유와 가는 단추가 보임', async () => {
+    const before = await serverStudents();
+    check(before.length === 136 && before.every((s) => Number.isInteger(s.grade) && Math.abs(s.grade) <= 3), '연습용 136명 모두 학교생활 등급이 있음');
     await gotoTab(s2.pA, 'plan');
     check(new URL(s2.pA.url()).hash === '#plan', '탭이 주소(#plan)와 맞음');
     const run = s2.pA.locator('[data-testid="auto-run"]');
+    check(await run.isEnabled(), '가상 명단을 넣고 바로 자동 보정 가능');
+    await gotoTab(s2.pA, 'input');
+    const cleared = [1, 2].map((c) => before.filter((s) => s.prevClass === c && s.grade !== 0).sort((a, b) => a.number - b.number)[0].id);
+    for (const id of cleared) {
+      await cell(s2.pA, id, 'grade').selectOption('');
+      await waitValue(s2.pB, id, 'grade', '');
+    }
+    await gotoTab(s2.pA, 'plan');
     check(await run.isDisabled(), '자동 편성 단추가 꺼져 있음');
     // 가상 명단은 모두 기초 반이 있다 → 설정을 저장하기 전에도 기본 방식은 "기초 배정안 보정"
     const note = await s2.pA.locator('[data-testid="owner-panel"] .plan-note').first().innerText();
     check(note.includes('기본값(새 학급 5개 · 기초 배정안 보정 · 성적)') && await run.innerText() === '자동 보정', '설정 저장 전 기본값: 기초 반이 모두 있으면 보정 방식·학급 수 = 기초 반 수', note);
     await showSide(s2.pA, '자동 편성'); // 편성할 수 없는 이유는 오른쪽 검토 판의 "자동 편성" 칸에 있다
     const why = await s2.pA.locator('[data-testid="auto-blockers"]').innerText();
-    check(/등급을 아직 안 본 학생이 136명/.test(why) && /이전 1반 \d+명/.test(why), '바로 옆에 이유(안 본 학생 수와 이전 반별 인원)', why.split('\n').slice(0, 3).join(' / '));
+    check(/등급을 아직 안 본 학생이 2명/.test(why) && /이전 1반 1명/.test(why) && /이전 2반 1명/.test(why), '바로 옆에 이유(안 본 학생 수와 이전 반별 인원)', why.split('\n').slice(0, 3).join(' / '));
     await s2.pA.locator('[data-testid="auto-blockers"]').getByRole('button', { name: '입력 표에서 보기' }).click();
     await s2.pA.waitForSelector('[data-tab="input"]', { timeout: T });
     check(new URL(s2.pA.url()).hash === '#input' && await s2.pA.locator('[data-testid="unseen-only"]').isChecked(), '[입력 표에서 보기] → 학생 입력 탭 + "안 본 학생만" 켜짐');
+    const unseen = await rowsOf(s2.pA);
+    check(unseen.length === 2 && unseen.every((s) => cleared.includes(s.id)), '등급을 비운 두 명만 보임');
+    await s2.pA.click('[data-testid="mark-zero"]');
+    await s2.pA.locator('.modal').getByRole('button', { name: '2명 넣기' }).click();
+    await s2.pA.waitForFunction(() => /136\/136명/.test(document.querySelector('[data-testid="input-progress"]')?.textContent ?? ''), null, { timeout: T });
+    for (const id of cleared) await waitValue(s2.pB, id, 'grade', '0');
+    const after = new Map((await serverStudents()).map((s) => [s.id, s.grade]));
+    check(before.every((s) => after.get(s.id) === (cleared.includes(s.id) ? 0 : s.grade)), "미검토 두 명만 '0 일반'으로 바뀌고 나머지 134명은 원래 등급 유지");
+    await s2.pA.uncheck('[data-testid="unseen-only"]');
     await s2.pA.goBack();
     await s2.pA.waitForSelector('[data-tab="plan"]', { timeout: T });
     check(true, '뒤로 가기 → 다시 "반편성 결과" 탭');
@@ -561,10 +580,6 @@ async function main() {
   });
 
   await runner.scenario('새 ③ — 가상 명단으로 자동 보정 → 미리 보기 → 반영 → A·B 꼭 고칠 문제 0건, 변경 수 = 미리 보기', async () => {
-    await s2.pA.click('[data-testid="mark-zero"]');
-    await s2.pA.locator('.modal').getByRole('button', { name: /명 넣기$/ }).click();
-    await s2.pA.waitForFunction(() => /136\/136명/.test(document.querySelector('[data-testid="input-progress"]')?.textContent ?? ''), null, { timeout: T });
-    check((await serverStudents()).every((v) => v.grade === 0), "남은 136명을 '0 일반'으로(확인 창) → 서버 등급 모두 0");
     await gotoTab(s2.pA, 'plan');
     await openPlanSettings(s2.pA); // 편성 방식·보정 기준은 [편성 기준] 서랍에 있다
     await s2.pA.locator(UI.planSettingsDrawer).getByRole('button', { name: '기초 배정안 보정(추천)' }).click();

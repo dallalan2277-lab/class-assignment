@@ -187,6 +187,7 @@ test('덧붙여 가져오기·연습용 채우기: 중간에 실패하면 넣던
   assert.equal(await d.fillDemo(), 136);
   assert.equal(sizes.length, 1, '가상 학생 136명과 가상 관계가 한 묶음');
   assert.equal(keys('students/').length, 136);
+  assert.ok(keys('students/').every((key) => Number.isInteger(data.get(key).grade)), '연습용 학생 전원의 등급을 함께 저장');
   assert.ok(keys('relations/').length >= 3);
 });
 

@@ -105,7 +105,7 @@ export function OwnerDrawer({ open, onClose, backend, members = [], students = [
           <section class="od-item" aria-labelledby="od-demo-h">
             <div class="od-item-text">
               <h3 id="od-demo-h">연습용 가상 명단</h3>
-              <p class="small muted">써 보기만 할 때 가상 학생 136명을 채웁니다. 이름 끝에 "(가상)"이 붙습니다.</p>
+              <p class="small muted">가상 학생 136명의 학교생활 등급까지 채워져 자동 보정과 자동 편성을 바로 해 볼 수 있습니다. 이름 끝에 "(가상)"이 붙습니다.</p>
             </div>
             <button type="button" class="btn" disabled={busy || offline} onClick={() => (count > 0 ? setConfirm('fill') : fill())}>연습용 가상 명단 채우기</button>
           </section>

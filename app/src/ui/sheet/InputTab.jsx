@@ -329,7 +329,7 @@ export function InputTab({
         <section class="sheet-empty" data-screen="sheet" data-empty="true">
           <h2>아직 학생이 없습니다</h2>
           <p class="muted">{isOwner
-            ? '나이스나 평가 담당 선생님께 받은 엑셀 명단을 "명단 가져오기"로 넣어 주세요. 써 보기만 할 때는 "연습용 가상 명단 채우기"를 누르세요.'
+            ? '나이스나 평가 담당 선생님께 받은 엑셀 명단을 "명단 가져오기"로 넣어 주세요. 연습용 가상 명단은 학교생활 등급까지 채워져 자동 보정과 자동 편성을 바로 해 볼 수 있습니다.'
             : '담당 선생님이 명단을 넣으면 여기에 바로 나타납니다. 이 화면을 열어 두면 새로 고치지 않아도 됩니다.'}</p>
           {isOwner ? (
             <div class="row">

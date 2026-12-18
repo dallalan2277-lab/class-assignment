@@ -83,7 +83,10 @@ test('합성 명단: 136명, 남 67·여 69, 5개 반, 이름에 (가상), 모�
   assert.ok(list.every((s) => s.name.endsWith('(가상)')));
   assert.equal(new Set(list.map((s) => s.name)).size, 136);
   assert.ok(list.every(isValidStudent));
-  assert.ok(list.every((s) => s.grade === null && s.newClass === null));
+  assert.ok(list.every((s) => s.newClass === null));
+  const counts = [-3, -2, -1, 0, 1, 2, 3].map((g) => list.filter((s) => s.grade === g).length);
+  assert.deepEqual(counts, [4, 8, 16, 60, 26, 15, 7], '전원에게 가상 자료의 7단계 학교생활 등급을 배정');
+  assert.equal(emptyStudent().grade, null, '직접 추가한 학생은 미검토로 시작');
   assert.deepEqual(demoStudents(), list, '같은 씨앗값이면 같은 명단');
   assert.ok(isValidStudent(emptyStudent()));
   assert.equal(isValidStudent({ ...emptyStudent(), grade: 5 }), false);
