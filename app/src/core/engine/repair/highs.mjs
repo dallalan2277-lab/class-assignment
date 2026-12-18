@@ -22,11 +22,12 @@ function lp(m, limits, phase, best) {
   for (let c = 0; c < m.k; c++) {
     const col = fn => m.units.map(u => term(fn(u.values), X(u.index, c)));
     for (const group of [...m.sepGroups, ...m.pairEdges]) row(group.map(a => term(1, X(a, c))), '<=', 1);
-    for (const field of ['size', 'M', 'F']) {
+    for (const field of Object.keys(limits[c])) {
+      if (field === 'mean') continue;
       const [lo, hi] = limits[c][field], terms = col(v => v[field]);
       if (lo === hi) row(terms, '=', lo);
       else {
-        if (lo) row(terms, '>=', lo);
+        if (lo || field === 'net') row(terms, '>=', lo);
         row(terms, '<=', hi);
       }
     }
@@ -93,7 +94,7 @@ function objectiveOf(m, limits, phase, found, rows) {
 }
 
 // start 는 탐색을 빨리 시작하게 돕는 시작 해, fixed 는 앞 단계에서 확정해 등식으로 묶을 값이다.
-function solve(highs, m, limits, phase, fixed, start, end, seed) {
+function solve(highs, m, limits, phase, fixed, start, end, seed, checkMoves = null) {
   const warm = start;
   const data = lp(m, limits, phase, fixed);
   const solver = highs.createModel({ format: 'lp', data });
@@ -108,9 +109,17 @@ function solve(highs, m, limits, phase, fixed, start, end, seed) {
     solver.run();
     const code = solver.getModelStatus(), status = highs.constants.modelStatus;
     if (code === status.infeasible) return { impossible: true };
-    const values = solver.getSolution().colValue;
+    // 시간 제한 등으로 해를 하나도 못 찾았으면 읽을 값이 없다. '불가능'이 아니라 '모름'으로 돌려준다.
+    let values;
+    try { values = solver.getSolution().colValue; } catch { return {}; }
+    if (!values) return {};
     const x = idx.map(cols => cols.findIndex(i => values[i] > 0.99999));
     if (!hardOk(m, x)) return {};
+    if (checkMoves) {
+      if (!checkMoves(x)) return {};
+      const moved = m.units.reduce((sum, u) => sum + u.cost[x[u.index]], 0);
+      return { x, moved, optimal: code === status.optimal && Math.abs(solver.getObjectiveValue() - moved) < 1e-6 };
+    }
     const rows = counts(m, x);
     if (!rows.every((r, c) => within(r, limits[c]))) return {};
     const found = candidate(m, x, rows);
@@ -122,6 +131,11 @@ function solve(highs, m, limits, phase, fixed, start, end, seed) {
   } finally {
     solver.dispose();
   }
+}
+
+// 재편성에서는 반별 기준과 이동 수만 공유하고, 동점 비교는 전체 균형 점수를 쓴다.
+export function solveMoves(highs, m, limits, end, seed, checkMoves) {
+  return solve(highs, m, limits, 'moves', null, null, end, seed, checkMoves);
 }
 
 export function optimize(highs, m, limits, initial, end, seed, shouldCancel, firstOnly = false) {

@@ -40,6 +40,14 @@ export async function runAssignment({
     return result(pf.status === 'INFEASIBLE' ? 'INFEASIBLE' : 'NOT_READY', 'preflight', { source: 'preflight', issues: pf.issues }, [], [], { preflightMs: pf.ms });
   }
 
+  if (['minimum', 'compromise'].includes(instance.resize?.level)) {
+    const { solveResize } = await import('./resize.mjs');
+    const resized = await solveResize(instance, { timeLimitMs, seed, loadHighs, emit, shouldCancel });
+    if (!resized.candidates.length) return resized;
+    const checked = checkCandidates(resized.candidates.map(c => ({ ...c, engine: 'resize' })), resized.status, 'resize', null, resized.timings);
+    return { ...checked, minimality: resized.minimality };
+  }
+
   // 2) JS 담금질
   const lns = await solveLns(instance, {
     timeLimitMs, extraTimeLimitMs, candidates: want, diversityD, seed, shouldCancel,
@@ -77,32 +85,36 @@ export async function runAssignment({
   }
 
   // 4) 독립 검증기 재확인 (valid=false 또는 목적값 불일치 → 후보에서 빼고 기록)
-  const accepted = [];
-  const rejected = [];
-  for (const c of raw) {
-    const v = validate(instance, c.assignment);
-    const diff = Math.abs(v.score - c.objective);
-    if (!v.valid) { rejected.push({ reason: 'VALIDATOR_INVALID', violations: v.violations.map((x) => x.code), objective: c.objective }); continue; }
-    if (diff > OBJECTIVE_TOLERANCE * Math.max(1, Math.abs(v.score))) { rejected.push({ reason: 'OBJECTIVE_MISMATCH', objective: c.objective, validatorScore: v.score }); continue; }
-    accepted.push({
-      label: CANDIDATE_LABELS[accepted.length] || String(accepted.length + 1),
-      engine: c.engine,
-      status: c.status === 'OPTIMAL' ? 'OPTIMAL' : 'FEASIBLE',
-      objective: c.objective,
-      validatorScore: v.score,
-      assignment: c.assignment,
-      elapsedMs: c.elapsedMs,
-      gap: c.gap ?? null,
-      bound: c.bound ?? null,
-      validation: { valid: true, violationCount: 0, warnings: v.balance.warnings.map((w) => w.code), ms: v.ms },
-    });
+  return checkCandidates(raw, status, engine, diagnosis, timings);
+
+  function checkCandidates(raw, status, engine, diagnosis, timings) {
+    const accepted = [];
+    const rejected = [];
+    for (const c of raw) {
+      const v = validate(instance, c.assignment);
+      const diff = Math.abs(v.score - c.objective);
+      if (!v.valid) { rejected.push({ reason: 'VALIDATOR_INVALID', violations: v.violations.map((x) => x.code), objective: c.objective }); continue; }
+      if (diff > OBJECTIVE_TOLERANCE * Math.max(1, Math.abs(v.score))) { rejected.push({ reason: 'OBJECTIVE_MISMATCH', objective: c.objective, validatorScore: v.score }); continue; }
+      accepted.push({
+        label: CANDIDATE_LABELS[accepted.length] || String(accepted.length + 1),
+        engine: c.engine,
+        status: c.status === 'OPTIMAL' ? 'OPTIMAL' : 'FEASIBLE',
+        objective: c.objective,
+        validatorScore: v.score,
+        assignment: c.assignment,
+        elapsedMs: c.elapsedMs,
+        gap: c.gap ?? null,
+        bound: c.bound ?? null,
+        validation: { valid: true, violationCount: 0, warnings: v.balance.warnings.map((w) => w.code), ms: v.ms },
+      });
+    }
+    emit({ phase: 'validated', accepted: accepted.length, rejected: rejected.length });
+    if (raw.length && !accepted.length) {
+      status = 'UNKNOWN';
+      diagnosis = { source: 'validator', code: 'ALL_CANDIDATES_REJECTED', rejected };
+    }
+    return result(status, engine, diagnosis, accepted, rejected, timings);
   }
-  emit({ phase: 'validated', accepted: accepted.length, rejected: rejected.length });
-  if (raw.length && !accepted.length) {
-    status = 'UNKNOWN';
-    diagnosis = { source: 'validator', code: 'ALL_CANDIDATES_REJECTED', rejected };
-  }
-  return result(status, engine, diagnosis, accepted, rejected, timings);
 
   function result(st, eng, diag, cands, rej, tm) {
     return {

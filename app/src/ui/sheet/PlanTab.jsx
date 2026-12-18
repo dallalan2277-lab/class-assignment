@@ -69,7 +69,9 @@ export function PlanTab(props) {
           <span> · 지도 부담 쏠림 <strong>{c.burden}건</strong></span>
           {plan.compare ? <span> · 기초 배정에서 <strong>{plan.compare.moved}명</strong> 변경</span> : null}
         </p>
-        {plan.assigned > 0 && c.hard === 0 ? <p class="plan-ok" data-testid="plan-ok"><Icon name="ok" size={18} />꼭 고칠 문제가 없습니다</p> : null}
+        {plan.unassignedIds.length ? <p>아직 새 반이 없는 학생 {plan.unassignedIds.length}명이 있습니다.</p> : null}
+        {plan.outOfRangeIds.length ? <p>새 반이 학급 수 범위를 벗어난 학생 {plan.outOfRangeIds.length}명이 있습니다.</p> : null}
+        {plan.assigned === analysis.total && c.hard === 0 ? <p class="plan-ok" data-testid="plan-ok"><Icon name="ok" size={18} />꼭 고칠 문제가 없습니다</p> : null}
       </section>
 
       {isOwner ? (
@@ -114,6 +116,11 @@ function Problems({ problems, skipped, onGo }) {
   );
 }
 
+function ScoreCell({ value, total = false }) {
+  const signed = value > 0 ? `+${value}` : String(value);
+  return <td class={`num ${value < 0 ? 'score-neg' : value > 0 ? 'score-pos' : ''}`}>{total ? <strong>{signed}</strong> : signed}</td>;
+}
+
 function ClassStats({ analysis, k }) {
   const plan = analysis.plan;
   const rank = analysis.settings.scoreKind === 'rank';
@@ -130,17 +137,19 @@ function ClassStats({ analysis, k }) {
               {GRADES_ASC.map((g) => <th key={g} scope="col" class="num"><GradeToken grade={g} /></th>)}
               {anyUn ? <th scope="col" class="num">아직 안 봄</th> : null}
               <th scope="col">등급 분포</th>
+              <th scope="col" class="num">음의 합계</th><th scope="col" class="num">양의 합계</th><th scope="col" class="num">총합 점수</th>
               {anyScore ? <th scope="col" class="num">{academicMeanLabel(rank ? 'rank' : 'score')}</th> : null}
             </tr>
           </thead>
           <tbody>
             {plan.classes.map((x) => (
-              <tr key={x.classNo} data-class-no={x.classNo} data-size={x.size}>
+              <tr key={x.classNo} data-class-no={x.classNo} data-size={x.size} data-neg={x.negSum} data-pos={x.posSum} data-total={x.totalScore}>
                 <th scope="row">새 {x.classNo}반</th>
                 <td class="num">{x.size}</td><td class="num">{x.M}</td><td class="num">{x.F}</td>
                 {GRADES_ASC.map((g) => <td key={g} class="num">{x.gradeCounts[String(g)]}</td>)}
                 {anyUn ? <td class="num">{x.unreviewed}</td> : null}
                 <td><MiniGradeBar grade={Object.fromEntries(GRADES_ASC.map((g) => [g, x.gradeCounts[String(g)]]))} label={`새 ${x.classNo}반 등급 분포`} /></td>
+                <ScoreCell value={x.negSum} /><ScoreCell value={x.posSum} /><ScoreCell value={x.totalScore} total />
                 {anyScore ? <td class="num">{fmt1(x.scoreMean)}</td> : null}
               </tr>
             ))}

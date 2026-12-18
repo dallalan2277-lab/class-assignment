@@ -515,7 +515,7 @@ async function main() {
     await run.click();
     await s2.pA.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
     const moved = Number(await s2.pA.getAttribute('[data-testid="auto-preview"]', 'data-moved'));
-    const head = await s2.pA.locator('.plan-preview-head').innerText();
+    const head = (await s2.pA.locator('.plan-preview-head, .plan-preview-head + p').allInnerTexts()).join(' ');
     const minimal = await s2.pA.locator('[data-testid="auto-minimal"]').innerText();
     check(moved > 0 && head.includes(`${moved}명 변경`) && /꼭 고칠 문제 \d+ → 0건/.test(head), '미리 보기: 변경 학생 수 · 꼭 고칠 문제 n → 0건', head);
     check(/가장 적게 옮기는 방법/.test(minimal), '최소 이동 문장(증명 여부에 맞춘 문장)', minimal);
@@ -564,6 +564,141 @@ async function main() {
       await s2.pA.waitForSelector(`tr.is-target[data-plan-id]`, { timeout: T });
       check(true, '문제 문장 → 아래 표의 그 학생 줄로 가서 강조');
     }
+  });
+
+  await runner.scenario('새 ⑩ — 가상 136명 5→7→5, 반별 점수와 등급 수정·이동·맞교환', async () => {
+    const page = s2.pA;
+    const changeCount = async k => {
+      await page.fill('#plan-class-count', String(k));
+      await page.press('#plan-class-count', 'Enter');
+      await page.waitForFunction(n => document.querySelectorAll('.plan-stats tbody tr').length === n, k, { timeout: T });
+    };
+    const apply = async k => {
+      await page.click('[data-testid="auto-run"]');
+      await page.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
+      if (k === 7) {
+        const preview = await page.locator('[data-testid="auto-preview"]').innerText();
+        check(preview.includes('기초 배정에서 38명 변경') && preview.includes('적어도 38명') &&
+          preview.includes('가장 적게 옮기는 방법임을 확인'), '정원 하한에 도달한 절충 미리 보기와 최소 이동 확인');
+      }
+      await page.click('[data-testid="auto-apply"]');
+      await page.locator('.modal').getByRole('button', { name: '표에 반영' }).click();
+      await page.waitForSelector('[data-testid="auto-preview"]', { state: 'detached', timeout: T });
+      await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
+      const sizes = Object.values(await classSizes(page));
+      const summary = await summaryOf(page);
+      check(sizes.length === k && sizes.every(n => n >= Math.floor(136/k) && n <= Math.ceil(136/k))
+        && summary.assigned === 136 && summary.hard === 0, `${k}개 반 정원과 필수 조건 충족`, sizes);
+    };
+    const scores = async (rows, label) => {
+      const expected = Array.from({ length: 7 }, (_, i) => {
+        const grades = rows.filter(r => r.newClass === i + 1).map(r => r.grade);
+        const sum = list => list.reduce((a, b) => a + b, 0);
+        return [sum(grades.filter(g => g < 0)), sum(grades.filter(g => g > 0)), sum(grades)];
+      });
+      await page.waitForFunction(want => want.every((values, i) => {
+        const row = document.querySelector(`.plan-stats tr[data-class-no="${i+1}"]`);
+        return ['neg', 'pos', 'total'].every((key, j) => Number(row?.dataset[key]) === values[j]);
+      }), expected, { timeout: T });
+      const actual = await page.$$eval('.plan-stats tbody tr', trs => trs.map(tr => [...tr.cells].slice(-3).map(td => td.textContent)));
+      const signed = expected.map(row => row.map(n => n > 0 ? '+' + n : String(n)));
+      check(JSON.stringify(actual) === JSON.stringify(signed), label);
+    };
+    await gotoTab(page, 'input');
+    await page.uncheck('[data-testid="unseen-only"]');
+    const initial = (await serverStudents()).slice(0, 6);
+    for (const [i, grade] of [-3, -2, -1, 1, 2, 3].entries()) await cell(page, initial[i].id, 'grade').selectOption(String(grade));
+    await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
+    await gotoTab(page, 'plan');
+    await changeCount(7);
+    const notice = await page.locator('[data-testid="resize-notice"]').innerText();
+    check(notice.includes('19~20명') && notice.includes('38명') && await page.locator('[data-testid="auto-run"]').innerText() === '학급 수 변경 재편성', '정원·최소 인원 안내와 재편성 단추');
+    check((await summaryOf(page)).hard > 0 && !await page.locator('[data-testid="plan-ok"]').count()
+      && (await page.locator('[data-testid="plan-problems"]').innerText()).includes('새 7반에 배정된 학생이 없습니다'), '빈 반이 필수 문제로 표시됨');
+    const level = name => page.locator('[data-testid="resize-level"]').getByRole('button', { name, exact: true });
+    check(await level('절충').getAttribute('aria-pressed') === 'true', '기본값은 절충');
+    await page.click('[data-testid="auto-run"]');
+    await page.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
+    const ranges = await page.locator('[data-testid="resize-ranges"]').innerText();
+    check(['인원', '남', '여', '음의 합계', '양의 합계', '총합', '평균', '이전 반 출신'].every(key => ranges.includes(key)), '미리 보기에서 반별 지표 차이 확인');
+    await level('균형 먼저').click();
+    check(!await page.locator('[data-testid="auto-preview"]').count(), '단계 변경으로 이전 미리 보기 지움');
+    await page.click('[data-testid="auto-run"]');
+    await page.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
+    const history = await page.locator('[data-testid="resize-history"]').innerText();
+    const balanced = Number(history.match(/균형 먼저 (\d+)명/)?.[1]);
+    check(history.includes('절충 38명') && balanced > 38 &&
+      (await page.locator('[data-testid="auto-preview"]').innerText()).includes('기초 배정에서 ' + balanced + '명 변경'),
+      '두 단계의 이동 수가 다르고 비교할 수 있음', history);
+    await level('절충').click();
+    await apply(7);
+    const done = await page.locator('[data-testid="resize-notice"]').innerText();
+    check(done.includes('이미 7개 반') && done.includes('38명 변경') && !done.includes('적어도'), '반영 뒤 완료 안내');
+    const rows = await serverStudents();
+    const blank = rows.find(r => r.newClass === 7);
+    await cell(page, blank.id, 'newClass').selectOption('');
+    await page.waitForSelector('[data-testid="plan-summary"][data-assigned="135"]', { timeout: T });
+    check(!await page.locator('[data-testid="plan-ok"]').count() && (await summaryOf(page)).hard === 0 &&
+      (await page.locator('[data-testid="plan-summary"]').innerText()).includes('아직 새 반이 없는 학생 1명'), '미배정은 문제 없음 표시 대신 따로 안내');
+    await cell(page, blank.id, 'newClass').selectOption('7');
+    await page.waitForSelector('[data-testid="plan-ok"]', { timeout: T });
+    await scores(rows, '반별 점수 세 열과 부호가 서버 자료와 일치');
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fits = await page.$eval('.plan-stats', el => {
+      const wrap = el.parentElement;
+      return wrap.getBoundingClientRect().right <= innerWidth && wrap.scrollWidth > wrap.clientWidth && getComputedStyle(wrap).overflowX === 'auto';
+    });
+    await page.setViewportSize(viewport);
+    check(fits, '390px 화면에서 표 안에서만 가로로 스크롤 가능');
+    const a = rows.find(r => r.grade === -3);
+    const b = rows.find(r => r.newClass !== a.newClass && r.grade === 0);
+    const from = a.newClass, to = b.newClass;
+    await gotoTab(s2.pB, 'input');
+    await cell(s2.pB, a.id, 'grade').selectOption('3');
+    a.grade = 3;
+    await scores(rows, '다른 담임이 등급을 고치면 해당 반 점수 갱신');
+    const move = async (r, n) => {
+      await cell(page, r.id, 'newClass').selectOption(String(n));
+      r.newClass = n;
+      await page.waitForSelector('[data-save-state="synced"]', { timeout: T });
+    };
+    await move(a, to);
+    await scores(rows, '이동 직후 두 반 점수 갱신');
+    await move(a, from);
+    await move(b, from);
+    await move(a, to);
+    await scores(rows, '새 반 칸 맞교환 직후 두 반 점수 갱신');
+    await changeCount(5);
+    check((await page.locator('[data-testid="plan-summary"]').innerText()).includes('학급 수 범위를 벗어난 학생') &&
+      !await page.locator('[data-testid="plan-ok"]').count(), '범위 밖 새 반을 따로 안내');
+    // 기초 반은 처음부터 5개이므로 5개로 돌아오면 기존 보정으로 처리한다.
+    check(await page.locator('[data-testid="auto-run"]').innerText() === '자동 보정' && (await summaryOf(page)).hard > 0, '범위 밖 새 반은 필수 문제, 기초 5개 반 보정으로 복귀');
+    await apply(5);
+  });
+
+  await runner.scenario('새 ⑪ — 균형 선택은 보정에서 숨고, 바꾸면 다시 계산하고 새로 열면 초기화', async () => {
+    const page = s2.pA;
+    const box = page.getByTestId('balance-emphasis');
+    const summary = box.locator('summary');
+    const run = page.getByTestId('auto-run');
+    const preview = page.getByTestId('auto-preview');
+    check(await page.getByTestId('repair-criteria').isVisible() && !await box.count(), '같은 학급 수 보정에는 보정 기준만 보임');
+    await page.getByRole('button', { name: '전체 자동 편성' }).click();
+    await summary.waitFor();
+    check((await summary.innerText()).includes('모두 보통') && !await box.evaluate(el => el.open), '기본값은 모두 보통, 상자는 접힘');
+    await summary.click();
+    check(!await box.locator('#emphasis-academic').count(), '성적이 없으면 성적 선택 숨김');
+    await run.click();
+    await preview.waitFor();
+    await box.getByRole('group', { name: '지도 부담' }).getByText('보통').press('ArrowRight');
+    check(!await preview.count() && (await summary.innerText()).includes('지도 부담 강하게'), '키보드로 바꾸면 요약 갱신과 미리 보기 초기화');
+    await run.click();
+    await preview.waitFor();
+    check(await preview.locator('table.plan-ranges td').count() === 8, '다시 계산하면 반별 차이 여덟 칸');
+    await page.reload();
+    await summary.waitFor();
+    check((await summary.innerText()).includes('모두 보통') && !await preview.count(), '새로 열면 선택이 초기화됨');
   });
 
   await runner.scenario('새 ⑥ — 전체 자동 편성(등급을 다 채운 뒤) → 반별 인원이 정원 안', async () => {
@@ -670,7 +805,7 @@ async function main() {
   await server.close();
 
   const COND = ['조건 1', '조건 2', '조건 3', '조건 4', '조건 5', '조건 6', '조건 7', '덤', '화면', '부가',
-    '새 준비', '새 ①', '새 ②', '새 ③', '새 ④', '새 ⑤', '새 ⑥', '새 ⑦', '새 ⑧', '새 ⑨'];
+    '새 준비', '새 ①', '새 ②', '새 ③', '새 ④', '새 ⑤', '새 ⑥', '새 ⑦', '새 ⑧', '새 ⑨', '새 ⑩', '새 ⑪'];
   console.log('\n──── 합격 조건별 결과 (자동 시험, 한 PC 안의 분리된 브라우저 문맥 2개) ────');
   for (const c of COND) {
     const r = runner.results.find((x) => x.name.startsWith(c));

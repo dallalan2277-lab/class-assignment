@@ -165,8 +165,15 @@
 .plan-settings { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3) var(--sp-5); }
 .plan-settings .field { gap: var(--sp-1); }
 .plan-note { margin: 0; color: var(--warn-fg); font-weight: 600; }
-.plan-criteria > summary { gap: var(--sp-2); flex-wrap: wrap; }
-.plan-criteria > summary .small { font-weight: 400; }
+details.plan-criteria { gap: 0; }
+details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
+.plan-criteria > .plan-settings + p { margin-top: var(--sp-3); }
+.plan-criteria > summary { gap: var(--sp-2); }
+.plan-criteria > summary strong { white-space: nowrap; }
+.plan-settings .field:has(.seg--fill) { max-width: 100%; }
+.plan-ranges-wrap { width: fit-content; max-width: 100%; margin-top: var(--sp-1); }
+.table.plan-ranges { width: max-content; }
+.plan-criteria > summary .small { font-weight: 400; text-wrap: balance; }
 .plan-run { gap: var(--sp-2) var(--sp-3); }
 .plan-running { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 600; color: var(--info-fg); }
 .plan-running::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
@@ -175,6 +182,7 @@
 .plan-blockers li { gap: var(--sp-1) var(--sp-3); flex-wrap: wrap; }
 .plan-blockers li > span { flex: 1 1 24rem; min-width: 0; }
 .plan-preview { padding: var(--sp-4); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: var(--radius); }
+.plan-preview-head + p span { white-space: nowrap; }
 .plan-preview-head { font-size: var(--fs-md); }
 .plan-changes { max-height: 16rem; max-width: 40rem; }
 .plan-export { border-top: 1px solid var(--line); padding-top: var(--sp-3); gap: var(--sp-2); }
@@ -195,7 +203,9 @@
 .plan-problem:hover { background: var(--accent-soft); }
 .plan-problem:focus-visible { outline: 2px solid var(--accent-vivid); outline-offset: -2px; }
 
-.plan-stats th, .plan-stats td { padding: var(--sp-1) var(--sp-2); }
+.plan-stats .score-neg { color: var(--err-fg); }
+.plan-stats .score-pos { color: var(--ok-fg); }
+.plan-stats th, .plan-stats td, .plan-ranges th, .plan-ranges td { white-space: nowrap; padding: var(--sp-1) var(--sp-2); }
 .plan-stats thead .grade { font-size: 0.75rem; padding-inline: 5px; }
 .plan-stats .mini-bar { min-width: 8rem; }
 
@@ -222,5 +232,14 @@
   .rel-panel { left: 0; max-width: calc(100vw - 56px); }
   .plan-settings .seg-btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); }
 }
+@media (max-width: 560px) {
+  .plan-settings .field:has(.seg--fill), .plan-settings .seg--fill { width: 100%; }
+  .plan-settings .seg--fill { flex-wrap: nowrap; }
+  .plan-settings .seg--fill .seg-btn { min-width: 0; flex: 1 1 0; padding-inline: 0; letter-spacing: -0.02em; }
+}
 /* 표 화면의 되돌리기 알림: 좁은 화면에서도 단추 글자가 줄바꿈되지 않게 */
 body:has(.sheet-tabs) .undo-toast .btn:not(.btn--ghost) { white-space: nowrap; flex: none; }
+
+@media (max-width: 389px) {
+  .plan-settings .seg--fill { flex-direction: column; }
+}

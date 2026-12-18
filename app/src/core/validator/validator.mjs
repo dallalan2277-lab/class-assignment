@@ -245,9 +245,11 @@ export function balanceScore(instance, assignment) {
     const cid = where.get(s.studentId);
     const ci = cid === undefined ? null : idx.get(cid);
     const g = s.schoolLifeGrade;
+    bump('female', ci, s.gender === 'F' ? 1 : 0);
     bump('male', ci, s.gender === 'M' ? 1 : 0);
     bump('pos', ci, g > 0 ? 1 : 0);
     bump('neg', ci, g < 0 ? 1 : 0);
+    bump('net', ci, g);
     bump('P', ci, Math.max(g, 0));
     bump('N', ci, Math.max(-g, 0));
     if (g !== 0) bump(`g${g > 0 ? '+' : ''}${g}`, ci, 1);

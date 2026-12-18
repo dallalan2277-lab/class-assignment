@@ -5,12 +5,12 @@
 // - 필수 조건(정원·성비 범위·필수 분리·필수 동반(단위 축약)·고정)은 "항상" 지킨다: 위반하는 이동은 아예 시도하지 않는다.
 // - 목적함수는 HiGHS와 같은 정의(model.mjs evaluate). P-N 순합은 쓰지 않는다.
 // - 한계: 해가 없음을 증명할 수 없다. 사전 점검이 못 잡은 불가능은 UNKNOWN(시간 내 미발견)으로만 보고한다. OPTIMAL도 주장하지 않는다.
-import { buildModel, evaluate, hardOk, toStudentAssignment, rng as makeRng } from './model.mjs';
+import { buildModel, evaluate, hardOk, interchangeableClasses, toStudentAssignment, rng as makeRng } from './model.mjs';
 import { preflight } from './preflight.mjs';
 
 const DIV_W = 100; // 다양성 조건(이전 후보와 충분히 다름) 위반 1명당 벌점 — 최종 후보는 위반 0이어야만 채택
 
-class State {
+export class State {
   constructor(model, unitClass, prevCands = [], diversityD = 3) {
     this.m = model;
     const { k, units, F } = model;
@@ -232,14 +232,16 @@ function anneal(model, start, r, deadline, { prevCands = [], diversityD = 3, sho
     for (const u of free) if (st.a[u] !== snapshot[u]) st.apply(u, snapshot[u]); // 원상 복귀(필수 조건은 매 단계 보존됨)
     T0 = n ? (s / n) * 0.5 : 1;
   }
+  // 공동 표의 전체 자동·학급 수 변경은 같은 seed에서 같은 순서로 식힌다. 시간 제한은 안전장치로만 쓴다.
+  const steps = model.instance.resize || model.instance.source?.kind === 'collab-sheet' ? 300000 : 0;
   const t0 = performance.now(), span = Math.max(1, deadline - t0);
   let iters = 0, lastImprove = 0, T = T0;
   while (true) {
     if ((iters & 255) === 0) {
       const now = performance.now();
-      if (now >= deadline) break;
+      if (now >= deadline || (steps && iters >= steps)) break;
       if (shouldCancel && (iters & 65535) === 0 && shouldCancel()) break;
-      const frac = (now - t0) / span;
+      const frac = steps ? iters / steps : (now - t0) / span;
       T = T0 * Math.pow(1e-3, frac);
       if (iters - lastImprove > 60000) {
         // 정체: 최선해로 돌아가 무작위 교환 몇 번(필수 조건 보존) 후 재가열
@@ -252,6 +254,54 @@ function anneal(model, start, r, deadline, { prevCands = [], diversityD = 3, sho
     if (tryMove(T) && st.total < bestTotal - 1e-9) { bestTotal = st.total; best = Int32Array.from(st.a); bestDiv = st.div; lastImprove = iters; }
   }
   return { a: best, obj: bestTotal - DIV_W * bestDiv, div: bestDiv, iters };
+}
+
+// 재편성 전용. 균형 점수에는 이동 벌점을 섞지 않고 동점일 때만 기초 반을 더 많이 지킨다.
+function refineResize(model, candidate, deadline) {
+  const { units, cidx, instance: { resize: { current, baseAssignment } } } = model;
+  const home = units.map(u => u.members.map(id => cidx.get(baseAssignment[id])));
+  const kept = (u, c) => home[u].reduce((sum, h) => sum + Number(h === c), 0);
+  const retained = a => units.reduce((sum, u) => sum + kept(u.index, a[u.index]), 0);
+  // 고정 학생이 없고 정원이 같은 반들은 반 번호만 맞바꿔도 모든 균형 지표가 보존된다.
+  const groups = interchangeableClasses(model);
+  const st = new State(model, candidate);
+  const free = units.filter(u => u.fixedClass < 0).map(u => u.index);
+  // 같은 크기 묶음끼리 맞교환하면 인원은 그대로다. 필수 분리는 교환 전에 확인한다.
+  let changed = true;
+  while (changed && performance.now() < deadline) {
+    changed = false;
+    for (const group of groups) {
+      for (const a of group) for (const b of group) {
+        if (a >= b) continue;
+        const swapped = st.a.map(c => c === a ? b : c === b ? a : c);
+        if (retained(swapped) <= retained(st.a)) continue;
+        for (const u of free) st.apply(u, swapped[u]);
+        changed = true;
+      }
+    }
+    for (const u of free) {
+      if (performance.now() >= deadline) break;
+      for (const v of free) {
+        if (u >= v || units[u].size !== units[v].size) continue;
+        const a = st.a[u], b = st.a[v];
+        if (a === b || !st.canMove(u, b, v) || !st.canMove(v, a, u)) continue;
+        const before = st.obj;
+        st.apply(u, b); st.apply(v, a);
+        if (st.obj < before - 1e-9 || (Math.abs(st.obj - before) <= 1e-9 && kept(u, b) + kept(v, a) > kept(u, a) + kept(v, b))) {
+          changed = true;
+        } else {
+          st.apply(u, a); st.apply(v, b);
+        }
+      }
+    }
+  }
+  // 이미 반영한 결과도 후보로 둔다. 동반 묶음 안의 모든 학생이 같은 반인지 먼저 확인한다.
+  const now = Int32Array.from(units, u => cidx.get(current[u.members[0]]) ?? -1);
+  if (units.every(u => u.members.every(id => cidx.get(current[id]) === now[u.index])) && hardOk(model, now)) {
+    const diff = evaluate(model, now) - evaluate(model, st.a);
+    if (diff < -1e-9 || (Math.abs(diff) <= 1e-9 && retained(now) >= retained(st.a))) return now;
+  }
+  return st.a;
 }
 
 // 공개 API
@@ -273,6 +323,7 @@ export async function solveLns(instance, {
   if (a0 && onFirstFeasible) onFirstFeasible({ assignment: toStudentAssignment(model, a0), objective: evaluate(model, a0), elapsedMs: firstFeasibleMs });
   if (!a0) return { engine: 'lns', status: 'UNKNOWN', diagnosis: { source: 'lns', code: 'NO_FEASIBLE_FOUND_IN_TIME', message: '시간 제한 내 필수 조건을 모두 만족하는 배정을 찾지 못함(불가능 증명은 아님)' }, candidates: [], timings: { preflightMs: pf.ms, firstFeasibleMs: null, totalMs: performance.now() - tAll } };
   const res1 = anneal(model, a0, r, deadline1, { shouldCancel });
+  if (instance.resize) res1.a = refineResize(model, res1.a, deadline1);
   const cands = [{ unitClass: res1.a, objective: evaluate(model, res1.a), iters: res1.iters, elapsedMs: performance.now() - tAll }];
   if (onCandidate) onCandidate({ index: 0, assignment: toStudentAssignment(model, res1.a), objective: cands[0].objective, elapsedMs: cands[0].elapsedMs });
   const extraRuns = [];

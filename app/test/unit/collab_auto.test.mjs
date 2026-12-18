@@ -1,17 +1,20 @@
 // collab_auto.test.mjs — 표 자료로 자동 편성(autoAssign.mjs) 단위 시험. 합성(가상) 학생만 쓴다.
 // Node 에는 Web Worker 가 없으므로, 옛 Worker 처리기(createEngineHandler)를 그대로 쓰는 가짜 Worker 를 주입한다
-// (메시지 규약 READY → RUN_* → PROGRESS/RESULT 는 실제와 같음). HiGHS 지연 로딩은 끈다.
+// (메시지 규약 READY → RUN_* → PROGRESS/RESULT 는 실제와 같음). 최소 이동 증명 시험에서 HiGHS를 켠다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runAuto } from '../../src/collab/autoAssign.mjs';
 import { analyzeSheet } from '../../src/collab/analysis.mjs';
+import { verifyPlan } from '../../src/collab/verifyPlan.mjs';
+import { buildInstance } from '../../src/collab/toInstance.mjs';
 import { demoSheet } from '../../src/collab/cells.mjs';
 import { createEngineHandler } from '../../src/worker/engine.worker.mjs';
+import { solveMoves } from '../../src/core/engine/repair/highs.mjs';
 
-function fakeWorker({ reply = null, log = null } = {}) {
+function fakeWorker({ reply = null, log = null, loadHighs = false } = {}) {
   const w = { terminated: false, terminate() { this.terminated = true; } };
   const post = (data) => { if (!w.terminated) w.onmessage?.({ data }); };
-  const handle = createEngineHandler(post, { loadHighs: false });
+  const handle = createEngineHandler(post, { loadHighs });
   w.postMessage = (msg) => { log?.push(msg); if (reply) queueMicrotask(() => post({ requestId: msg.requestId, ...reply(msg) })); else handle(msg); };
   queueMicrotask(() => post({ type: 'READY' }));
   return w;
@@ -195,3 +198,348 @@ test('Worker 오류·만들기 실패·취소는 쉬운 문장으로 끝나고 W
   assert.equal(log[0].type, 'RUN_REPAIR');
   assert.deepEqual(Object.keys(log[0].baseAssignment).length, 12);
 });
+
+test('5→7에서 새 반이 1~5에만 있으면 빈 학급은 필수 문제다', () => {
+  const { students } = demo();
+  const a = analyzeSheet({ students, settings: { mode: 'repair', classCount: 7 } });
+  assert.deepEqual(a.plan.problems.hard.filter(p => p.code === 'EMPTY_CLASS').flatMap(p => p.classNos), [6, 7]);
+});
+
+test('5→7은 기초 반을 그대로 두지 않고 정원을 다시 계산한다', async () => {
+  const { students } = demo();
+  const sheet = { students: students.map(s => ({ ...s, grade: 0 })), settings: { mode: 'repair', classCount: 7 } };
+  const r = await runAuto(sheet, { workerFactory: factory() });
+  assert.equal(r.ok, true, r.message);
+  assert.notEqual(r.status, 'NO_CHANGE_NEEDED');
+  assert.equal(r.summary.minimumMoves, 38);
+  assert.equal(r.summary.hardAfter, 0);
+});
+
+for (const [base, target] of [[5, 7], [7, 5]]) {
+  test(`가상 136명 ${base}→${target} 재편성 — 각 1회, 정원·필수 관계·기초 대비·반복 실행`, async () => {
+    const sheet = { ...demo(), settings: { mode: 'repair', classCount: target } };
+    if (base === 7) sheet.students.forEach((s, i) => { s.newClass = s.baseClass = i % 7 + 1; });
+    const run = () => runAuto(sheet, { workerFactory: factory(), seed: 1 });
+    const result = await run();
+    assert.ok(result.ok, result.message);
+    assert.equal(result.status, 'FEASIBLE');
+    assert.deepEqual(Object.keys(result.assignment).sort(), sheet.students.map(s => s.id).sort());
+    const where = id => result.assignment[id];
+    for (const r of sheet.relations) {
+      const assigned = r.members.map(where);
+      if (r.type === 'must_together') assert.equal(new Set(assigned).size, 1);
+      if (r.type === 'must_separate') assert.equal(new Set(assigned).size, r.members.length);
+      if (r.type === 'fixed') assert.equal(assigned[0], r.classNo);
+    }
+    assert.equal(result.summary.minimumMoves, 38);
+    assert.equal(result.summary.baseMovedCount, sheet.students.filter(s => s.baseClass !== where(s.id)).length);
+    assert.ok(result.summary.baseMovedCount >= 38);
+    assert.equal(result.summary.hardAfter, 0);
+    assert.deepEqual((await run()).assignment, result.assignment);
+    for (const s of sheet.students) {
+      s.newClass = where(s.id);
+      assert.ok(s.newClass >= 1 && s.newClass <= target);
+    }
+    const { plan } = analyzeSheet(sheet);
+    assert.equal(plan.compare.moved, result.summary.baseMovedCount);
+    assert.equal(plan.classes.length, target);
+    assert.ok(plan.classes.every(c => c.size >= Math.floor(136/target) && c.size <= Math.ceil(136/target)));
+    assert.deepEqual(plan.problems.hard, []);
+    assert.deepEqual((await run()).changes, []);
+  });
+}
+
+function checkWidths(students, classes) {
+  const n = students.length, k = classes.length;
+  const avg = list => list.reduce((a, b) => a + b, 0) / list.length;
+  const mean = avg(students.map(s => s.score));
+  const sd = Math.sqrt(avg(students.map(s => (s.score - mean) ** 2)));
+  for (const row of classes) {
+    const group = students.filter(s => s.newClass === row.classNo);
+    assert.ok(group.length >= Math.floor(n/k) && group.length <= Math.ceil(n/k));
+    for (const [get, width] of [
+      [s => +(s.gender === '남'), 1], [s => +(s.gender === '여'), 1],
+      [s => Math.min(0, s.grade), 3], [s => Math.max(0, s.grade), 3], [s => s.grade, 3],
+      [s => +(s.grade === -3), 1], [s => +(s.grade === 3), 1],
+    ]) {
+      const sum = list => list.reduce((a, s) => a + get(s), 0);
+      assert.ok(sum(group) >= Math.floor(sum(students)/k) - width && sum(group) <= Math.ceil(sum(students)/k) + width);
+    }
+    assert.ok(Math.abs(avg(group.map(s => s.score)) - mean) <= sd * 0.1 + 1e-9);
+  }
+}
+
+for (const [base, target] of [[5, 7], [7, 5]]) {
+  test(`가상 136명 ${base}→${target} 세 단계의 이동 순서·증명·허용 폭·재실행`, async () => {
+    const sheet = { ...demo(), settings: { ...REPAIR3, scoreKind: 'rank', classCount: target } };
+    sheet.students.forEach((s, i) => {
+      if (base === 7) s.newClass = s.baseClass = i % 7 + 1;
+      s.score = (i * 53) % 136 + 1;
+    });
+    const moves = [];
+    for (const resizeLevel of ['minimum', 'compromise', 'balance']) {
+      const opts = { workerFactory: factory({ loadHighs: true }), resizeLevel };
+      const result = await runAuto(sheet, opts);
+      assert.ok(result.ok, result.message);
+      const students = sheet.students.map(s => ({ ...s, newClass: result.assignment[s.id] }));
+      const after = { ...sheet, students };
+      const { plan } = analyzeSheet(after);
+      assert.deepEqual(plan.problems.hard, []);
+      assert.equal(plan.assigned, 136);
+      assert.ok(plan.classes.every(c => c.size >= Math.floor(136/target) && c.size <= Math.ceil(136/target)));
+      assert.equal(result.summary.baseMovedCount, students.filter(s => s.newClass !== s.baseClass).length);
+      assert.equal(result.summary.minimumMoves, 38);
+      moves.push(result.summary.baseMovedCount);
+      if (resizeLevel !== 'balance') assert.equal(result.summary.minimalityProven, true);
+      else assert.match(result.message, /더 적게 옮기는 방법이 있을 수 있습니다/);
+      // 정원만 따진 최소(38명)보다 많이 옮길 때는 그 까닭과 차이를 함께 알린다.
+      if (resizeLevel === 'minimum') {
+        const extra = result.summary.baseMovedCount - 38;
+        if (extra > 0) assert.match(result.message, new RegExp(`꼭 지킬 관계와 고정된 반 때문에 정원만 따질 때보다 ${extra}명 더 옮깁니다`));
+        else assert.doesNotMatch(result.message, /더 옮깁니다/);
+      }
+      if (resizeLevel === 'compromise') {
+        checkWidths(students, plan.classes);
+        assert.equal(verifyPlan(after, { resizeLevel }).valid, true);
+        assert.deepEqual((await runAuto(sheet, { workerFactory: opts.workerFactory })).assignment, result.assignment);
+      }
+      assert.deepEqual((await runAuto(after, opts)).changes, []);
+    }
+    // 7→5에서는 사라지는 반 38명에 더해 1→2 고정 1명과 2·5반 필수 동반 1명이 더 옮겨야 한다.
+    assert.equal(moves[0], base === 5 ? 38 : 40);
+    assert.ok(moves[0] <= moves[1] && moves[1] <= moves[2], moves.join(','));
+  });
+}
+
+test('절충 폭이 막으면 해당 지표를 밝히고, 필수만 불가능하면 따로 알린다', async () => {
+  const students = small(12, 2);
+  const relations = [0, 2, 4, 6].map(i => ({ id: 'r' + i, type: 'fixed', classNo: 1, members: ['s' + i] }));
+  const sheet = { students, relations, settings: REPAIR3 };
+  const workerFactory = factory({ loadHighs: true });
+  const blocked = await runAuto(sheet, { workerFactory });
+  assert.equal(blocked.status, 'BLOCKED_BY_CRITERIA');
+  assert.match(blocked.diagnosis.lines.join(' '), /[남여]학생 수/);
+  assert.match(blocked.message, /가장 적게 옮기기.*균형 먼저/);
+  assert.equal(blocked.assignment, undefined);
+  assert.ok((await runAuto(sheet, { workerFactory, resizeLevel: 'minimum' })).ok);
+  students.forEach((s, i) => { s.score = i === 0 ? 100 : 0; });
+  const academic = await runAuto({ ...sheet, relations: [] }, { workerFactory });
+  assert.equal(academic.status, 'BLOCKED_BY_CRITERIA');
+  assert.match(academic.diagnosis.lines.join(' '), /평균 성적/);
+  relations.push({ id: 'extra', type: 'fixed', classNo: 1, members: ['s3'] });
+  for (const resizeLevel of ['minimum', 'compromise', 'balance']) {
+    const impossible = await runAuto(sheet, { workerFactory, resizeLevel });
+    assert.equal(impossible.status, 'INFEASIBLE');
+    assert.match(impossible.diagnosis.lines.join(' '), /고정/);
+  }
+});
+
+test('절충 계산이 시간에 걸리면 오류가 아니라 못 좁힘·못 찾음으로 알리고 다음에 해 볼 일을 말한다', async () => {
+  const sheet = { students: small(12, 2), relations: [], settings: REPAIR3 };
+  const reply = result => factory({ reply: () => ({ type: 'RESULT', result }) });
+  const partial = await runAuto(sheet, { workerFactory: reply({ status: 'BLOCKED_BY_CRITERIA', diagnosis: { fields: ['M', 'mean'], narrowed: false } }), emphasis: { academic: 'strong' } });
+  assert.equal(partial.status, 'BLOCKED_BY_CRITERIA');
+  assert.match(partial.diagnosis.lines.join(' '), /남학생 수·평균 성적\(석차\) 가운데 있습니다\. 시간 안에 더 좁히지 못했습니다/);
+  assert.match(partial.message, /보통/);
+  const strong = await runAuto(sheet, { workerFactory: reply({ status: 'UNKNOWN', diagnosis: null }), emphasis: { academic: 'strong' } });
+  assert.equal(strong.status, 'UNKNOWN');
+  assert.match(strong.message, /불가능이 확인된 것은 아닙니다/);
+  assert.match(strong.diagnosis.lines.join(' '), /‘강하게’로 둔 항목을 ‘보통’으로 낮추거나 다른 단계/);
+  const plain = await runAuto(sheet, { workerFactory: reply({ status: 'UNKNOWN', diagnosis: null }) });
+  assert.match(plain.diagnosis.lines.join(' '), /가장 적게 옮기기.*균형 먼저/);
+  const minimum = await runAuto(sheet, { workerFactory: reply({ status: 'UNKNOWN', diagnosis: null }), resizeLevel: 'minimum' });
+  assert.deepEqual(minimum.diagnosis.lines, []);
+});
+
+test('계산 모듈이 해 없이 시간 제한에 걸려도 예외를 내지 않는다', () => {
+  const m = { students: [], classes: [{}], k: 1, units: [{ index: 0, cost: [0], fixedClass: -1, values: {} }], sepGroups: [], pairEdges: [] };
+  const solver = { getColByName: () => 0, options: { set() {} }, run() {}, getModelStatus: () => 'timeLimit', dispose() {},
+    getSolution() { throw new Error('getSolution failed with HiGHS status -1'); } };
+  const highs = { createModel: () => solver, constants: { modelStatus: { infeasible: 'infeasible', optimal: 'optimal' } } };
+  assert.deepEqual(solveMoves(highs, m, [{}], performance.now() + 1000, 1, () => true), {});
+});
+
+test('필수 조건만 맞춘 가짜 결과도 절충 지표가 어긋나면 독립 검사에서 거부한다', async () => {
+  const students = small(12, 2).map((s, i) => ({ ...s, grade: i < 4 ? -3 : i < 8 ? 3 : 0, score: i < 4 ? 0 : 90 }));
+  const assignment = Object.fromEntries(students.map((s, i) => [s.id, 'N' + (1 + Math.floor(i/4))]));
+  const reply = () => ({ type: 'RESULT', result: { status: 'FEASIBLE', candidates: [{ assignment }] } });
+  const sheet = { students, settings: REPAIR3 };
+  const result = await runAuto(sheet, { workerFactory: factory({ reply }) });
+  assert.equal(result.status, 'VERIFY_FAILED');
+  for (const label of ['음의 합계', '양의 합계', '총합 점수', '-3 등급 인원', '+3 등급 인원', '평균 성적']) {
+    assert.ok(result.diagnosis.lines.some(line => line.includes(label)), label);
+  }
+  assert.ok((await runAuto(sheet, { workerFactory: factory({ reply }), resizeLevel: 'minimum' })).ok);
+});
+
+test('같은 학급 수의 필수 분리 보정은 기존처럼 맞교환 2명으로 끝낸다', async () => {
+  const sheet = { students: small(), settings: REPAIR3, relations: [{ id: 'r', type: 'must_separate', members: ['s1', 's7'] }] };
+  const log = [];
+  const r = await runAuto(sheet, { workerFactory: factory({ log }) });
+  assert.equal(log[0].type, 'RUN_REPAIR');
+  assert.equal(r.summary.baseMovedCount, 2);
+  assert.equal(r.summary.hardAfter, 0);
+});
+
+test('반 번호에 빈 곳이 있어도 재편성하고 작은 반도 최소 1명이다', () => {
+  const students = small(6);
+  const sheet = { students, settings: REPAIR3 };
+  assert.ok(buildInstance(sheet).instance.classes.every(c => c.minSize === 1));
+  for (const s of students) if (s.baseClass === 2) s.baseClass = 4;
+  const built = buildInstance(sheet);
+  assert.equal(built.resize.minimumMoves, 2);
+  assert.ok(built.instance.classes.every(c => c.minSize === 2 && c.maxSize === 2));
+  students[0].baseClass = null;
+  assert.equal(buildInstance(sheet).code, 'BASE_INCOMPLETE');
+});
+
+test('독립 검사 — 빈 반·누락·중복·범위 밖·정원 초과와 미달·명단 밖·필수 관계', () => {
+  const sheet = { students: small(), settings: { ...REPAIR3, mode: 'full' } };
+  const check = (code, students, relations, opts) => {
+    const result = verifyPlan({ ...sheet, students, relations }, opts);
+    assert.equal(result.valid, false);
+    const issue = result.hard.find(p => p.code === code);
+    assert.ok(issue?.text.length > 0, code);
+    return issue;
+  };
+  const rows = sheet.students;
+  const changed = newClass => rows.map((s, i) => i ? s : { ...s, newClass });
+  check('EMPTY_CLASS', rows.map(s => s.newClass === 2 ? { ...s, newClass: 1 } : s));
+  check('MISSING_ASSIGNMENT', changed(null));
+  check('DUPLICATE_STUDENT', [...rows, rows[0]]);
+  check('DUPLICATE_ASSIGNMENT', [...rows, rows[0]]);
+  check('UNKNOWN_CLASS', changed(4));
+  check('UNKNOWN_STUDENT', rows, [], { engineAssignment: { alien: 'N1' } });
+  const issues = verifyPlan({ ...sheet, students: changed(2) }).hard;
+  assert.deepEqual(issues.map(p => p.direction), ['under', 'over']);
+  for (const [type, code, members] of [['must_together', 'MUST_TOGETHER_VIOLATION', ['s0','s1']],
+    ['must_separate', 'MUST_SEPARATE_VIOLATION', ['s0','s3']], ['fixed', 'FIXED_VIOLATION', ['s0']]]) {
+    check(code, rows, [{ id: 'r', type, members, classNo: 2 }]);
+  }
+});
+
+test('가짜 Worker가 빈 반을 허용한 편성안을 돌려줘도 원자료로 다시 검사한다', async () => {
+  const sheet = { ...demo(), settings: { ...REPAIR3, classCount: 7 }, relations: [] };
+  const reply = msg => {
+    for (const c of msg.instance.classes) { c.minSize = 0; c.maxSize = 136; }
+    const assignment = Object.fromEntries(sheet.students.map(s => [s.id, 'N' + s.baseClass]));
+    return { type: 'RESULT', result: { status: 'FEASIBLE', candidates: [{ assignment }] } };
+  };
+  const r = await runAuto(sheet, { workerFactory: factory({ reply }) });
+  assert.equal(r.status, 'VERIFY_FAILED');
+  assert.ok(r.diagnosis.lines.some(line => line.includes('새 7반')));
+});
+
+const group = (type, n) => ({ id: 'r', type, members: Array.from({ length: n }, (_, i) => 's' + i) });
+for (const [name, count, relations, reason] of [
+  ['학생 수 부족', 2, [], /모두 채울/],
+  ['필수 동반 초과', 12, [group('must_together', 5)], /필수 동반/],
+  ['필수 분리 초과', 12, [group('must_separate', 4)], /다른 반/],
+  ['고정 범위 밖', 12, [{ ...group('fixed', 1), classNo: 4 }], /고정/],
+  ['고정 인원 초과', 12, Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, type: 'fixed', classNo: 1, members: ['s' + i] })), /고정된 학생/],
+]) {
+  test(`불가능한 재편성 — ${name}은 원인 문장을 돌려준다`, async () => {
+    const r = await runAuto({ students: small(count, 2), settings: REPAIR3, relations }, { workerFactory: factory() });
+    assert.equal(r.status, 'INFEASIBLE');
+    assert.match(r.diagnosis.lines.join(' '), reason);
+  });
+}
+
+// 07. 선택은 방 설정에 넣지 않고 계산할 때만 넘긴다.
+const normal = { academic: 'normal', burden: 'normal', mixing: 'normal' };
+test('균형 선택 · 해당 항목만 조정하고 공유 가중치와 필수 조건은 그대로 둔다', () => {
+  const sheet = { ...demo(), settings: { mode: 'full', classCount: 5 } };
+  const original = buildInstance(sheet).instance;
+  const emphasis = { academic: 'strong', burden: 'weak', mixing: 'strong' };
+  const adjusted = buildInstance(sheet, { emphasis }).instance;
+  const weights = { ...original.balance.weights };
+  for (const key of ['acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing']) weights[key] *= 3;
+  for (const key of ['neg', 'N', 'g-3', 'g-2', 'g-1']) weights[key] *= 0.25;
+  weights.from *= 4;
+  assert.deepEqual(adjusted, { ...original, balance: { ...original.balance, weights } });
+  assert.deepEqual(buildInstance(sheet).instance, original);
+});
+
+for (const mode of ['full', 'minimum', 'compromise', 'balance']) {
+  test(`균형 선택 · ${mode} — 모두 보통은 기본 배정과 같고 안 봄은 성적과 무관하다`, async () => {
+    const students = small(24, 2).map((s, i) => ({ ...s, score: i + 1, grade: i % 3 - 1 }));
+    const settings = mode === 'full' ? { ...REPAIR3, mode } : REPAIR3;
+    const opts = { workerFactory: factory({ loadHighs: true }), resizeLevel: mode };
+    const plain = await runAuto({ students, settings }, opts);
+    assert.ok(plain.ok, plain.message);
+    assert.deepEqual(await runAuto({ students, settings }, { ...opts, emphasis: normal }), plain);
+    const off = { ...opts, emphasis: { academic: 'off' } };
+    const first = await runAuto({ students, settings }, off);
+    const other = students.map((s, i) => ({ ...s, score: i === 0 ? 100 : null }));
+    const second = await runAuto({ students: other, settings }, off);
+    assert.ok(first.ok && second.ok);
+    assert.deepEqual(second.assignment, first.assignment);
+  });
+}
+
+test('균형 선택 · 같은 학급 수 보정은 선택을 무시하고 필수 분리 맞교환 2명 유지', async () => {
+  const sheet = { students: small(), settings: REPAIR3, relations: [{ id: 'r', type: 'must_separate', members: ['s1', 's7'] }] };
+  const workerFactory = factory();
+  const before = await runAuto(sheet, { workerFactory });
+  const emphasis = { academic: 'off', burden: 'strong', mixing: 'weak' };
+  assert.equal(before.summary.baseMovedCount, 2);
+  assert.deepEqual(await runAuto(sheet, { workerFactory, emphasis }), before);
+  assert.deepEqual(buildInstance(sheet, { emphasis }), buildInstance(sheet));
+});
+
+test('균형 선택 · 절충 지도 부담 강하게는 -3 인원을 정확히 맞춰야 한다. 별도 검사도 같은 위반을 잡는다', async () => {
+  const students = small(12, 2).map((s, i) => ({ ...s, grade: i < 3 ? -3 : 0 }));
+  const relations = [{ id: 'r', type: 'must_together', members: ['s0', 's1'] }];
+  const sheet = { students, relations, settings: REPAIR3 };
+  const workerFactory = factory({ loadHighs: true });
+  const plain = await runAuto(sheet, { workerFactory });
+  assert.ok(plain.ok, plain.message);
+  const emphasis = { burden: 'strong' };
+  const blocked = await runAuto(sheet, { workerFactory, emphasis });
+  assert.equal(blocked.status, 'BLOCKED_BY_CRITERIA');
+  assert.match(blocked.message, /보통/);
+  assert.match(blocked.diagnosis.lines.join(' '), /-3 등급 인원|음의 합계/);
+  const assignment = Object.fromEntries(students.map(s => [s.id, 'N' + plain.assignment[s.id]]));
+  const reply = () => ({ type: 'RESULT', result: { status: 'FEASIBLE', candidates: [{ assignment }] } });
+  const invalid = await runAuto(sheet, { workerFactory: factory({ reply }), emphasis });
+  assert.equal(invalid.status, 'VERIFY_FAILED');
+  assert.match(invalid.diagnosis.lines.join(' '), /-3 등급 인원/);
+});
+
+test('균형 선택 · 절충 성적 허용 폭을 독립 검사하고 이전 반 출신 0명도 차이에 포함', async () => {
+  const students = small(12, 2).map((s, i) => ({ ...s, score: [10, 90][i % 2] + (i < 4 ? 4 : -2) }));
+  const sheet = { students, settings: REPAIR3 };
+  const assignment = Object.fromEntries(students.map(s => [s.id, 'N' + s.prevClass]));
+  const workerFactory = factory({ reply: () => ({ type: 'RESULT', result: { candidates: [{ assignment }] } }) });
+  const plain = await runAuto(sheet, { workerFactory });
+  assert.equal(plain.summary.ranges.mixing, 4);
+  const invalid = await runAuto(sheet, { workerFactory, emphasis: { academic: 'strong' } });
+  assert.equal(invalid.status, 'VERIFY_FAILED');
+  assert.match(invalid.diagnosis.lines.join(' '), /평균 성적/);
+});
+
+for (const varied of [false, true]) for (const [gradeStep, scoreStep] of [[3, 53], [5, 29], [2, 17]]) {
+  test(`균형 선택 · 136명 5→7 균형 먼저 ${varied ? "불규칙" : "규칙"} (${gradeStep}, ${scoreStep}) — 강하게 ≤ 보통 ≤ 약하게`, async () => {
+    const sheet = { ...demo(), settings: { ...REPAIR3, classCount: 7, scoreKind: 'rank' } };
+    sheet.students.forEach((s, i) => {
+      s.grade = (i * gradeStep + (varied ? i * i + Math.floor(i / 5) : 0)) % 7 - 3;
+      s.score = i * scoreStep % (varied ? 137 : 136) + 1;
+    });
+    async function measure(emphasis) {
+      const r = await runAuto(sheet, { workerFactory: factory(), resizeLevel: 'balance', emphasis });
+      assert.ok(r.ok, r.message);
+      const counts = Array(7).fill(0);
+      for (const s of sheet.students) if (s.grade === -3) counts[r.assignment[s.id] - 1]++;
+      return { ...r.summary.ranges, low: Math.max(...counts) - Math.min(...counts), moved: r.summary.baseMovedCount };
+    }
+    const middle = await measure(normal);
+    for (const [item, keys] of Object.entries({ academic: ['scoreMean'], burden: ['negSum', 'low'], mixing: ['mixing'] })) {
+      const weak = await measure({ [item]: 'weak' });
+      const strong = await measure({ [item]: 'strong' });
+      for (const key of keys) {
+        const values = [strong[key], middle[key], weak[key]];
+        assert.ok(values.every(Number.isFinite) && strong[key] <= middle[key] && middle[key] <= weak[key], key + ' ' + values.join(', '));
+      }
+    }
+  });
+}

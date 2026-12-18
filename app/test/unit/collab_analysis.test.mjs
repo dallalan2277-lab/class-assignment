@@ -109,7 +109,7 @@ test('새 반이 일부만 채워진 표: 배정된 학생끼리만 관계를 �
   assert.equal(a.plan.assigned, 8);
   assert.deepEqual(a.plan.unassignedIds.sort(), ['s1', 's6', 's9']);
   assert.deepEqual(a.plan.outOfRangeIds, ['s11']);
-  assert.deepEqual(a.plan.problems.hard.map((p) => p.relationId), ['both']);
+  assert.deepEqual(a.plan.problems.hard.map((p) => p.relationId ?? p.code), ['UNKNOWN_CLASS', 'both']);
   assert.deepEqual(a.plan.problems.prefer, []);
   assert.deepEqual(a.plan.problems.burden, [], '다 채우기 전에는 지도 부담을 세지 않는다');
   assert.ok(!a.plan.problems.hard.some((p) => p.code === 'CAPACITY_VIOLATION' || p.code === 'MISSING_ASSIGNMENT'));
@@ -196,4 +196,13 @@ test('성능: 가상 300명 10반 + 관계 60건 분석 한 번이 50ms 안팎',
   assert.equal(a.total, 300);
   assert.equal(a.plan.classes.length, 10);
   assert.ok(median < 50, `중앙값 ${median}ms`);
+});
+
+test('반별 점수는 확인한 등급만 부호별로 더하고 이동·등급 수정에 따라 갱신된다', () => {
+  const students = small().map((s, i) => ({ ...s, newClass: Math.floor(i / 4) + 1, grade: [-3,-2,-1,null,0,1,2,3,-3,3,0,null][i] }));
+  const values = () => analyzeSheet({ students, settings: FULL3 }).plan.classes.map(c => [c.negSum,c.posSum,c.totalScore,c.unreviewed]);
+  assert.deepEqual(values(), [[-6,0,-6,1],[0,6,6,0],[-3,3,0,1]]);
+  students[0].newClass = 2;
+  students[3].grade = 2;
+  assert.deepEqual(values(), [[-3,2,-1,0],[-3,6,3,0],[-3,3,0,1]]);
 });

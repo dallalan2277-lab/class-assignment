@@ -120,11 +120,34 @@ export function convertRelations(relations, activeIds) {
   return out;
 }
 
+// 정원 규칙만 공유한다. 기초 인원 집계와 보정 적용 여부는 검증기가 독립적으로 판단한다.
+export function capacity(n, k, baseSize) {
+  if (baseSize != null) return { minSize: Math.max(1, baseSize - REPAIR_CAPACITY_SLACK), maxSize: baseSize + REPAIR_CAPACITY_SLACK };
+  return { minSize: Math.max(1, Math.floor(n / k)), maxSize: Math.ceil(n / k) };
+}
+
+// 표나 방 설정에 기록하지 않고 이번 계산에 쓸 복사본에만 적용한다.
+const EMPHASIS = {
+  academic: { weights: ['acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'], factors: { off: 0, weak: 0.2, normal: 1, strong: 3 } },
+  burden: { weights: ['neg', 'N', 'g-3', 'g-2', 'g-1'], factors: { weak: 0.25, normal: 1, strong: 2 } },
+  mixing: { weights: ['from'], factors: { weak: 0.25, normal: 1, strong: 4 } },
+};
+
+function balanceWeights(emphasis) {
+  const weights = { ...DEFAULT_BALANCE.weights, female: 3, net: 1 };
+  for (const [group, rule] of Object.entries(EMPHASIS)) {
+    const level = emphasis[group];
+    if (!Object.hasOwn(rule.factors, level)) continue;
+    for (const key of rule.weights) weights[key] *= rule.factors[level];
+  }
+  return weights;
+}
+
 /**
  * 엔진 입력을 만든다(검사 없이 — 분석과 buildInstance 가 함께 쓰는 내부 함수). 이름·성별이 빈 학생도 넣는다(성별은 '').
  * 안 본 등급(null)은 0으로 넣고 gradeReviewed:false 로 둔다 — 자동 편성 전에는 inputBlockers 가 UNREVIEWED_GRADES 로 막는다.
  */
-export function makeInstance(norm, relations, eff) {
+export function makeInstance(norm, relations, eff, emphasis = {}) {
   const k = eff.classCount;
   const active = norm.rows;
   const activeIds = new Set(active.map((s) => s.id));
@@ -147,21 +170,25 @@ export function makeInstance(norm, relations, eff) {
   }));
   const conv = convertRelations(relations, activeIds);
 
-  let classes;
-  let baseAssignment = null;
-  if (eff.mode === 'repair') {
-    const baseCount = new Map();
-    for (const s of active) if (classInRange(s.baseClass, k)) baseCount.set(s.baseClass, (baseCount.get(s.baseClass) ?? 0) + 1);
-    classes = Array.from({ length: k }, (_, i) => {
-      const n = baseCount.get(i + 1) ?? 0;
-      return { classId: classIdOf(i + 1), name: `${i + 1}반`, minSize: Math.max(0, n - REPAIR_CAPACITY_SLACK), maxSize: n + REPAIR_CAPACITY_SLACK };
-    });
-    baseAssignment = {};
-    for (const s of active) if (classInRange(s.baseClass, k)) baseAssignment[s.id] = classIdOf(s.baseClass);
-  } else {
-    const n = active.length;
-    const lo = k ? Math.floor(n / k) : 0, hi = k ? Math.ceil(n / k) : 0;
-    classes = Array.from({ length: k }, (_, i) => ({ classId: classIdOf(i + 1), name: `${i + 1}반`, minSize: lo, maxSize: hi }));
+  const baseCount = new Map();
+  for (const { baseClass } of active) baseCount.set(baseClass, (baseCount.get(baseClass) ?? 0) + 1);
+  const repair = eff.mode === 'repair';
+  const allBase = repair && active.length > 0 && active.every(s => isInt(s.baseClass) && s.baseClass > 0);
+  const mismatch = allBase && (baseCount.size !== k || [...baseCount.keys()].some(n => n > k));
+  const classes = Array.from({ length: k }, (_, i) => ({
+    classId: classIdOf(i + 1), name: `${i + 1}반`,
+    ...capacity(active.length, k, repair && !mismatch ? baseCount.get(i + 1) ?? 0 : null),
+  }));
+  const baseAssignment = repair ? Object.fromEntries(active.filter(s => isInt(s.baseClass) && s.baseClass > 0)
+    .map(s => [s.id, classIdOf(s.baseClass)])) : null;
+  let resize = null;
+  if (mismatch && k > 0) {
+    const { minSize, maxSize } = classes[0];
+    // 범위 밖과 상한 초과 학생을 먼저 옮긴다. 이들로 하한을 못 채우면 부족한 만큼 더 옮긴다.
+    const counts = classes.map((_, i) => baseCount.get(i + 1) ?? 0);
+    const excess = active.length - counts.reduce((sum, n) => sum + Math.min(n, maxSize), 0);
+    const shortage = counts.reduce((sum, n) => sum + Math.max(0, minSize - n), 0);
+    resize = { baseCount: baseCount.size, minSize, maxSize, minimumMoves: active.length < k ? null : Math.max(excess, shortage) };
   }
   const assignment = {};
   for (const s of active) if (classInRange(s.newClass, k)) assignment[s.id] = classIdOf(s.newClass);
@@ -175,10 +202,15 @@ export function makeInstance(norm, relations, eff) {
     students,
     relations: conv.relations.map(({ relationType, ...r }) => r),
     fixed: conv.fixed.map(({ relationId, ...f }) => f),
-    balance: { ...DEFAULT_BALANCE, weights: { ...DEFAULT_BALANCE.weights } },
+    balance: { ...DEFAULT_BALANCE, weights: resize || !repair ? balanceWeights(emphasis) : { ...DEFAULT_BALANCE.weights } },
     source: { kind: 'collab-sheet' },
   };
-  return { instance, assignment, baseAssignment, conv };
+  if (resize) instance.resize = { baseAssignment, current: assignment, emphasis };
+  if ((resize || !repair) && emphasis.academic === 'off') {
+    instance.academic = { enabled: false };
+    for (const student of students) student.scores = {};
+  }
+  return { instance, assignment, baseAssignment, conv, resize };
 }
 
 /**
@@ -202,12 +234,10 @@ export function inputBlockers(norm, relations, eff) {
     const overFixed = (relations ?? []).filter((r) => r?.type === 'fixed' && isInt(r.classNo) && r.classNo > k
       && Array.isArray(r.members) && r.members.some((m) => ids.has(m)));
     if (overFixed.length) {
-      out.push({ code: 'CLASS_COUNT', message: `새 반 고정에 새 학급 수(${k}개)보다 큰 반 번호가 있습니다. 고정을 고치거나 새 학급 수를 늘려 주세요.`, studentIds: [...new Set(overFixed.flatMap((r) => r.members.filter((m) => ids.has(m))))] });
+      out.push({ code: 'CLASS_COUNT', infeasible: true, message: `새 반 고정에 새 학급 수(${k}개)보다 큰 반 번호가 있습니다. 고정을 고치거나 새 학급 수를 늘려 주세요.`, studentIds: [...new Set(overFixed.flatMap((r) => r.members.filter((m) => ids.has(m))))] });
     }
     if (eff.mode === 'repair') {
-      const overBase = norm.rows.filter((s) => isInt(s.baseClass) && s.baseClass > k).map((s) => s.id);
-      if (overBase.length) out.push({ code: 'CLASS_COUNT', message: `기초 반 번호가 새 학급 수(${k}개)보다 큰 학생이 ${overBase.length}명 있습니다. 새 학급 수를 확인해 주세요.`, studentIds: overBase });
-      const noBase = norm.rows.filter((s) => !isInt(s.baseClass)).map((s) => s.id);
+      const noBase = norm.rows.filter((s) => !isInt(s.baseClass) || s.baseClass < 1).map((s) => s.id);
       if (noBase.length) out.push({ code: 'BASE_INCOMPLETE', message: `기초 반이 비어 있는 학생이 ${noBase.length}명 있습니다. 기초 배정안을 다시 가져오거나 전체 자동 방식을 골라 주세요.`, studentIds: noBase });
     }
   }
@@ -223,7 +253,7 @@ export function inputBlockers(norm, relations, eff) {
  * @returns {{ ok:true, instance, assignment, baseAssignment, criteria, settings, skipped:{ blankRows, danglingRelations, reducedRelations, invalidRelations } }
  *         | { ok:false, code, message, studentIds? }}
  */
-export function buildInstance({ students, relations, settings } = {}, { allowUnreviewed = false } = {}) {
+export function buildInstance({ students, relations, settings } = {}, { allowUnreviewed = false, emphasis } = {}) {
   const norm = normalizeSheet(students);
   const eff = settingsFor(norm, settings);
   const blockers = inputBlockers(norm, relations, eff).filter((b) => !(allowUnreviewed && b.code === 'UNREVIEWED_GRADES'));
@@ -231,10 +261,10 @@ export function buildInstance({ students, relations, settings } = {}, { allowUnr
     const b = blockers[0];
     return { ok: false, code: b.code, message: b.message, ...(b.studentIds.length ? { studentIds: b.studentIds } : {}) };
   }
-  const { instance, assignment, baseAssignment, conv } = makeInstance(norm, relations, eff);
-  const criteria = eff.mode === 'repair' ? resolveCriteria(instance, eff.repair) : null;
+  const { instance, assignment, baseAssignment, conv, resize } = makeInstance(norm, relations, eff, emphasis);
+  const criteria = eff.mode === 'repair' && !resize ? resolveCriteria(instance, eff.repair) : null;
   return {
-    ok: true, instance, assignment, baseAssignment, criteria, settings: eff,
+    ok: true, instance, assignment, baseAssignment, criteria, resize, settings: eff,
     skipped: { blankRows: norm.blankRows, danglingRelations: conv.danglingRelations, reducedRelations: conv.reducedRelations, invalidRelations: conv.invalidRelations },
   };
 }

@@ -51,7 +51,7 @@ test('effectiveSettings: 설정이 없으면 기초 반이 다 있을 때 보정
   assert.deepEqual([ok.classCount, ok.mode, ok.scoreKind, ok.repair.genderTolerance, ok.repair.softMoveBudget], [6, 'repair', 'rank', 1, 0]);
 });
 
-test('전체 자동: 가상 136명 → ca-instance/0.1, 정원 floor~ceil, 가중치 기본값, 성적 없으면 성적 미사용', () => {
+test('전체 자동: 가상 136명 → ca-instance/0.1, 정원 floor~ceil, 기본 가중치와 총합, 성적 없으면 성적 미사용', () => {
   const sheet = { ...demo(), settings: { classCount: 5, mode: 'full', scoreKind: 'score' } };
   const snapshot = JSON.stringify(sheet);
   const r = buildInstance(sheet);
@@ -65,7 +65,7 @@ test('전체 자동: 가상 136명 → ca-instance/0.1, 정원 floor~ceil, 가�
   assert.equal(inst.students.filter((s) => s.gender === 'F').length, 69);
   assert.ok(inst.students.every((s) => s.gradeReviewed && s.currentClassId === `C${sheet.students.find((x) => x.id === s.studentId).prevClass}`));
   assert.deepEqual(inst.academic, { enabled: false });
-  assert.deepEqual(inst.balance.weights, DEFAULT_BALANCE.weights);
+  assert.deepEqual(inst.balance.weights, { ...DEFAULT_BALANCE.weights, female: 3, net: 1 });
   assert.equal(inst.balance.lambdaSum, DEFAULT_BALANCE.lambdaSum);
   assert.deepEqual(inst.currentClasses, ['C1', 'C2', 'C3', 'C4', 'C5']);
   assert.equal(r.baseAssignment, null);
@@ -149,7 +149,10 @@ test('막는 입력: 학생 없음·빈 칸·이전 반 번호 중복·학급 �
   const nb = buildInstance({ students: noBase, settings: repair });
   assert.deepEqual([nb.code, nb.studentIds], ['BASE_INCOMPLETE', ['s3', 's8']]);
   const bigBase = small(); bigBase[0].baseClass = 4;
-  assert.deepEqual([buildInstance({ students: bigBase, settings: repair }).code, buildInstance({ students: bigBase, settings: repair }).studentIds], ['CLASS_COUNT', ['s0']]);
+  const reduced = buildInstance({ students: bigBase, settings: repair });
+  assert.equal(reduced.ok, true);
+  assert.equal(reduced.resize.baseCount, 4);
+  assert.equal(reduced.criteria, null);
   assert.equal(buildInstance({ students: bigBase, settings: { ...repair, mode: 'full' } }).ok, true, '전체 자동 방식에서는 기초 반을 보지 않는다');
 });
 

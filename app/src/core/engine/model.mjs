@@ -3,7 +3,7 @@
 // 주의: 검증기(poc/synthetic/validator.mjs)와 코드를 공유하지 않는다. 같은 정의(instance.balance)를 독립 구현해
 //       벤치마크에서 "엔진 목적값 = 검증기 재계산 점수"를 대조한다.
 
-export const FEATURE_BASE = ['male', 'pos', 'neg', 'P', 'N', 'g+3', 'g-3', 'g+2', 'g-2', 'g+1', 'g-1', 'acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'];
+export const FEATURE_BASE = ['male', 'female', 'pos', 'neg', 'P', 'N', 'net', 'g+3', 'g-3', 'g+2', 'g-2', 'g+1', 'g-1', 'acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'];
 
 export class UnionFind {
   constructor(n) { this.p = Array.from({ length: n }, (_, i) => i); }
@@ -89,9 +89,11 @@ export function buildModel(instance) {
   for (const s of students) {
     const u = units[unitOfStudent.get(s.studentId)];
     const g = s.schoolLifeGrade;
+    add(u, 'female', s.gender === 'F' ? 1 : 0);
     add(u, 'male', s.gender === 'M' ? 1 : 0);
     add(u, 'pos', g > 0 ? 1 : 0);
     add(u, 'neg', g < 0 ? 1 : 0);
+    add(u, 'net', g);
     add(u, 'P', g > 0 ? g : 0);
     add(u, 'N', g < 0 ? -g : 0);
     if (g !== 0) add(u, (g > 0 ? 'g+' : 'g') + g, 1);

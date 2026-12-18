@@ -13,13 +13,22 @@ const PHASE = {
   full: { preflight: '계산 중…', first_draft: '계산 중…', candidate: '더 고르게 나누는 방법을 찾는 중…', highs_loading: '더 고르게 나누는 방법을 찾는 중…', highs_done: '결과를 다시 확인하는 중…', validated: '결과를 다시 확인하는 중…', explaining: '결과를 다시 확인하는 중…' },
 };
 const TOL = [{ value: 0, label: '그대로' }, { value: 1, label: '±1명' }, { value: 2, label: '±2명' }];
+const EMPHASIS = [
+  { key: 'academic', label: '성적' }, { key: 'burden', label: '지도 부담' }, { key: 'mixing', label: '이전 반 섞기' },
+];
+const STRENGTH = { off: '안 봄', weak: '약하게', normal: '보통', strong: '강하게' };
+const LEVELS = [
+  { value: 'minimum', label: '가장 적게 옮기기', hint: '필수 조건을 지키면서 옮기는 학생 수를 먼저 줄입니다.' },
+  { value: 'compromise', label: '절충', hint: '성비와 점수, 평균 성적을 일정 범위 안에서 맞추면서 이동을 줄입니다.' },
+  { value: 'balance', label: '균형 먼저', hint: '반별 균형을 먼저 맞추고, 균형이 같으면 덜 옮깁니다.' },
+];
 const tolText = (v, what) => (v ? `${what} ±${v}명까지` : `${what} 그대로`);
 const FAIL_KIND = { INFEASIBLE: 'error', VERIFY_FAILED: 'error', ERROR: 'error', BLOCKED_BY_CRITERIA: 'warn', UNKNOWN: 'warn', NOT_READY: 'warn', CANCELLED: 'neutral' };
 
 /** 표 자료의 지문 — 미리 보기를 만든 뒤 표가 바뀌었는지 알아본다. */
-function sheetSig(students, relations, raw) {
+function sheetSig(students, relations, raw, includeNewClass = true) {
   return JSON.stringify([
-    students.map((s) => [s.id, s.newClass ?? null, s.baseClass ?? null, s.grade ?? null, s.gender, s.prevClass ?? null, s.number ?? null, s.score ?? null, s.name]),
+    students.map((s) => [s.id, includeNewClass ? s.newClass ?? null : null, s.baseClass ?? null, s.grade ?? null, s.gender, s.prevClass ?? null, s.number ?? null, s.score ?? null, s.name]),
     (relations ?? []).map((r) => r.id).sort(), raw ?? null,
   ]);
 }
@@ -43,6 +52,7 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
 
   const eff = analysis.settings;
   const plan = analysis.plan;
+  const { resize } = plan;
   const rows = useMemo(() => normalizeSheet(students).rows, [students]);
   const byId = useMemo(() => new Map(students.map((s) => [s.id, s])), [students]);
   const sig = useMemo(() => sheetSig(students, relations, rawSettings), [students, relations, rawSettings]);
@@ -51,6 +61,15 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
   const anyScore = rows.some((s) => typeof s.score === 'number');
   const locked = !!running || applying;
   const stale = result?.ok && result.sig !== sig;
+  const resizeLevel = auto.resizeLevel ?? 'compromise';
+  const emphasis = auto.emphasis ?? {};
+  const choices = EMPHASIS.filter(({ key }) => key !== 'academic' || anyScore);
+  const emphasisText = choices.filter(({ key }) => emphasis[key] && emphasis[key] !== 'normal')
+    .map(({ key, label }) => label + ' ' + STRENGTH[emphasis[key]]).join(' · ') || '모두 보통';
+  const resizeDone = resize && plan.assigned === analysis.total && !plan.problems.hard.length;
+  const baseSig = useMemo(() => resize ? sheetSig(students, relations, rawSettings, false) : null,
+    [!!resize, students, relations, rawSettings]);
+  const history = auto.resizeHistory?.sig === baseSig ? auto.resizeHistory.counts : {};
 
 
   const save = (patch) => {
@@ -73,18 +92,21 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
     const ctrl = new AbortController();
     patchAuto({ running: { phase: null, ctrl }, result: null, doneMsg: '', undo: null }); setErr('');
     const at = sig;
-    const mode = eff.mode;
+    const mode = resize ? 'resize' : eff.mode;
     let r;
     try {
       const { runAuto } = await import('../../collab/autoAssign.mjs');
       r = await runAuto({ students, relations, settings: rawSettings }, {
+        resizeLevel, emphasis,
         signal: ctrl.signal, onProgress: ({ phase }) => patchAuto((a) => (a.running ? { running: { ...a.running, phase } } : {})),
       });
       r = { ...r, sig: at, mode };
     } catch {
       r = { ok: false, status: 'ERROR', message: '자동 편성 중 오류가 났습니다. 다시 시도해 주세요.', mode };
     }
-    patchAuto({ running: null, result: r });
+    patchAuto({ running: null, result: r, ...(resize && r.ok ? {
+      resizeHistory: { sig: baseSig, counts: { ...history, [resizeLevel]: r.summary.baseMovedCount } },
+    } : {}) });
   };
   const stop = () => running?.ctrl.abort();
 
@@ -131,7 +153,7 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
   const goLabel = (b) => (b.code === 'NO_STUDENTS' || b.code === 'BASE_INCOMPLETE' ? '명단 가져오기 열기'
     : b.code === 'CLASS_COUNT' && !b.studentIds.length ? '새 학급 수 고치기' : '입력 표에서 보기');
 
-  const runLabel = repair ? '자동 보정' : '자동 편성';
+  const runLabel = resize ? '학급 수 변경 재편성' : repair ? '자동 보정' : '자동 편성';
   const total = analysis.total;
   const s = result?.ok ? result.summary : null;
 
@@ -144,7 +166,7 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
       </div>
       <div id="plan-owner-body" class="stack" hidden={!open}>
         {!rawSettings && rows.length ? (
-          <p class="small plan-note">아직 편성 설정을 저장하지 않았습니다. 지금은 기본값(새 학급 {eff.classCount}개 · {repair ? '기초 배정안 보정' : '전체 자동 편성'} · 성적)으로 보여 줍니다. 값을 고르면 바로 저장됩니다.</p>
+          <p class="small plan-note">아직 편성 설정을 저장하지 않았습니다. 지금은 기본값(새 학급 {eff.classCount}개 · {repair ? '기초 배정안 보정' : '전체 자동 편성'} · 성적)으로 보여 줍니다. 아래 설정 줄에서 값을 고르면 바로 저장됩니다.</p>
         ) : null}
         <div class="plan-settings">
           <div class="field">
@@ -167,8 +189,38 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
               options={[{ value: 'score', label: '성적(높을수록 좋음)', disabled: locked }, { value: 'rank', label: '석차(낮을수록 좋음)', disabled: locked }]} />
           </div>
         </div>
-        {repair ? (
-          <details class="panel panel--muted plan-criteria" data-testid="repair-criteria">
+        {resize ? <>
+          <Banner kind={resizeDone ? 'info' : 'warn'}>
+            <p data-testid="resize-notice">
+              {resizeDone ? `이미 ${eff.classCount}개 반으로 나뉘어 있습니다(기초 배정에서 ${plan.compare.moved}명 변경).` : <>
+              {resize.baseCount === eff.classCount
+                ? `기초 배정안의 반 번호가 새 1~${eff.classCount}반과 다릅니다. `
+                : `기초 배정안은 ${resize.baseCount}개 반인데 새 학급 수는 ${eff.classCount}개입니다. `}
+              {resize.minimumMoves == null ? '학생 수가 부족하니 새 학급 수를 줄여 주세요.' : (
+                <>반마다 {resize.minSize === resize.maxSize ? resize.minSize : `${resize.minSize}~${resize.maxSize}`}명으로 다시 나눠야 하고, 기초 배정에서 적어도 {resize.minimumMoves}명이 옮겨집니다.</>
+              )}
+              </>}
+            </p>
+          </Banner>
+          <div class="plan-settings">
+            <div class="field">
+              <span class="field-label" id="resize-level-label">옮기는 정도</span>
+              <SlidingSeg class="seg--fill" aria-labelledby="resize-level-label" data-testid="resize-level" value={resizeLevel}
+                options={LEVELS.map(({ value, label }) => ({ value, label, disabled: locked }))}
+                onChange={value => {
+                  if (!locked && value !== resizeLevel) patchAuto({ resizeLevel: value, result: null });
+                }} />
+              <p class="small muted">{resizeLevel === 'compromise' && (!anyScore || emphasis.academic === 'off')
+                ? '성비와 점수를 일정 범위 안에서 맞추면서 이동을 줄입니다.' : LEVELS.find(l => l.value === resizeLevel).hint}</p>
+              {Object.keys(history).length ? <p class="small muted" data-testid="resize-history">
+                돌려 본 결과 · {LEVELS.filter(l => history[l.value] != null)
+                  .map(l => `${l.label} ${history[l.value]}명`).join(' · ')}
+              </p> : null}
+            </div>
+          </div>
+        </> : null}
+        {repair && !resize ? (
+          <details class="panel panel--muted plan-criteria" key="repair" data-testid="repair-criteria">
             <summary><strong>보정 기준</strong> <span class="small muted">{tolText(eff.repair.sizeTolerance, '반별 인원')} · {tolText(Math.max(eff.repair.genderTolerance, eff.repair.sizeTolerance), '남녀 수')}{eff.repair.resolvePreferred || eff.repair.relieveBurden ? '' : ' · 꼭 고칠 문제만 풀기'}</span></summary>
             <div class="stack">
               <p class="small muted">자동 보정은 이 기준 안에서만 학생을 옮깁니다. 기준을 스스로 넓히지 않습니다. "그대로"는 반마다 인원(남녀 수)이 기초 배정과 같게 유지되는 교환만 한다는 뜻입니다.</p>
@@ -205,7 +257,29 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
               <p class="small muted">인원을 넓혀도 반마다 꼭 지킬 정원(기초 인원 ±2명)은 그대로입니다. 되도록 요청과 지도 부담은 꼭 고칠 문제를 푼 다음, 문제가 실제로 줄 때만 몇 명 더 옮깁니다.</p>
             </div>
           </details>
-        ) : null}
+        ) : (
+          <details class="panel panel--muted plan-criteria" key="balance" data-testid="balance-emphasis">
+            <summary><span><strong>균형에서 더 볼 것</strong> <span class="small muted">{emphasisText}</span></span></summary>
+            <div class="plan-settings">
+              {choices.map(({ key, label }) => (
+                <div class="field" key={key}>
+                  <span class="field-label" id={`emphasis-${key}`}>{label}</span>
+                  <SlidingSeg class="seg--fill" aria-labelledby={`emphasis-${key}`} value={emphasis[key] ?? 'normal'}
+                    options={Object.entries(STRENGTH).filter(([v]) => key === 'academic' || v !== 'off')
+                      .map(([value, label]) => ({ value, label, disabled: locked }))}
+                    onChange={value => {
+                      if (!locked && value !== (emphasis[key] ?? 'normal')) {
+                        patchAuto({ emphasis: { ...emphasis, [key]: value }, result: null, resizeHistory: null });
+                      }
+                    }} />
+                </div>
+              ))}
+            </div>
+            {resize && resizeLevel === 'minimum'
+              ? <p class="small muted">‘가장 적게 옮기기’에서는 옮기는 학생 수가 같은 방법들 사이에서만 이 선택을 따릅니다.</p> : null}
+            <p class="small muted">하나를 강하게 하면 다른 균형은 그만큼 덜 맞을 수 있고, 이미 고르게 맞은 항목은 더 나아지지 않을 수 있습니다. 이 선택은 저장되지 않고, 화면을 다시 열면 모두 '보통'으로 돌아갑니다.</p>
+          </details>
+        )}
         {locked ? <p class="small muted">{RUNNING_LOCK_TEXT}</p> : null}
         {noBase ? (
           <Banner kind="info">
@@ -218,7 +292,7 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
           <button type="button" class="btn btn--primary" disabled={!analysis.canRun.ok || locked} onClick={start} data-testid="auto-run">{runLabel}</button>
           {running ? (
             <>
-              <span class="plan-running" role="status" data-testid="auto-progress">{PHASE[eff.mode]?.[running.phase] ?? '계산 중…'}</span>
+              <span class="plan-running" role="status" data-testid="auto-progress">{PHASE[resize ? 'full' : eff.mode]?.[running.phase] ?? '계산 중…'}</span>
               <button type="button" class="btn" onClick={stop}>멈추기</button>
             </>
           ) : null}
@@ -255,15 +329,38 @@ export function PlanOwner({ backend, students, relations, analysis, rawSettings,
             <h3>미리 보기 <span class="small muted">아직 표에는 반영하지 않았습니다</span></h3>
             <p class="plan-preview-head">
               <strong>{total}명 중 {total - result.changes.length}명 그대로, {result.changes.length}명 변경</strong>
-              <span> · 꼭 고칠 문제 {s.hardBefore} → {s.hardAfter}건</span>
-              <span> · 되도록 조건 {s.preferBefore} → {s.preferAfter}건</span>
-              {s.burdenBefore || s.burdenAfter ? <span> · 지도 부담 쏠림 {s.burdenBefore} → {s.burdenAfter}건</span> : null}
-              {s.baseMovedCount != null ? <span> · 기초 배정에서 {s.baseMovedCount}명 변경</span> : null}
+            </p>
+            <p>
+              <span>꼭 고칠 문제 {s.hardBefore} → {s.hardAfter}건</span>
+              {' · '}<span>되도록 조건 {s.preferBefore} → {s.preferAfter}건</span>
+              {s.burdenBefore || s.burdenAfter ? <>{' · '}<span>지도 부담 쏠림 {s.burdenBefore} → {s.burdenAfter}건</span></> : null}
+              {s.baseMovedCount != null ? <>{' · '}<span>기초 배정에서 {s.baseMovedCount}명 변경</span></> : null}
             </p>
             {result.mode === 'repair' ? (
               <p data-testid="auto-minimal">{s.minimalityProven ? '가장 적게 옮기는 방법임을 확인했습니다.' : '찾은 것 중 가장 적게 옮기는 방법입니다.'}</p>
             ) : null}
-            <p class="small muted">{result.mode === 'repair'
+            {s.ranges ? <div>
+              <p class="small" id="plan-ranges-title">반별 차이 (가장 큰 반 − 가장 작은 반)</p>
+              <div class="table-wrap plan-ranges-wrap">
+                <table class="table plan-ranges" aria-labelledby="plan-ranges-title" data-testid="resize-ranges">
+                  <thead><tr>
+                    <th scope="col">인원</th><th scope="col">남</th><th scope="col">여</th>
+                    <th scope="col">음의 합계</th><th scope="col">양의 합계</th><th scope="col">총합 점수</th>
+                    <th scope="col">평균 {eff.scoreKind === 'rank' ? '석차' : '성적'}</th><th scope="col">이전 반 출신</th>
+                  </tr></thead>
+                  <tbody><tr>
+                    <td>{s.ranges.size}명</td><td>{s.ranges.M}명</td><td>{s.ranges.F}명</td>
+                    <td>{s.ranges.negSum}점</td><td>{s.ranges.posSum}점</td><td>{s.ranges.totalScore}점</td>
+                    <td>{s.ranges.scoreMean == null ? '자료 부족' : s.ranges.scoreMean.toFixed(2) + (eff.scoreKind === 'rank' ? '등' : '점')}</td>
+                    <td>{s.ranges.mixing}명</td>
+                  </tr></tbody>
+                </table>
+              </div>
+            </div> : null}
+            <p class="small muted">{result.mode === 'resize'
+              ? `정원 때문에 기초 배정에서 적어도 ${s.minimumMoves}명이 옮겨야 합니다. ${s.minimalityProven
+                ? '이 단계에서 가장 적게 옮기는 방법임을 확인했습니다.' : '더 적게 옮기는 방법이 있을 수 있습니다.'}`
+              : result.mode === 'repair'
               ? '"변경"은 지금 표의 새 반과 견준 것입니다. 보정은 늘 기초 반에서 다시 출발하므로, 손으로 고친 새 반이 기초 반으로 돌아가는 학생도 여기에 나옵니다.'
               : '"변경"은 지금 표의 새 반과 견준 것입니다. 전체 자동 편성은 반을 처음부터 다시 짭니다.'}</p>
             {result.changes.length ? (
