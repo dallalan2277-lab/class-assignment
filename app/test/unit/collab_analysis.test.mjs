@@ -100,7 +100,8 @@ test('가상 136명 보정 연습 표: 꼭 고칠 문제·되도록 조건·반�
   assert.deepEqual(a.plan.classes.map((c) => c.size), [28, 27, 27, 27, 27]);
   assert.equal(a.plan.classes.reduce((s, c) => s + c.M, 0), 67);
   assert.ok(a.plan.classes.every((c) => c.unreviewed === 0));
-  assert.deepEqual(a.plan.classes.map(c => c.scoreMean), [1728 / 28, 1866 / 27, 1925 / 27, 2176 / 27, 1621 / 27]);
+  // 기초 배정은 석차까지 고르게 나눈 것이라 다섯 반 평균 석차가 모두 68.5등 안팎이다.
+  assert.deepEqual(a.plan.classes.map(c => c.scoreMean), [1918 / 28, 1849 / 27, 1850 / 27, 1849 / 27, 1850 / 27]);
   assert.equal(Object.values(a.plan.classes[0].gradeCounts).reduce((x, y) => x + y, 0), 28);
   assert.deepEqual(a.plan.compare, { total: 136, kept: 136, moved: 0, movedStudents: [] });
   assert.equal(a.canRun.ok, true);

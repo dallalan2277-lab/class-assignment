@@ -199,7 +199,8 @@ export function demoStudents(seed = 20261216) {
 
 /**
  * 자동 보정·편성 연습용 표. 등급이 있는 가상 학생 136명에게 기초 반과 새 반을 배정하고 관계를 추가한다.
- * - 기초 반: 남·여를 따로 이전 반·번호 순으로 돌려 나눈 가상 배정(5반, 28·27·27·27·27명, 남녀 고르게).
+ * - 기초 반: 남·여를 따로 석차순으로 줄 세워 지그재그(1→5반, 5→1반 …)로 나눈 가상 배정
+ *   (5반, 28·27·27·27·27명, 남녀와 반 평균 석차가 고르게). 실제 학교의 기초 배정처럼 석차가 고른 출발점이다.
  * - 관계: 일부러 기초 반과 어긋나게 두어 '새 반 보기'에서 고칠 문제가 보이게 한다
  *   (꼭 다른 반 1건이 같은 반, 꼭 같은 반 1건이 갈라짐, 되도록 다른 반 1건이 같은 반, 지켜진 꼭 같은 반 1건, 새 반 고정 1건).
  * 관계 members 는 students 배열의 자리 번호(memberIdx)로 준다 — 문서 id 는 저장할 때 정해진다.
@@ -208,18 +209,40 @@ export function demoStudents(seed = 20261216) {
 export function demoSheet(seed = 20261216) {
   const students = demoStudents(seed);
   const k = new Set(students.map((s) => s.prevClass)).size;
-  const order = students.map((s, i) => i).sort((a, b) => compareStudents(students[a], students[b]));
+  const rank = (s) => (typeof s.score === 'number' ? s.score : Infinity);
+  const order = students.map((s, i) => i).sort((a, b) => rank(students[a]) - rank(students[b]) || compareStudents(students[a], students[b]));
+  // 지그재그: 짝수 바퀴는 k→1반, 홀수 바퀴는 1→k반(남는 한 명이 1반으로 가도록 이 방향).
+  const zigzag = (t) => (Math.floor(t / k) % 2 ? t % k : k - 1 - (t % k));
   let turn = 0;
   for (const g of ['남', '여']) {
     for (const i of order) {
       if (students[i].gender !== g) continue;
-      students[i].baseClass = (turn % k) + 1;
+      students[i].baseClass = zigzag(turn) + 1;
       students[i].newClass = students[i].baseClass;
       turn += 1;
     }
   }
-  for (const s of students) if (s.baseClass === undefined) { s.baseClass = (turn % k) + 1; s.newClass = s.baseClass; turn += 1; }
+  for (const s of students) if (s.baseClass === undefined) { s.baseClass = zigzag(turn) + 1; s.newClass = s.baseClass; turn += 1; }
   const idx = students.map((_, i) => i);
+  // 지그재그 끝자리(남는 학생) 때문에 남는 반 평균 차이를 같은 성별끼리 맞바꿔 줄인다(반 인원·남녀 수는 그대로).
+  const scored = idx.filter((i) => typeof students[i].score === 'number');
+  const mean = scored.reduce((sum, i) => sum + students[i].score, 0) / (scored.length || 1);
+  const dev = Array(k).fill(0); // 반마다 Σ(석차 - 전체 평균). 모두 0이면 반 평균이 같다.
+  for (const i of scored) dev[students[i].baseClass - 1] += students[i].score - mean;
+  for (;;) {
+    let best = null;
+    for (const a of scored) for (const b of scored) {
+      const A = students[a], B = students[b];
+      if (a >= b || A.gender !== B.gender || A.baseClass === B.baseClass) continue;
+      const ca = A.baseClass - 1, cb = B.baseClass - 1, d = B.score - A.score;
+      const gain = dev[ca] ** 2 + dev[cb] ** 2 - (dev[ca] + d) ** 2 - (dev[cb] - d) ** 2;
+      if (gain > (best?.gain ?? 1e-9)) best = { a, b, ca, cb, d, gain };
+    }
+    if (!best) break;
+    dev[best.ca] += best.d; dev[best.cb] -= best.d;
+    students[best.a].baseClass = best.cb + 1; students[best.b].baseClass = best.ca + 1;
+  }
+  for (const s of students) s.newClass = s.baseClass;
   const find = (pred, skip = []) => {
     for (const a of idx) for (const b of idx) if (a < b && !skip.includes(a) && !skip.includes(b) && pred(students[a], students[b])) return [a, b];
     return null;

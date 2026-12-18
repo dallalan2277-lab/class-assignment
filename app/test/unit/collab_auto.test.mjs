@@ -7,7 +7,7 @@ import { runAuto } from '../../src/collab/autoAssign.mjs';
 import { analyzeSheet } from '../../src/collab/analysis.mjs';
 import { verifyPlan } from '../../src/collab/verifyPlan.mjs';
 import { buildInstance } from '../../src/collab/toInstance.mjs';
-import { demoSheet } from '../../src/collab/cells.mjs';
+import { demoSheet, compareStudents } from '../../src/collab/cells.mjs';
 import { createEngineHandler } from '../../src/worker/engine.worker.mjs';
 import { solveMoves } from '../../src/core/engine/repair/highs.mjs';
 
@@ -25,6 +25,32 @@ function demo() {
   const d = demoSheet();
   const students = d.students.map((s, i) => ({ id: `d${i}`, ...s }));
   const relations = d.relations.map((r, j) => ({ id: `r${j}`, type: r.type, members: r.memberIdx.map((i) => `d${i}`), ...(r.classNo ? { classNo: r.classNo } : {}), note: r.note }));
+  return { students, relations };
+}
+// 성적·등급을 시험이 직접 정하는 경우에 쓰는 고정 입력: 남·여를 따로 이전 반·번호순으로 돌려 나눈 기초 반
+// (가상 명단이 석차 지그재그로 바뀌기 전의 배정)과, 그 배정에 맞춰 고른 관계 다섯 건.
+function roundRobinDemo() {
+  const students = demoSheet().students.map((s, i) => ({ id: `d${i}`, ...s }));
+  const idx = students.map((_, i) => i);
+  const order = [...idx].sort((a, b) => compareStudents(students[a], students[b]));
+  let turn = 0;
+  for (const g of ['남', '여']) for (const i of order) if (students[i].gender === g) { students[i].baseClass = students[i].newClass = (turn % 5) + 1; turn += 1; }
+  const used = [];
+  const pick = (pred) => {
+    for (const a of idx) for (const b of idx) {
+      if (a < b && !used.includes(a) && !used.includes(b) && pred(students[a], students[b])) { used.push(a, b); return [a, b]; }
+    }
+    return null;
+  };
+  const pairs = [
+    ['must_separate', pick((a, b) => a.baseClass === b.baseClass && a.prevClass !== b.prevClass && a.number > 3 && b.number > 3)],
+    ['must_together', pick((a, b) => a.baseClass !== b.baseClass && a.gender === b.gender && a.prevClass === b.prevClass && a.number > 5)],
+    ['must_together', pick((a, b) => a.baseClass === b.baseClass && a.prevClass !== b.prevClass && a.number > 8)],
+    ['prefer_separate', pick((a, b) => a.baseClass === b.baseClass && a.prevClass === b.prevClass && a.number > 10)],
+  ];
+  const fixed = idx.find((i) => !used.includes(i) && students[i].number === 15);
+  const relations = pairs.map(([type, m], j) => ({ id: `r${j}`, type, members: m.map((i) => `d${i}`), note: '연습용 예시(가상)' }));
+  relations.push({ id: 'r4', type: 'fixed', members: [`d${fixed}`], classNo: students[fixed].baseClass, note: '연습용 예시(가상)' });
   return { students, relations };
 }
 function small(n = 12, k = 3) {
@@ -345,8 +371,8 @@ for (const [base, target] of [[5, 7], [7, 5]]) {
       }
       assert.deepEqual((await runAuto(after, opts)).changes, []);
     }
-    // 7→5에서는 사라지는 반 38명에 더해 1→2 고정 1명과 2·5반 필수 동반 1명이 더 옮겨야 한다.
-    assert.equal(moves[0], base === 5 ? 38 : 40);
+    // 7→5에서는 사라지는 6·7반 38명에 더해 1반에 있던 4반 고정 1명이 더 옮겨야 한다.
+    assert.equal(moves[0], base === 5 ? 38 : 39);
     assert.ok(moves[0] <= moves[1] && moves[1] <= moves[2], moves.join(','));
   });
 }
@@ -560,7 +586,7 @@ test('균형 선택 · 절충 성적 허용 폭을 독립 검사하고 이전 �
 
 for (const varied of [false, true]) for (const [gradeStep, scoreStep] of [[3, 53], [5, 29], [2, 17]]) {
   test(`균형 선택 · 136명 5→7 균형 먼저 ${varied ? "불규칙" : "규칙"} (${gradeStep}, ${scoreStep}) — 강하게 ≤ 보통 ≤ 약하게`, async () => {
-    const sheet = { ...demo(), settings: { ...REPAIR3, classCount: 7, scoreKind: 'rank' } };
+    const sheet = { ...roundRobinDemo(), settings: { ...REPAIR3, classCount: 7, scoreKind: 'rank' } };
     sheet.students.forEach((s, i) => {
       s.grade = (i * gradeStep + (varied ? i * i + Math.floor(i / 5) : 0)) % 7 - 3;
       s.score = i * scoreStep % (varied ? 137 : 136) + 1;
