@@ -951,8 +951,8 @@ async function main() {
     }
     await level('균형 먼저').click();
     await box.locator('summary').click();
-    await box.getByRole('group', { name: '이전 반 섞기' }).getByText('보통').press('ArrowRight');
-    check((await box.locator('summary').innerText()).includes('이전 반 섞기 강하게') && !await history.count()
+    await box.getByRole('group', { name: '이전 반별 학생 분산' }).getByText('보통').press('ArrowRight');
+    check((await box.locator('summary').innerText()).includes('이전 반별 학생 분산 강하게') && !await history.count()
       && (await preview.getByTestId('auto-choices').innerText()).includes('절충 · 균형 모두 보통'), '균형을 바꾸면 기록만 초기화, 미리 보기에는 계산 당시 기준 유지');
     await page.keyboard.press('Escape');
     await page.getByTestId('auto-apply').click();

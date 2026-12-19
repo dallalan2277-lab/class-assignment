@@ -187,7 +187,8 @@ try {
   assert.equal(await criteria.evaluate(el => el.open), false);
   await capture('b');
   await criteria.locator('summary').click();
-  const mixing = criteria.getByRole('group', { name: '이전 반 섞기' });
+  const mixing = criteria.getByRole('group', { name: '이전 반별 학생 분산' });
+  assert.equal(await criteria.locator('#emphasis-mixing-hint').innerText(), '같은 반이었던 학생들이 특정 새 반에 몰리지 않도록 합니다.');
   await mixing.getByText('보통').press('ArrowRight');
   assert.ok(await mixing.getByText('강하게').evaluate(b => b.matches(':focus-visible') && getComputedStyle(b).outlineWidth !== '0px'));
   await capture('c');

@@ -24,7 +24,7 @@ function extraSettingsText(repair, n) {
 
 const EMPHASIS = [
   { key: 'academic', label: '성적' }, { key: 'burden', label: '지도 부담' },
-  { key: 'net', label: '종합점수' }, { key: 'mixing', label: '이전 반 섞기' },
+  { key: 'net', label: '종합점수' }, { key: 'mixing', label: '이전 반별 학생 분산' },
 ];
 const STRENGTH = { off: '안 봄', weak: '약하게', normal: '보통', strong: '강하게' };
 const LEVELS = [
@@ -56,11 +56,13 @@ function BalanceFields({ control, resize, anyScore, onChange }) {
         <div class="field" key={key}>
           <span class="field-label" id={`emphasis-${key}`}>{label}</span>
           <SlidingSeg class="seg--fill" aria-labelledby={`emphasis-${key}`} value={emphasis[key] ?? 'normal'}
+            aria-describedby={key === 'mixing' ? 'emphasis-mixing-hint' : undefined}
             options={Object.entries(STRENGTH).filter(([v]) => key === 'academic' || v !== 'off')
               .map(([value, label]) => ({ value, label, disabled: locked }))}
             onChange={value => {
               if (!locked && value !== (emphasis[key] ?? 'normal')) onChange(key, value);
             }} />
+          {key === 'mixing' && <p class="small muted" id="emphasis-mixing-hint">같은 반이었던 학생들이 특정 새 반에 몰리지 않도록 합니다.</p>}
         </div>
       ))}
     </div>

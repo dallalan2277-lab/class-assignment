@@ -173,7 +173,7 @@ async function main() {
     await page.waitForSelector('[data-testid="resize-level"]', { timeout: T });
     check(JSON.stringify(await pressed('resize-level')) === '["절충"]', '기본 단계 = 절충', await pressed('resize-level'));
     const em = await emphPressed();
-    check(em.length === 3 && em.every(([, v]) => v === '보통'), '균형 선택 기본 모두 보통(성적·지도 부담·이전 반 섞기)', em);
+    check(em.length === 3 && em.every(([, v]) => v === '보통'), '균형 선택 기본 모두 보통(성적·지도 부담·이전 반별 학생 분산)', em);
     check(/모두 보통/.test(await page.locator('[data-testid="balance-emphasis"] summary').innerText()), '요약 줄 "모두 보통"');
     check(await page.locator('[data-testid="repair-criteria"]').count() === 0, '재편성에서는 보정 기준 상자 없음');
     const notice = await page.locator('[data-testid="resize-notice"]').innerText();
@@ -250,7 +250,7 @@ async function main() {
       if (info.group) { reached.add(info.group); outlines.push(`${info.group}:${info.fv}:${info.outline}`); }
       if (info.testid === 'auto-run') break;
     }
-    const need = ['편성 방식', '성적 종류', '옮기는 정도', '성적', '지도 부담', '이전 반 섞기'];
+    const need = ['편성 방식', '성적 종류', '옮기는 정도', '성적', '지도 부담', '이전 반별 학생 분산'];
     check(need.every((n) => reached.has(n)), 'Tab 으로 모든 고르기에 닿음', [...reached]);
     check(outlines.every((o) => /:true:/.test(o) && !/none 0px/.test(o)), '초점 표시(focus-visible 외곽선)', outlines.slice(0, 6));
     // 방향키로 값 바꾸기
