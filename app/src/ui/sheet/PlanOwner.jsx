@@ -19,7 +19,7 @@ const tolText = (v, what) => (v ? `${what} ±${v}명까지` : `${what} 그대로
 function extraSettingsText(repair, n) {
   if (!repair.resolvePreferred && !repair.relieveBurden) return '꼭 고칠 문제만 풀기';
   const budget = repair.softMoveBudget ?? autoMoveBudget(n);
-  return (repair.relieveBurden ? `종합 ${repair.netTolerance}점 · ` : '') + (budget ? `추가 이동 ${budget}명까지` : '추가 이동 없음');
+  return (repair.relieveBurden ? `종합점수 쏠림 판단 기준 ${repair.netTolerance}점 · ` : '') + (budget ? `추가 이동 ${budget}명까지` : '추가 이동 없음');
 }
 
 const EMPHASIS = [
@@ -381,13 +381,16 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
                   <SlidingSeg aria-labelledby="plan-soft-burden" value={eff.repair.relieveBurden} onChange={(v) => !locked && saveRepair({ relieveBurden: v })}
                     options={[{ value: true, label: '줄이기', disabled: locked }, { value: false, label: '줄이지 않음', disabled: locked }]} />
                   <div class="field plan-net-tolerance">
-                    <span class="field-label" id="plan-net-tolerance">종합 점수 허용 폭</span>
+                    <span class="field-label" id="plan-net-tolerance">종합점수 쏠림 판단 기준</span>
                     <SlidingSeg aria-labelledby="plan-net-tolerance" aria-describedby="plan-net-hint" value={netTolerance}
                       onChange={v => !locked && relieveBurden && saveRepair({ netTolerance: v })}
                       options={netChoices.map(value => ({ value, label: value === 5 ? '5점(기본)' : `${value}점`, disabled: locked || !relieveBurden }))} />
-                    <p class="small muted" id="plan-net-hint">{relieveBurden
-                      ? `음 등급 학생이 있는 반에서 고르게 나눴을 때보다 음의 합계가 ${NEGATIVE_TOLERANCE}점 넘게 크거나 종합이 ${netTolerance}점 넘게 낮으면 쏠림으로 봅니다.`
-                      : '지도 부담 쏠림을 ‘줄이기’로 바꾸면 정할 수 있습니다.'}</p>
+                    <p class="small muted" id="plan-net-hint">
+                      음수 등급 학생이 있는 반의 종합점수가 반 인원에 맞춰 고르게 나눈 값보다 {netTolerance}점 넘게 낮으면 쏠림으로 봅니다.
+                      숫자가 작을수록 더 엄격하게 판단합니다.
+                    </p>
+                    <p class="small muted">음의 합계에는 별도 기준을 씁니다. 고르게 나눈 값보다 {NEGATIVE_TOLERANCE}점 넘게 크면 쏠림으로 봅니다.</p>
+                    {!relieveBurden && <p class="small muted">지도 부담 쏠림을 ‘줄이기’로 바꾸면 정할 수 있습니다.</p>}
                   </div>
                 </div>
                 <div class="field">

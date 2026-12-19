@@ -355,7 +355,7 @@ function validateRepairFields(p) {
         errors.push(err('SCHEMA_INVALID', '추가 이동 한도는 0 이상의 정수이거나 비워 두어야 합니다(자동).', 'repairSettings.softMoveBudget'));
       }
       if (rs.netTolerance != null && !validNetTolerance(rs.netTolerance)) {
-        errors.push(err('SCHEMA_INVALID', '종합 점수 허용 폭은 1~15 사이의 정수여야 합니다.', 'repairSettings.netTolerance'));
+        errors.push(err('SCHEMA_INVALID', '종합점수 쏠림 판단 기준은 1~15 사이의 정수여야 합니다.', 'repairSettings.netTolerance'));
       }
       for (const k of ['limitAcademic', 'resolvePreferred', 'relieveBurden']) {
         if (rs[k] !== undefined && typeof rs[k] !== 'boolean') errors.push(err('SCHEMA_INVALID', `${k} 는 true/false 여야 합니다.`, `repairSettings.${k}`));

@@ -302,7 +302,7 @@ export function criteriaSummaryText(criteria, settings) {
     else if (isNum(criteria?.academicTolerance)) parts.push(`반 평균 ${academicSubject(criteria.academicUnit)} ${fmtTol(criteria.academicTolerance, criteria.academicUnit)} 넘게 달라지지 않게`);
   }
   const extra = (criteria?.resolvePreferred || criteria?.relieveBurden) ? criteria?.softMoveBudget ?? 0 : 0;
-  if (criteria?.relieveBurden) parts.push(`종합 점수 허용 폭 ${criteria.netTolerance ?? DEFAULT_NET_TOLERANCE}점`);
+  if (criteria?.relieveBurden) parts.push(`종합점수 쏠림 판단 기준 ${criteria.netTolerance ?? DEFAULT_NET_TOLERANCE}점`);
   parts.push(extra ? `권장 조건·지도 부담을 덜려고 최대 ${extra}명 더 옮김` : '권장 조건·지도 부담 때문에 더 옮기지 않음');
   return parts.join(' · ');
 }
