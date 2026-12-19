@@ -23,7 +23,8 @@ function extraSettingsText(repair, n) {
 }
 
 const EMPHASIS = [
-  { key: 'academic', label: '성적' }, { key: 'burden', label: '지도 부담' }, { key: 'mixing', label: '이전 반 섞기' },
+  { key: 'academic', label: '성적' }, { key: 'burden', label: '지도 부담' },
+  { key: 'net', label: '종합점수' }, { key: 'mixing', label: '이전 반 섞기' },
 ];
 const STRENGTH = { off: '안 봄', weak: '약하게', normal: '보통', strong: '강하게' };
 const LEVELS = [
@@ -48,7 +49,7 @@ function emphasisText(emphasis) {
 
 function RunOptions({ control, resize, anyScore }) {
   const { resizeLevel, emphasis, history, locked, patchAuto } = control;
-  const choices = EMPHASIS.filter(({ key }) => key !== 'academic' || anyScore);
+  const choices = EMPHASIS.filter(({ key }) => (key !== 'academic' || anyScore) && (key !== 'net' || !resize));
   return (
     <>
       {resize && (
@@ -86,6 +87,7 @@ function RunOptions({ control, resize, anyScore }) {
             </div>
           ))}
         </div>
+        {!resize && <p class="small muted">종합점수는 반마다 양수와 음수를 모두 더한 값입니다. 가장 높은 반과 낮은 반의 차이를 0~1점으로 줄이는 것이 목표입니다.</p>}
         {resize && resizeLevel === 'minimum'
           ? <p class="small muted">‘가장 적게 옮기기’에서는 옮기는 학생 수가 같은 방법들 사이에서만 이 선택을 따릅니다.</p> : null}
         <p class="small muted">하나를 강하게 하면 다른 균형은 그만큼 덜 맞을 수 있고, 이미 고르게 맞은 항목은 더 나아지지 않을 수 있습니다. 이 선택은 저장되지 않고, 화면을 다시 열면 모두 '보통'으로 돌아갑니다.</p>
@@ -111,7 +113,9 @@ export function useAutoAssign({ auto, setAuto, backend, students, relations, ana
   const { resize } = analysis.plan;
   const mode = resize ? 'resize' : analysis.settings.mode;
   const runLabel = resize ? '학급 수 변경 재편성' : mode === 'repair' ? '자동 보정' : '자동 편성';
-  const emphasis = students.some(s => typeof s.score === 'number') ? auto.emphasis : { ...auto.emphasis, academic: 'normal' };
+  const emphasis = { ...auto.emphasis };
+  if (!students.some(s => typeof s.score === 'number')) emphasis.academic = 'normal';
+  if (mode !== 'full') delete emphasis.net;
   const patchAuto = (patch) => setAuto((a) => ({ ...a, ...(typeof patch === 'function' ? patch(a) : patch) }));
   const sig = useMemo(() => sheetSig(students, relations, rawSettings), [students, relations, rawSettings]);
   // 새 반만 손으로 고쳤을 때는 같은 기초 자료로 돌린 결과를 계속 비교할 수 있다.

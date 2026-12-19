@@ -3,10 +3,11 @@
 //  즉시 취소가 필요하면 화면 쪽에서 Worker 를 terminate 하고 새로 만든다 — engine.worker.mjs 머리 주석 참고.)
 // 순수 JS 엔진 PoC: 제약 보존 담금질(Simulated Annealing) + 정체 시 최선해 교란(ILS식 재가열)
 // - 필수 조건(정원·성비 범위·필수 분리·필수 동반(단위 축약)·고정)은 "항상" 지킨다: 위반하는 이동은 아예 시도하지 않는다.
-// - 목적함수는 HiGHS와 같은 정의(model.mjs evaluate). P-N 순합은 쓰지 않는다.
+// - 보고하는 목적값은 model.mjs evaluate와 같다. 전체 자동편성의 후보 비교는 종합점수 범위도 따로 본다.
 // - 한계: 해가 없음을 증명할 수 없다. 사전 점검이 못 잡은 불가능은 UNKNOWN(시간 내 미발견)으로만 보고한다. OPTIMAL도 주장하지 않는다.
 import { buildModel, evaluate, hardOk, interchangeableClasses, toStudentAssignment, rng as makeRng } from './model.mjs';
 import { preflight } from './preflight.mjs';
+import { refineFull } from './fullBalance.mjs';
 
 const DIV_W = 100; // 다양성 조건(이전 후보와 충분히 다름) 위반 1명당 벌점 — 최종 후보는 위반 0이어야만 채택
 
@@ -324,6 +325,24 @@ export async function solveLns(instance, {
   if (!a0) return { engine: 'lns', status: 'UNKNOWN', diagnosis: { source: 'lns', code: 'NO_FEASIBLE_FOUND_IN_TIME', message: '시간 제한 내 필수 조건을 모두 만족하는 배정을 찾지 못함(불가능 증명은 아님)' }, candidates: [], timings: { preflightMs: pf.ms, firstFeasibleMs: null, totalMs: performance.now() - tAll } };
   const res1 = anneal(model, a0, r, deadline1, { shouldCancel });
   if (instance.resize) res1.a = refineResize(model, res1.a, deadline1);
+  else if (instance.fullBalance && candidates === 1 && model.feats.includes('net') && model.k > 1) {
+    // 첫 안을 그대로 남겨 둔다. 추가 탐색과 맞교환은 처음 받은 제한 시간 안에서만 한다.
+    const states = [new State(model, res1.a)];
+    const reserve = Math.min(250, limit1Ms * 0.1);
+    const trialEnd = deadline1 - reserve;
+    for (let i = 1; i <= 2 && !cancelled(); i++) {
+      const now = performance.now();
+      if (now >= trialEnd) break;
+      const until = now + (trialEnd - now) / (3 - i);
+      const random = makeRng((seed >>> 0) + i * 0x9e3779b9);
+      const start = construct(model, random, until);
+      if (!start) continue;
+      const trial = anneal(model, start, random, until, { shouldCancel });
+      if (hardOk(model, trial.a)) states.push(new State(model, trial.a));
+    }
+    const best = refineFull(states, instance.fullBalance.net, deadline1, cancelled);
+    if (hardOk(model, best)) res1.a = best;
+  }
   const cands = [{ unitClass: res1.a, objective: evaluate(model, res1.a), iters: res1.iters, elapsedMs: performance.now() - tAll }];
   if (onCandidate) onCandidate({ index: 0, assignment: toStudentAssignment(model, res1.a), objective: cands[0].objective, elapsedMs: cands[0].elapsedMs });
   const extraRuns = [];

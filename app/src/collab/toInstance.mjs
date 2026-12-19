@@ -210,6 +210,8 @@ export function makeInstance(norm, relations, eff, emphasis = {}) {
     balance: { ...DEFAULT_BALANCE, weights: resize || !repair ? balanceWeights(emphasis, active) : { ...DEFAULT_BALANCE.weights } },
     source: { kind: 'collab-sheet' },
   };
+  // 첫 안은 기존 가중치로 계산한다. 전체 편성에서만 여러 안과 맞교환 결과를 비교한다.
+  if (!repair) instance.fullBalance = { net: ['weak', 'strong'].includes(emphasis.net) ? emphasis.net : 'normal' };
   if (resize) instance.resize = { baseAssignment, current: assignment, emphasis };
   if ((resize || !repair) && emphasis.academic === 'off') {
     instance.academic = { enabled: false };

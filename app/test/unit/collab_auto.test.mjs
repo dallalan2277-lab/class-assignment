@@ -547,7 +547,7 @@ test('균형 선택 · 같은 학급 수 보정은 선택을 무시하고 필수
   const sheet = { students: small(), settings: REPAIR3, relations: [{ id: 'r', type: 'must_separate', members: ['s1', 's7'] }] };
   const workerFactory = factory();
   const before = await runAuto(sheet, { workerFactory });
-  const emphasis = { academic: 'off', burden: 'strong', mixing: 'weak' };
+  const emphasis = { academic: 'off', burden: 'strong', mixing: 'weak', net: 'strong' };
   assert.equal(before.summary.baseMovedCount, 2);
   assert.deepEqual(await runAuto(sheet, { workerFactory, emphasis }), before);
   assert.deepEqual(buildInstance(sheet, { emphasis }), buildInstance(sheet));
