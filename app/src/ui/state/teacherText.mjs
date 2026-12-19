@@ -382,7 +382,7 @@ export function repairMinimalityLines(m) {
     // [F4] 확인되지 않은 결과에는 '가장 적은'·'최소'를 쓰지 않는다.
     out.push(`꼭 고쳐야 할 문제를 푸는 데 ${hard}명을 옮겼습니다. 이보다 적게 옮기는 방법이 없는지는 확인하지 못했습니다.`);
   }
-  if (total > hard) out.push(`그다음 권장 조건·지도 부담을 덜려고 ${total - hard}명을 더 옮겼습니다.`);
+  if (total > hard) out.push(`그다음 권장 조건이나 반별 균형을 위해 ${total - hard}명을 더 옮겼습니다.`);
   return out;
 }
 

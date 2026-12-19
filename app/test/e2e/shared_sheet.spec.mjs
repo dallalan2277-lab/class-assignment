@@ -66,7 +66,8 @@ async function serverRelations() {
 async function serverSettings() {
   const r = await fetch(`${DOCS}/rooms/main`, { headers: { Authorization: 'Bearer owner' } });
   const f = (await r.json()).fields?.settings?.mapValue?.fields;
-  return f ? Object.fromEntries(Object.entries(f).filter(([, v]) => !('mapValue' in v)).map(([k, v]) => [k, decode(v)])) : null;
+  return f ? Object.fromEntries(Object.entries(f).filter(([key, v]) => key === 'emphasis' || !('mapValue' in v))
+    .map(([k, v]) => [k, k === 'emphasis' ? Object.fromEntries(Object.entries(v.mapValue.fields ?? {}).map(([key, level]) => [key, decode(level)])) : decode(v)])) : null;
 }
 /** 저장된 보정 기준(rooms/main.settings.repair). 없으면 null. */
 async function serverRepair() {
@@ -661,6 +662,10 @@ async function main() {
     await s2.pA.locator(UI.planSettingsDrawer).getByRole('button', { name: '기초 배정안 보정(추천)' }).click();
     for (let i = 0; i < 50 && (await serverSettings())?.mode !== 'repair'; i++) await sleep(100);
     check((await serverSettings())?.mode === 'repair', '편성 방식 "기초 배정안 보정" → 바로 저장', await serverSettings());
+    const net = s2.pA.getByTestId('balance-emphasis').getByRole('group', { name: '종합점수' });
+    await net.getByText('강하게').click();
+    for (let i = 0; i < 50 && (await serverSettings())?.emphasis?.net !== 'strong'; i++) await sleep(100);
+    check((await serverSettings())?.emphasis?.net === 'strong', '보정의 종합점수 중요도를 공유 설정에 저장');
     // 보정 기준(허용 폭): 접어 둔 상자를 열어 반별 인원 ±1명 → 저장 → 다시 그대로
     const crit = s2.pA.locator('[data-testid="repair-criteria"]');
     check(/반별 인원 그대로 · 남녀 수 그대로/.test(await crit.locator('summary').innerText()), '보정 기준 한 줄 요약(반별 인원 그대로 · 남녀 수 그대로)');
@@ -745,6 +750,9 @@ async function main() {
     await openPlanSettings(s2.pA);
     await s2.pA.locator(UI.planSettingsDrawer).getByRole('button', { name: '전체 자동 편성' }).click();
     for (let i = 0; i < 50 && (await serverSettings())?.mode !== 'full'; i++) await sleep(100);
+    const net = s2.pA.getByTestId('balance-emphasis').getByRole('group', { name: '종합점수' });
+    check(await net.getByText('강하게').getAttribute('aria-pressed') === 'true', '편성 방식이 달라져도 중요도 유지');
+    await net.getByText('보통').click();
     await closePlanSettings(s2.pA);
     await s2.pA.waitForFunction(() => /처음부터 다시 짜므로/.test(document.querySelector('.plan-run')?.textContent ?? ''), null, { timeout: T });
     const note = await s2.pA.locator('.plan-run').innerText();
@@ -752,7 +760,7 @@ async function main() {
     const run = s2.pA.locator('[data-testid="auto-run"]');
     check(await run.innerText() === '자동 편성', '"자동 편성" 단추');
     await run.click();
-    check(await s2.pA.getByTestId('balance-emphasis').isVisible() && !await s2.pA.getByTestId('resize-level').count(), '전체 자동에는 균형 상자만 보임');
+    check(!await s2.pA.getByTestId('balance-emphasis').count() && !await s2.pA.getByTestId('resize-level').count(), '실행 확인 창은 중요도 요약만 표시');
     await confirmModal(s2.pA, '자동 편성');
     await s2.pA.waitForSelector('[data-testid="auto-preview"]', { timeout: 90000 });
     check(await s2.pA.getByTestId('auto-choices').innerText() === '균형 모두 보통' &&

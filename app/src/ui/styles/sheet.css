@@ -183,7 +183,7 @@ details.plan-criteria:not([open]) { padding-block: var(--sp-1); }
 .repair-criteria .plan-net-tolerance { padding: var(--sp-1) 0 0 var(--sp-4); }
 .repair-criteria .seg-btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); }
 .repair-criteria .field .seg--fill { display: flex; width: 100%; flex-direction: row; flex-wrap: nowrap; }
-.repair-criteria .field .seg--fill .seg-btn { min-width: 0; flex: 1 1 auto; padding-inline: var(--sp-1); }
+.repair-criteria .field .seg--fill .seg-btn { min-width: 0; flex: 1 1 0; padding-inline: var(--sp-1); }
 .plan-run { gap: var(--sp-2) var(--sp-3); }
 .plan-running { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 600; color: var(--info-fg); }
 .plan-running::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }

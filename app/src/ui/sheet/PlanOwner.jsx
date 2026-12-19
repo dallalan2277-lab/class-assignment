@@ -47,9 +47,28 @@ function emphasisText(emphasis) {
     .map(({ key, label }) => label + ' ' + STRENGTH[emphasis[key]]).join(' · ') || '모두 보통';
 }
 
-function RunOptions({ control, resize, anyScore }) {
-  const { resizeLevel, emphasis, history, locked, patchAuto } = control;
+function BalanceFields({ control, resize, anyScore, onChange }) {
+  const { emphasis, locked } = control;
   const choices = EMPHASIS.filter(({ key }) => (key !== 'academic' || anyScore) && (key !== 'net' || !resize));
+  return (
+    <div class="plan-settings">
+      {choices.map(({ key, label }) => (
+        <div class="field" key={key}>
+          <span class="field-label" id={`emphasis-${key}`}>{label}</span>
+          <SlidingSeg class="seg--fill" aria-labelledby={`emphasis-${key}`} value={emphasis[key] ?? 'normal'}
+            options={Object.entries(STRENGTH).filter(([v]) => key === 'academic' || v !== 'off')
+              .map(([value, label]) => ({ value, label, disabled: locked }))}
+            onChange={value => {
+              if (!locked && value !== (emphasis[key] ?? 'normal')) onChange(key, value);
+            }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ResizeOptions({ control, resize, anyScore }) {
+  const { resizeLevel, emphasis, history, locked, patchAuto } = control;
   return (
     <>
       {resize && (
@@ -72,22 +91,8 @@ function RunOptions({ control, resize, anyScore }) {
       )}
       <details class="panel panel--muted plan-criteria" key="balance" data-testid="balance-emphasis">
         <summary><span><strong>균형에서 더 볼 것</strong> <span class="small muted">{emphasisText(emphasis)}</span></span></summary>
-        <div class="plan-settings">
-          {choices.map(({ key, label }) => (
-            <div class="field" key={key}>
-              <span class="field-label" id={`emphasis-${key}`}>{label}</span>
-              <SlidingSeg class="seg--fill" aria-labelledby={`emphasis-${key}`} value={emphasis[key] ?? 'normal'}
-                options={Object.entries(STRENGTH).filter(([v]) => key === 'academic' || v !== 'off')
-                  .map(([value, label]) => ({ value, label, disabled: locked }))}
-                onChange={value => {
-                  if (!locked && value !== (emphasis[key] ?? 'normal')) {
-                    patchAuto({ emphasis: { ...emphasis, [key]: value }, resizeHistory: null });
-                  }
-                }} />
-            </div>
-          ))}
-        </div>
-        {!resize && <p class="small muted">종합점수는 반마다 양수와 음수를 모두 더한 값입니다. 가장 높은 반과 낮은 반의 차이를 0~1점으로 줄이는 것이 목표입니다.</p>}
+        <BalanceFields control={control} resize={resize} anyScore={anyScore}
+          onChange={(key, value) => patchAuto({ emphasis: { ...emphasis, [key]: value }, resizeHistory: null })} />
         {resize && resizeLevel === 'minimum'
           ? <p class="small muted">‘가장 적게 옮기기’에서는 옮기는 학생 수가 같은 방법들 사이에서만 이 선택을 따릅니다.</p> : null}
         <p class="small muted">하나를 강하게 하면 다른 균형은 그만큼 덜 맞을 수 있고, 이미 고르게 맞은 항목은 더 나아지지 않을 수 있습니다. 이 선택은 저장되지 않고, 화면을 다시 열면 모두 '보통'으로 돌아갑니다.</p>
@@ -113,9 +118,9 @@ export function useAutoAssign({ auto, setAuto, backend, students, relations, ana
   const { resize } = analysis.plan;
   const mode = resize ? 'resize' : analysis.settings.mode;
   const runLabel = resize ? '학급 수 변경 재편성' : mode === 'repair' ? '자동 보정' : '자동 편성';
-  const emphasis = { ...auto.emphasis };
+  const emphasis = { ...(resize ? auto.emphasis : rawSettings?.emphasis) };
   if (!students.some(s => typeof s.score === 'number')) emphasis.academic = 'normal';
-  if (mode !== 'full') delete emphasis.net;
+  if (resize) delete emphasis.net;
   const patchAuto = (patch) => setAuto((a) => ({ ...a, ...(typeof patch === 'function' ? patch(a) : patch) }));
   const sig = useMemo(() => sheetSig(students, relations, rawSettings), [students, relations, rawSettings]);
   // 새 반만 손으로 고쳤을 때는 같은 기초 자료로 돌린 결과를 계속 비교할 수 있다.
@@ -231,7 +236,8 @@ export function PlanActionBar({ isOwner, analysis, rawSettings, offline, control
               {props.anyScore && (eff.repair.limitAcademic ? ' · 반 평균 변화 폭 제한' : ' · 반 평균 제한 없음')}
               {eff.repair.resolvePreferred && ' · 되도록 조건 풀기'}{eff.repair.relieveBurden && ' · 지도 부담 줄이기'} · {extraSettingsText(eff.repair, analysis.total)}</p>
           </> : <p>정원과 필수 조건을 지키면서 반을 처음부터 다시 짭니다. 대부분의 학생이 바뀝니다.</p>}
-          {(resize || !repair) && <RunOptions control={control} resize={resize} anyScore={props.anyScore} />}
+          {resize ? <ResizeOptions control={control} resize={resize} anyScore={props.anyScore} />
+            : <p>균형 중요도 · {emphasisText(control.emphasis)}</p>}
           <p>계산만 먼저 하고 표에는 바로 반영하지 않습니다.</p>
           {!canRun.ok && <p class="field-error">입력 내용이 바뀌었습니다. 편성 전 확인할 내용을 살펴보세요.</p>}
         </ConfirmModal>}
@@ -316,6 +322,19 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
               options={[{ value: 'score', label: '성적(높을수록 좋음)', disabled: locked }, { value: 'rank', label: '석차(낮을수록 좋음)', disabled: locked }]} />
           </div>
         </div>
+        {!resize && <section class="panel panel--muted repair-criteria" data-testid="balance-emphasis" aria-labelledby="balance-title">
+          <h3 id="balance-title" class="field-label">균형 중요도</h3>
+          <BalanceFields control={control} anyScore={anyScore}
+            onChange={(key, value) => save({ emphasis: { ...rawSettings?.emphasis, [key]: value } })} />
+          <p class="small muted">{!repair
+            ? '종합점수는 반마다 양수와 음수를 모두 더한 값입니다. 최고 반과 최저 반의 차이를 0~1점으로 줄이는 것이 목표입니다.'
+            : softOff || softMoveBudget === 0
+              ? '추가 이동이 꺼져 있어 중요도가 보정에 적용되지 않습니다. 아래 보정 기준에서 추가 이동을 허용해 주세요.'
+              : '꼭 고칠 문제를 먼저 풀고, 추가 이동 한도 안에서 중요도에 따라 균형을 맞춥니다.'}</p>
+          {repair && !softOff && !relieveBurden && <p class="small muted">지도 부담은 아래 보정 기준에서 ‘줄이기’를 선택하면 적용됩니다.</p>}
+          {repair && anyScore && eff.repair.limitAcademic && control.emphasis.academic === 'off'
+            && <p class="small muted">성적을 안 봐도 반 평균 변화 폭 제한은 지킵니다.</p>}
+        </section>}
         {resize ? <p class="small muted">학급 수가 바뀌면 보정 기준 대신 ‘옮기는 정도’를 재편성을 시작할 때 고릅니다.</p> : repair ? (
           <details class="panel panel--muted plan-criteria repair-criteria" data-testid="repair-criteria">
             <summary>
@@ -388,7 +407,7 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
                   {budgetInvalid && <p id="plan-budget-error" class="field-error" role="alert">0~50 사이의 정수를 넣어 주세요. 아직 저장되지 않았습니다.</p>}
                   <p class="small muted" id="plan-budget-hint">{softOff
                     ? '되도록 요청과 지도 부담을 모두 꺼서 더 옮기지 않습니다.'
-                    : '꼭 고칠 문제를 푼 뒤, 되도록 요청과 지도 부담을 합쳐 이 인원 안에서만 더 옮깁니다.'}</p>
+                    : '꼭 고칠 문제를 푼 뒤, 되도록 요청과 반별 균형을 위해 이 인원 안에서만 더 옮깁니다.'}</p>
                 </div>
               </section>
             </div>

@@ -65,7 +65,7 @@ function runInWorker(message, { workerFactory, timeLimitMs, onProgress, signal }
  * @param {{ timeLimitMs?, onProgress?, workerFactory?, signal?, seed?, resizeLevel?, emphasis? }} opts
  * @returns 설계 3.3 의 모양
  */
-export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, workerFactory = defaultWorker, signal = null, seed = 1, resizeLevel = 'compromise', emphasis = {} } = {}) {
+export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, workerFactory = defaultWorker, signal = null, seed = 1, resizeLevel = 'compromise', emphasis = sheet?.settings?.emphasis ?? {} } = {}) {
   const { students = [], relations = [], settings = null } = sheet ?? {};
   const before = analyzeSheet({ students, relations, settings });
   const impossible = before.canRun.blockers.filter(b => b.infeasible).map(b => b.text);

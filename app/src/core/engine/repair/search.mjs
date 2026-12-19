@@ -1,4 +1,5 @@
 import { add, counts, within, meanWithin, problems, burdenAmounts, candidate, better, drift } from './model.mjs';
+import { balancePolicy, balanceSwaps } from './balance.mjs';
 
 const expired = end => performance.now() >= end;
 const legal = (m, x, rows, limits) => rows.every((r, c) => within(r, limits[c]))
@@ -143,6 +144,7 @@ export function search(m, limits, end, firstOnly = false) {
 
 export function soften(m, limits, hard, criteria, end, shouldCancel) {
   const budget = criteria.softMoveBudget;
+  const policy = balancePolicy(m, criteria);
   const active = p => typeof p === 'number' ? criteria.resolvePreferred : criteria.relieveBurden;
   const skipped = [];
   let current = hard, resolvedCount = 0, movedCount = 0;
@@ -174,9 +176,13 @@ export function soften(m, limits, hard, criteria, end, shouldCancel) {
       // 한도 밖의 교환도 위와 같은 해소·부분 감소·안전 기준으로 판정한다.
       if (moved > budget) { blockedByBudget = true; return; }
       const cost = m.units.reduce((n, u) => n + (trial[u.index] !== current.x[u.index] ? u.size : 0), 0);
-      const ratio = solved / cost, relief = reduction / cost;
+      const priority = policy ? targetsToSolve.reduce((sum, p) => {
+        if (next.has(p)) return sum;
+        return sum + (typeof p === 'number' ? 1 : policy.burden);
+      }, 0) : solved;
+      const ratio = priority / cost, relief = reduction / cost;
       if (best && (ratio < best.ratio || (ratio === best.ratio && relief < best.relief))) return;
-      const delta = drift(m, totals);
+      const delta = policy ? policy.score(trial, policy.measure(totals)) : drift(m, totals);
       if (best && ratio === best.ratio && relief === best.relief && delta >= best.delta - 1e-8) return;
       best = { x: trial.slice(), moved, ratio, relief, delta, solved };
     }
@@ -216,7 +222,9 @@ export function soften(m, limits, hard, criteria, end, shouldCancel) {
       }
       // 맞교환보다 효율이 높을 수 있는 경우 세 반 순환도 비교한다.
       // 한 번의 순환이라도 이미 바꾼 학생은 추가 한도에서 중복 계산하지 않는다.
-      if (!best || (budget >= 3 && best.ratio * 3 <= targetsToSolve.length)) {
+      const maxPriority = targetsToSolve.reduce((sum, p) =>
+        sum + (policy && typeof p !== 'number' ? policy.burden : 1), 0);
+      if (!best || (budget >= 3 && best.ratio * 3 <= maxPriority)) {
         let checked = 0;
         outer: for (const a of targets) {
           if (m.units[a].fixedClass >= 0) continue;
@@ -248,6 +256,12 @@ export function soften(m, limits, hard, criteria, end, shouldCancel) {
     resolvedCount += best.solved;
     movedCount = best.moved;
     if (skipped.length) break;
+  }
+  if (policy && movedCount + 2 <= budget && !expired(end) && !shouldCancel?.()) {
+    const result = balanceSwaps(m, limits, hard, current, criteria, policy, end, shouldCancel);
+    current = result.current;
+    movedCount = result.moved;
+    if (result.timedOut) skipped.push({ code: 'TIME_LIMIT' });
   }
   const has = code => skipped.some(s => s.code === code);
   if (!has('BUDGET') && (!budget || (movedCount === budget && [...problems(m, current.x, counts(m, current.x))].some(active)))) skipped.push({ code: 'BUDGET' });

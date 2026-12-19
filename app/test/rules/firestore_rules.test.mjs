@@ -243,6 +243,10 @@ test('편성 설정: 담당자만 모양에 맞게 바꾸고, 담임은 못 바�
   await assertSucceeds(db.doc('rooms/main').update({ settings: SETTINGS }));
   await assertSucceeds(db.doc('rooms/main').update({ settings: { classCount: 6, mode: 'full', scoreKind: 'score' } }));
   await assertSucceeds(db.doc('rooms/main').update({ title: '1학년 반편성(가상)', settings: { classCount: 5, mode: 'repair', scoreKind: 'rank', repair: { softMoveBudget: 4 } } }));
+  await assertSucceeds(db.doc('rooms/main').update({ settings: { ...SETTINGS, emphasis: { academic: 'off', burden: 'weak', net: 'strong', mixing: 'normal' } } }));
+  for (const emphasis of [{ net: 'off' }, { mixing: 5 }, { other: 'weak' }, { academic: 'invalid' }, { burden: 'off' }]) {
+    await assertFails(db.doc('rooms/main').update({ settings: { ...SETTINGS, emphasis } }));
+  }
   for (const netTolerance of [1, 7, 15]) {
     await assertSucceeds(db.doc('rooms/main').update({ settings: { ...SETTINGS, repair: { netTolerance } } }));
     assert.equal((await db.doc('rooms/main').get()).data().settings.repair.netTolerance, netTolerance);

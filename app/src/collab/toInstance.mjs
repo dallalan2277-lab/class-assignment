@@ -127,7 +127,7 @@ export function capacity(n, k, baseSize) {
   return { minSize: Math.max(1, Math.floor(n / k)), maxSize: Math.ceil(n / k) };
 }
 
-// 표나 방 설정에 기록하지 않고 이번 계산에 쓸 복사본에만 적용한다.
+// 공유 설정의 중요도를 계산용 가중치에 반영한다. 기본 가중치는 바꾸지 않는다.
 const EMPHASIS = {
   academic: { weights: ['acadDev', 'acadTop', 'acadMid', 'acadLow', 'acadMissing'], factors: { off: 0, weak: 0.2, normal: 1, strong: 3 } },
   burden: { weights: ['neg', 'N', 'g-4', 'g-3', 'g-2', 'g-1'], factors: { weak: 0.25, normal: 1, strong: 2 } },
@@ -212,6 +212,8 @@ export function makeInstance(norm, relations, eff, emphasis = {}) {
   };
   // 첫 안은 기존 가중치로 계산한다. 전체 편성에서만 여러 안과 맞교환 결과를 비교한다.
   if (!repair) instance.fullBalance = { net: ['weak', 'strong'].includes(emphasis.net) ? emphasis.net : 'normal' };
+  // 보정은 성적 '안 봄'이어도 별도 반 평균 제한을 검사할 수 있게 원래 성적을 남긴다.
+  if (repair && !resize) instance.repairBalance = { ...emphasis };
   if (resize) instance.resize = { baseAssignment, current: assignment, emphasis };
   if ((resize || !repair) && emphasis.academic === 'off') {
     instance.academic = { enabled: false };

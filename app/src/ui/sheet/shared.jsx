@@ -207,6 +207,7 @@ export function settingsPatch(raw, eff, patch) {
     mode: base.mode === 'repair' || base.mode === 'full' ? base.mode : (eff?.mode ?? 'full'),
     scoreKind: base.scoreKind === 'rank' || base.scoreKind === 'score' ? base.scoreKind : (eff?.scoreKind ?? 'score'),
     ...(base.repair ? { repair: base.repair } : {}),
+    ...(base.emphasis ? { emphasis: base.emphasis } : {}),
     ...patch,
   };
   out.classCount = clamp(out.classCount);

@@ -198,7 +198,8 @@ export function connectBackend(loc = globalThis.location) {
       const s = settings ?? {};
       const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
       const repair = s.repair ? pick(s.repair, ['sizeTolerance', 'genderTolerance', 'limitAcademic', 'softMoveBudget', 'netTolerance', 'resolvePreferred', 'relieveBurden']) : null;
-      const clean = { ...pick(s, ['classCount', 'mode', 'scoreKind']), ...(repair ? { repair } : {}) };
+      const emphasis = s.emphasis ? pick(s.emphasis, ['academic', 'burden', 'net', 'mixing']) : null;
+      const clean = { ...pick(s, ['classCount', 'mode', 'scoreKind']), ...(repair ? { repair } : {}), ...(emphasis ? { emphasis } : {}) };
       return track(updateDoc(roomRef, { settings: clean }));
     },
 

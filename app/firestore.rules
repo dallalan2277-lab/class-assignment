@@ -82,10 +82,19 @@ service cloud.firestore {
         && r.get('resolvePreferred', true) is bool
         && r.get('relieveBurden', true) is bool;
     }
+    function validEmphasis(e) {
+      return e is map
+        && e.keys().hasOnly(['academic', 'burden', 'net', 'mixing'])
+        && e.get('academic', 'normal') in ['off', 'weak', 'normal', 'strong']
+        && e.get('burden', 'normal') in ['weak', 'normal', 'strong']
+        && e.get('net', 'normal') in ['weak', 'normal', 'strong']
+        && e.get('mixing', 'normal') in ['weak', 'normal', 'strong'];
+    }
     function validSettings(s) {
       return s is map
         && s.keys().hasAll(['classCount', 'mode', 'scoreKind'])
-        && s.keys().hasOnly(['classCount', 'mode', 'scoreKind', 'repair'])
+        && s.keys().hasOnly(['classCount', 'mode', 'scoreKind', 'repair', 'emphasis'])
+        && (!('emphasis' in s) || validEmphasis(s.emphasis))
         && s.classCount is int && s.classCount >= 2 && s.classCount <= 20
         && s.mode in ['full', 'repair']
         && s.scoreKind in ['score', 'rank']

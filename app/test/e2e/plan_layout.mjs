@@ -212,9 +212,8 @@ try {
   await settings.click();
   await panel.getByRole('button', { name: '전체 자동 편성' }).click();
   await page.getByTestId('resize-notice').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await run.click();
   await criteria.waitFor();
+  await criteria.getByRole('group', { name: '종합점수' }).waitFor();
   assert.equal(await page.getByTestId('resize-level').count(), 0);
   await capture('f');
   assert.deepEqual(problems, []);

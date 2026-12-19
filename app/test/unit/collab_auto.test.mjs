@@ -543,14 +543,56 @@ for (const mode of ['full', 'minimum', 'compromise', 'balance']) {
   });
 }
 
-test('균형 선택 · 같은 학급 수 보정은 선택을 무시하고 필수 분리 맞교환 2명 유지', async () => {
+test('균형 선택 · 같은 학급 수 보정은 중요도를 전달하고 필수 분리 맞교환 2명 유지', async () => {
   const sheet = { students: small(), settings: REPAIR3, relations: [{ id: 'r', type: 'must_separate', members: ['s1', 's7'] }] };
   const workerFactory = factory();
   const before = await runAuto(sheet, { workerFactory });
   const emphasis = { academic: 'off', burden: 'strong', mixing: 'weak', net: 'strong' };
   assert.equal(before.summary.baseMovedCount, 2);
   assert.deepEqual(await runAuto(sheet, { workerFactory, emphasis }), before);
-  assert.deepEqual(buildInstance(sheet, { emphasis }), buildInstance(sheet));
+  assert.deepEqual(buildInstance(sheet, { emphasis }).instance.repairBalance, emphasis);
+});
+
+test('보정 · 종합점수 중요도와 추가 이동 한도, 성적 안 봄과 별도 평균 제한', async () => {
+  const students = small(8, 2).map((s, i) => ({ ...s, grade: [1, 0, 0, 0, 0, -1, 0, 0][i],
+    gender: '남', score: i === 0 || i === 5 ? 100 : 0 }));
+  async function run(net, softMoveBudget, limitAcademic = false, relations = []) {
+    const settings = { mode: 'repair', classCount: 2, emphasis: { net, academic: 'off', burden: 'weak' },
+      repair: { softMoveBudget, limitAcademic } };
+    const result = await runAuto({ students, settings, relations }, { workerFactory: factory() });
+    assert.ok(result.ok, result.message);
+    assert.equal(result.summary.hardAfter, 0);
+    return result;
+  }
+  for (const n of [0, 1]) assert.equal((await run('strong', n)).summary.baseMovedCount, 0);
+  assert.equal((await run('weak', 2)).summary.baseMovedCount, 0);
+  assert.equal((await run('strong', 2, true)).summary.baseMovedCount, 0);
+  const plan = await run('strong', 2);
+  assert.equal(plan.summary.baseMovedCount, 2);
+  assert.equal(plan.assignment.s0, plan.assignment.s5);
+  const fixed = [0, 5].map(i => ({ id: 'f' + i, type: 'fixed', members: ['s' + i], classNo: students[i].baseClass }));
+  assert.equal((await run('strong', 2, false, fixed)).summary.baseMovedCount, 0);
+  assert.equal((await run('strong', 2, false, [{ id: 'sep', type: 'must_separate', members: ['s0', 's5'] }])).summary.baseMovedCount, 0);
+});
+
+test('보정 · 지도 부담, 이전 반 섞기, 성적 강하게는 해당 균형을 위해 추가 한도 안에서만 맞교환', async () => {
+  for (const key of ['burden', 'mixing', 'academic']) {
+    const students = small(8, 2).map((s, i) => ({
+      ...s, gender: '남', prevClass: key === 'mixing' ? s.baseClass : s.prevClass, number: i + 1,
+      grade: key === 'burden' && (i === 0 || i === 4) ? -1 : 0,
+      score: key === 'academic' ? (s.baseClass === 1 ? 100 : 0) : null,
+    }));
+    const run = async level => {
+      const emphasis = { burden: 'weak', net: 'weak', mixing: 'weak', academic: 'off', [key]: level };
+      const settings = { classCount: 2, mode: 'repair', emphasis, repair: { softMoveBudget: 2, limitAcademic: false } };
+      const r = await runAuto({ students, settings }, { workerFactory: factory() });
+      assert.ok(r.ok, r.message);
+      assert.equal(r.summary.hardAfter, 0);
+      return r.summary.baseMovedCount;
+    };
+    assert.equal(await run(key === 'academic' ? 'off' : 'weak'), 0, key);
+    assert.equal(await run('strong'), 2, key);
+  }
 });
 
 test('균형 선택 · 절충 지도 부담 강하게는 -3 인원을 정확히 맞춰야 한다. 별도 검사도 같은 위반을 잡는다', async () => {

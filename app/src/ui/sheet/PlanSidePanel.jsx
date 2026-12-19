@@ -263,7 +263,7 @@ export function AutoAssignView({ analysis, control, byId, goInput, openImport, o
           {result.mode === 'repair' ? (
             <p data-testid="auto-minimal">{s.minimalityProven ? '꼭 고칠 문제를 풀 때 가장 적게 옮기는 방법임을 확인했습니다.' : '꼭 고칠 문제를 풀 때, 찾은 방법 중 가장 적게 옮기는 방법을 썼습니다.'}</p>
           ) : null}
-          {s.ranges && <p class="small muted" data-testid="auto-choices">{result.choices}</p>}
+          {result.choices && <p class="small muted" data-testid="auto-choices">{result.choices}</p>}
           {s.ranges ? <div>
             <p class="small" id="plan-ranges-title">반별 차이 (가장 큰 반 − 가장 작은 반)</p>
             {/* 검토 판은 좁다. 여덟 값을 한 줄에 두면 옆으로 잘리므로 사람 수 네 칸·점수 네 칸 두 줄로 나눈다. */}
