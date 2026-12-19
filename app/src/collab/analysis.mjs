@@ -6,7 +6,7 @@ import { diagnoseBase } from '../core/validator/repairCheck.mjs';
 import { computeAcademic } from '../core/validator/validator.mjs';
 import { verifyPlan, sheetNames } from './verifyPlan.mjs';
 export { sheetNames };
-import { preferBrokenText } from '../ui/state/teacherText.mjs';
+import { preferBrokenText, sumBurdenText } from '../ui/state/teacherText.mjs';
 import { normalizeSheet, settingsFor, makeInstance, inputBlockers, classNoOf } from './toInstance.mjs';
 
 const GRADES = [-4, -3, -2, -1, 0, 1, 2, 3];
@@ -87,19 +87,23 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
     }
     problems.hard = verifyPlan({ students, relations, settings }, { editing: true }).hard;
     if (assignedRows.length) {
-      const diag = diagnoseBase(built.instance, built.assignment, null);
+      const diag = diagnoseBase(built.instance, built.assignment, eff.repair);
       for (const b of diag.prefer.broken) {
         problems.prefer.push({
           code: `${b.type}_BROKEN`, text: preferBrokenText(b, names), studentIds: b.studentIds.slice(), relationId: b.relationId, classNos: uniq(b.classIds.map(classNoOf)),
         });
       }
       if (complete) {
-        // 반마다 지도 부담 쏠림 한 건, -4 쏠림은 따로 한 건(맞교환 미리 보기가 둘을 따로 견준다). 학생은 밝히지 않는다.
-        const classesOf = (list) => uniq(list.map((w) => classNoOf(w.classId)));
-        const general = classesOf(diag.burden.filter((w) => w.grade !== -4)), worst = classesOf(diag.burden.filter((w) => w.grade === -4));
-        for (const classNo of uniq([...general, ...worst]).sort((a, b) => a - b)) {
-          if (general.includes(classNo)) problems.burden.push({ code: 'BURDEN', text: `새 ${classNo}반에 지도 부담이 고르게 나눴을 때보다 몰려 있습니다.`, studentIds: [], classNos: [classNo] });
-          if (worst.includes(classNo)) problems.burden.push({ code: 'BURDEN_WORST', text: `새 ${classNo}반에 -4 등급 학생이 고르게 나눴을 때보다 몰려 있습니다.`, studentIds: [], classNos: [classNo] });
+        // 목록은 반마다 한 줄이다. 맞교환 때는 이미 다른 쏠림이 있던 반의 새 문제도 구별한다.
+        for (const { classNo } of planClasses) {
+          const warnings = diag.burden.filter(w => classNoOf(w.classId) === classNo);
+          const items = [];
+          const add = (code, text) => items.push({ code, text, studentIds: [], classNos: [classNo] });
+          if (warnings.some(w => w.grade === -3 || w.key === 'neg')) add('BURDEN', `새 ${classNo}반에 지도 부담이 고르게 나눴을 때보다 몰려 있습니다.`);
+          if (warnings.some(w => w.grade === -4)) add('BURDEN_WORST', `새 ${classNo}반에 -4 등급 학생이 고르게 나눴을 때보다 몰려 있습니다.`);
+          const sum = warnings.find(w => w.code === 'BURDEN_SUM');
+          if (sum && eff.mode === 'repair' && !resize) add('BURDEN_SUM', sumBurdenText(sum, `새 ${classNo}반`));
+          if (items.length) problems.burden.push(items.length === 1 ? items[0] : { ...items[0], items, text: items.map(p => p.text).join(' ') });
         }
       }
     }
@@ -133,6 +137,6 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
 /** 문제 수 한 줄 요약용 숫자(화면 배지·자동 편성 요약 공용). */
 export function problemCounts(analysis) {
   const p = analysis?.plan?.problems ?? { hard: [], prefer: [], burden: [] };
-  // 지도 부담은 '몇 개 반'으로 센다(한 반에 일반 쏠림과 -4 쏠림이 함께 있어도 한 반).
+  // 지도 부담은 같은 반에 여러 종류가 함께 있어도 한 반으로 센다.
   return { hard: p.hard.length, prefer: p.prefer.length, burden: new Set(p.burden.flatMap((x) => x.classNos)).size };
 }

@@ -5,7 +5,7 @@
 import { DEFAULT_BALANCE, ENGINE_SCHEMA_VERSION } from '../core/adapter/toEngineInstance.mjs';
 import { academicSettingsFor } from '../core/importers/basePlan.mjs';
 import { resolveCriteria } from '../core/validator/repairCheck.mjs';
-import { REPAIR_CAPACITY_SLACK } from '../core/schema/schema.mjs';
+import { REPAIR_CAPACITY_SLACK, DEFAULT_NET_TOLERANCE, validNetTolerance, validSoftMoveBudget } from '../core/schema/schema.mjs';
 import { LIMITS } from './cells.mjs';
 
 /** [개정 1] 보정 방식의 필수 정원 = 기초 인원 ± REPAIR_CAPACITY_SLACK(2) */
@@ -17,7 +17,7 @@ export const classNoOf = (id) => Number(String(id).slice(1));
 export const CLASS_COUNT_MIN = 2;
 export const CLASS_COUNT_MAX = 20;
 export const DEFAULT_REPAIR = Object.freeze({
-  sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, softMoveBudget: null, resolvePreferred: true, relieveBurden: true,
+  sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, softMoveBudget: null, netTolerance: DEFAULT_NET_TOLERANCE, resolvePreferred: true, relieveBurden: true,
 });
 
 const ENGINE_TYPE = Object.freeze({
@@ -83,7 +83,8 @@ export function settingsFor(norm, settings) {
     sizeTolerance: [0, 1, 2].includes(r.sizeTolerance) ? r.sizeTolerance : DEFAULT_REPAIR.sizeTolerance,
     genderTolerance: [0, 1, 2].includes(r.genderTolerance) ? r.genderTolerance : DEFAULT_REPAIR.genderTolerance,
     limitAcademic: typeof r.limitAcademic === 'boolean' ? r.limitAcademic : DEFAULT_REPAIR.limitAcademic,
-    softMoveBudget: isInt(r.softMoveBudget) && r.softMoveBudget >= 0 && r.softMoveBudget <= 50 ? r.softMoveBudget : DEFAULT_REPAIR.softMoveBudget,
+    softMoveBudget: validSoftMoveBudget(r.softMoveBudget) ? r.softMoveBudget : DEFAULT_REPAIR.softMoveBudget,
+    netTolerance: validNetTolerance(r.netTolerance) ? r.netTolerance : DEFAULT_REPAIR.netTolerance,
     resolvePreferred: typeof r.resolvePreferred === 'boolean' ? r.resolvePreferred : DEFAULT_REPAIR.resolvePreferred,
     relieveBurden: typeof r.relieveBurden === 'boolean' ? r.relieveBurden : DEFAULT_REPAIR.relieveBurden,
   };

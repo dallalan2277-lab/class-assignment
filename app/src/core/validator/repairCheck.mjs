@@ -1,5 +1,7 @@
 // 원본과 현재 배정만으로 다시 계산한다. 반 번호와 학생 ID는 바꾸지 않는다.
 import { validateHard, balanceReport, computeAcademic } from './validator.mjs';
+import { autoMoveBudget, DEFAULT_NET_TOLERANCE, validNetTolerance } from '../schema/schema.mjs';
+import { sumBurden } from './repairBurden.mjs';
 
 export function resolveCriteria(instance, settings = {}) {
   const a = computeAcademic(instance);
@@ -9,14 +11,16 @@ export function resolveCriteria(instance, settings = {}) {
   const defaults = {
     sizeTolerance: 0, genderTolerance: 0, limitAcademic: !!a.enabled,
     academicTolerance: a.enabled ? Math.round(Math.sqrt(variance) * 5) / 100 : null,
-    softMoveBudget: 2 * Math.ceil(instance.students.filter(s => !s.excluded).length / 70),
+    softMoveBudget: autoMoveBudget(instance.students.filter(s => !s.excluded).length),
+    netTolerance: DEFAULT_NET_TOLERANCE,
     resolvePreferred: true, relieveBurden: true,
   };
   const values = { ...defaults }, invalid = [];
   for (const [key, fallback] of Object.entries(defaults)) {
     const value = settings?.[key];
     if (value == null) continue;
-    if (typeof fallback === 'boolean' ? typeof value !== 'boolean' : !Number.isFinite(value) || value < 0) {
+    const wrongType = typeof fallback === 'boolean' ? typeof value !== 'boolean' : !Number.isFinite(value) || value < 0;
+    if (wrongType || (key === 'netTolerance' && !validNetTolerance(value))) {
       invalid.push(key);
     } else values[key] = value;
   }
@@ -42,10 +46,17 @@ export function isBaseComplete(instance, baseAssignment) {
 export function diagnoseBase(instance, baseAssignment, criteria) {
   const complete = isBaseComplete(instance, baseAssignment).ok;
   const hard = validateHard(instance, baseAssignment ?? {});
-  const { perClass, warnings } = balanceReport(instance, baseAssignment ?? {}, { hard });
+  const { perClass, totals, warnings } = balanceReport(instance, baseAssignment ?? {}, { hard });
   // [D-017] 지도 부담 집중은 고르게 나눴을 때보다 "많은" 반만 센다(적은 반은 부담이 몰린 것이 아니다).
   const burden = warnings.filter(w => w.count > w.expected && ((w.code === 'EXTREME_CONCENTRATION' && (w.grade === -3 || w.grade === -4))
     || (w.code === 'POS_NEG_COUNT_IMBALANCE' && w.key === 'neg')));
+  // 공통 균형 경고와 분리한다. 두 기준을 함께 넘어도 반당 한 건이다.
+  const n = instance.students.filter(s => !s.excluded).length;
+  const sums = { N: totals.N, net: totals.P - totals.N };
+  for (const row of perClass) {
+    const amount = sumBurden(row, sums, n, criteria?.netTolerance ?? DEFAULT_NET_TOLERANCE);
+    if (amount.excess) burden.push({ code: 'BURDEN_SUM', classId: row.classId, ...amount });
+  }
   const broken = [];
   for (const { type, members, relationId } of instance.relations) {
     if (type !== 'PREFER_TOGETHER' && type !== 'PREFER_SEPARATE') continue;
@@ -62,7 +73,8 @@ export function diagnoseBase(instance, baseAssignment, criteria) {
 }
 
 // 같은 쌍이 통째로 다른 반으로 옮겨 가도 충돌이 해결된 것은 아니다.
-const key = v => JSON.stringify([v.code ?? v.type, v.relationId, v.studentIds, v.gender, v.grade, v.studentIds ? null : v.classId]);
+const key = v => v.code === 'BURDEN_SUM' ? JSON.stringify([v.code, v.classId])
+  : JSON.stringify([v.code ?? v.type, v.relationId, v.studentIds, v.gender, v.grade, v.studentIds ? null : v.classId]);
 function difference(before, after) {
   const old = new Set(before.map(key)), now = new Set(after.map(key));
   return { before, after, resolved: before.filter(v => !now.has(key(v))),
@@ -88,9 +100,12 @@ function compare(before, after, criteria) {
   const academicDrift = perClass.reduce((sum, row) => sum + row.academicDrift, 0);
   const drift = perClass.reduce((sum, { before: p, after: q }) =>
     sum + Math.abs(q.size - p.size) + Math.abs(q.M - p.M) + Math.abs(q.F - p.F), academicDrift);
+  const burden = difference(before.burden, after.burden);
+  burden.reduced = burden.remaining.filter(v => v.code === 'BURDEN_SUM'
+    && v.excess < burden.before.find(b => key(b) === key(v)).excess);
   return { academicDrift, drift, hard: difference(before.hard.violations, after.hard.violations),
     prefer: difference(before.prefer.broken, after.prefer.broken),
-    burden: difference(before.burden, after.burden), perClass, criteriaCheck: { ok: !violations.length, violations } };
+    burden, perClass, criteriaCheck: { ok: !violations.length, violations } };
 }
 
 // 반을 꼭짓점, 학생 이동을 화살표로 본다. 짧은 순환부터 꺼내고 남은 경로를 잇는다.
@@ -132,6 +147,7 @@ const reasonsOf = d => [
     ...(v.classId && { classId: v.classId }) })),
   ...d.prefer.resolved.map(v => ({ code: v.type + '_RESOLVED', relationId: v.relationId, studentIds: v.studentIds })),
   ...d.burden.resolved.map(v => ({ code: 'BURDEN_RELIEVED', classId: v.classId })),
+  ...d.burden.reduced.map(v => ({ code: 'BURDEN_REDUCED', classId: v.classId })),
 ];
 
 function describe(instance, base, before, all, moves, criteria) {
@@ -192,12 +208,14 @@ function describe(instance, base, before, all, moves, criteria) {
     const kind = group.length === 1 ? 'move' : !closed || classIds.length !== group.length ? 'chain'
       : group.length === 2 ? 'swap' : 'cycle';
     const reasons = reasonsOf(diff);
+    const relieved = [...diff.burden.resolved, ...diff.burden.reduced];
     const roles = Object.fromEntries(group.map(m => {
       const party = reasons.some(r => r.studentIds?.includes(m.studentId))
         || diff.hard.resolved.some(v => !v.studentIds && (v.count > v.max ? m.fromClassId : m.toClassId) === v.classId
           && (!v.gender || instance.students.find(s => s.studentId === m.studentId)?.gender === v.gender))
-        || diff.burden.resolved.some(v => {
+        || relieved.some(v => {
           const grade = instance.students.find(s => s.studentId === m.studentId)?.schoolLifeGrade;
+          if (v.code === 'BURDEN_SUM') return (grade < 0 && m.fromClassId === v.classId) || (grade > 0 && m.toClassId === v.classId);
           return (v.count > v.expected ? m.fromClassId : m.toClassId) === v.classId
             && (v.key === 'neg' ? grade < 0 : grade === v.grade);
         });

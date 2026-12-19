@@ -4,7 +4,7 @@
 import { SlidingSeg } from './common.jsx';
 import { useState } from 'preact/hooks';
 import { actions, selectors } from '../state/appStore.mjs';
-import { criteriaSummaryText, academicSubject, academicWord, genderToleranceNote, criteriaInvalidText, RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
+import { criteriaSummaryText, academicSubject, academicWord, genderToleranceNote, criteriaInvalidText, RUNNING_LOCK_TEXT, burdenCriteriaText } from '../state/teacherText.mjs';
 
 const TOL = [[0, '그대로'], [1, '±1명'], [2, '±2명']];
 const fmtNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v * 100) / 100) : '');
@@ -20,19 +20,19 @@ function Seg({ label, value, options, onPick, disabled }) {
 }
 
 /** 숫자 칸: 바뀐 값을 칸에서 벗어날 때(또는 Enter) 저장한다. 빈 칸·잘못된 값은 저장하지 않고 되돌린다. */
-function NumberInput({ id, value, placeholder, onCommit, disabled, step = '0.1', integer = false }) {
+function NumberInput({ id, value, placeholder, onCommit, disabled, step = '0.1', integer = false, max }) {
   const [text, setText] = useState(null);
   const shown = text ?? (value === null || value === undefined ? '' : String(value));
   const commit = () => {
     if (text === null) return;
     const v = Number(text);
     setText(null);
-    if (text.trim() === '' || !Number.isFinite(v) || v < 0 || (integer && !Number.isInteger(v))) return;
+    if (text.trim() === '' || !Number.isFinite(v) || v < 0 || (max != null && v > max) || (integer && !Number.isInteger(v))) return;
     if (v !== value) onCommit(v);
   };
   return (
     <input
-      id={id} class="input input--narrow num" type="number" min="0" step={step} inputMode={integer ? 'numeric' : 'decimal'} value={shown} placeholder={placeholder} disabled={disabled}
+      id={id} class="input input--narrow num" type="number" min="0" max={max} step={step} inputMode={integer ? 'numeric' : 'decimal'} value={shown} placeholder={placeholder} disabled={disabled}
       onInput={(e) => setText(e.currentTarget.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
     />
   );
@@ -101,20 +101,17 @@ export function RepairCriteriaPanel({ state, diag }) {
             {budgetMode === 'custom' ? (
               <div class="row">
                 <label class="strong" for="s3-soft-budget" style={{ minWidth: '12rem' }}>최대 몇 명까지</label>
-                <NumberInput id="s3-soft-budget" value={settings.softMoveBudget} step="1" integer disabled={running || softOff} onCommit={(v) => set({ softMoveBudget: v })} />
+                <NumberInput id="s3-soft-budget" value={settings.softMoveBudget} step="1" integer max={50} disabled={running || softOff} onCommit={(v) => set({ softMoveBudget: v })} />
                 <span class="small muted">명</span>
               </div>
             ) : null}
             <p class="small muted">{softOff
               ? '위 두 가지를 모두 끄면 꼭 고쳐야 할 문제만 풀고 더 옮기지 않습니다.'
-              : '꼭 고쳐야 할 문제를 푼 다음, 위에서 켠 것(되도록 떨어뜨리기·함께 두기 요청, 지도 부담 쏠림)을 줄일 수 있을 때만 이 인원 안에서 더 옮깁니다. 문제 수가 실제로 줄지 않거나 새 문제가 생기는 이동은 하지 않습니다.'}</p>
+              : '꼭 고쳐야 할 문제를 푼 다음, 새 문제를 만들지 않으면서 요청을 더 지키거나 지도 부담을 덜 수 있을 때만 더 옮깁니다. 합계가 허용 폭에 가까워지는 교환도 포함합니다.'}</p>
           </div>
           <div class="banner banner--neutral">
-            <p class="banner-title">'지도 부담이 몰린 반'은 이렇게 봅니다(바꿀 수 없음)</p>
-            <ul>
-              <li>−3 학생 수가 고르게 나눴을 때보다 많을 때</li>
-              <li>음(−) 등급 학생 수가 고르게 나눴을 때보다 2명 이상 많을 때</li>
-            </ul>
+            <p class="banner-title">지도 부담이 몰린 반을 찾는 기준</p>
+            <p>{burdenCriteriaText(shownCriteria)}</p>
           </div>
         </div>
       </details>

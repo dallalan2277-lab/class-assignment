@@ -114,13 +114,43 @@ test('계산 중 취소와 무응답 강제 종료', async (t) => {
   assert.equal(ended, 2);
 });
 
-test("16번(정한 동작): 지도 부담은 '부담이 몰린 반' 단위로 센다 — 한 반에 경고 두 종류가 떠도 그 반 한 줄", () => {
+test("16번(정한 동작): 지도 부담은 '부담이 몰린 반' 단위로 센다 — 한 반에 경고 세 종류가 떠도 그 반 한 줄", () => {
   const s = sheet(16); for (const t of s.students.slice(0, 8)) t.grade = -3;
   const b = buildInstance(s);
-  assert.equal(diagnoseBase(b.instance, b.assignment, b.criteria).counts.burden, 2, '옛 검증기는 경고 종류마다 센다');
+  assert.equal(diagnoseBase(b.instance, b.assignment, b.criteria).counts.burden, 3, '−3 수, 음 학생 수, 합계 부담은 각각 한 건');
   const burden = analyzeSheet(s).plan.problems.burden;
   assert.equal(burden.length, 1);
   assert.deepEqual(burden[0].classNos, [1]);
+});
+
+test('종합 허용 폭에 따라 목록과 보정 결과가 일치하고, 추가 한도로 멈춘 경우만 안내한다', async () => {
+  const s = sheet(12);
+  const grades = [-2, -2, -2, 0, 0, 0, -1, -1, -1, 3, 3, 3];
+  s.students.forEach((t, i) => { t.grade = grades[i]; });
+  const run = () => runAuto(s, factory());
+  const [issue] = analyzeSheet(s).plan.problems.burden;
+  assert.equal(issue.code, 'BURDEN_SUM');
+  assert.doesNotMatch(issue.text, /등급|성적|석차|점/);
+  for (const softMoveBudget of [0, 1]) {
+    s.settings.repair.softMoveBudget = softMoveBudget;
+    const r = await run();
+    assert.equal(r.status, 'NO_CHANGE_NEEDED');
+    assert.match(r.message, /추가 이동 한도를 다 써서 지도 부담 쏠림 1개 반/);
+    assert.match(r.summary.burdenBudgetNote, /한도를 늘려/);
+  }
+  s.settings.repair.netTolerance = 7;
+  assert.deepEqual(analyzeSheet(s).plan.problems.burden, []);
+  assert.equal((await run()).summary.burdenAfter, 0);
+  s.settings.repair = { softMoveBudget: 2, netTolerance: 5 };
+  const r = await run();
+  assert.deepEqual([r.summary.burdenBefore, r.summary.burdenAfter], [1, 0]);
+  assert.doesNotMatch(r.message, /추가 이동 한도/);
+  s.students.forEach((t, i) => { t.grade = [-2, -2, 0, 0, 0, 0, -1, -1, 3, 3, 3, 3][i]; });
+  s.settings.repair.netTolerance = 1;
+  const partial = await run();
+  assert.deepEqual([partial.summary.burdenBefore, partial.summary.burdenAfter], [1, 1]);
+  assert.match(partial.summary.burdenReductionNote, /1개 반의 합계 부담이 줄었지만/);
+  assert.match(partial.summary.burdenBudgetNote, /한도를 늘려/);
 });
 
 test('17번: 5명 꼭 같은 반은 필수 정원(6명)으로는 가능하고, 인원 유지 기준 때문에만 막힌다(BLOCKED_BY_CRITERIA)', async () => {

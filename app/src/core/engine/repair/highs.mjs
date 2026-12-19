@@ -1,5 +1,6 @@
 import { hardOk } from '../model.mjs';
-import { burdenFields, counts, within, candidate, better } from './model.mjs';
+import { burdenFields, burdenKey, counts, within, candidate, better } from './model.mjs';
+import { negativeDelta, netDeficit, NEGATIVE_TOLERANCE } from '../../validator/repairBurden.mjs';
 
 const X = (a, c) => 'x' + a + '_' + c;
 const term = (v, name) => v ? (v < 0 ? '- ' : '+ ') + Math.abs(v) + ' ' + name : '';
@@ -39,7 +40,7 @@ function lp(m, limits, phase, best) {
     }
     if (phase === 'moves') continue;
     for (const field of burdenFields) {
-      if (!m.totals[field] || m.oldProblems.has(field + c)) continue;
+      if (!m.totals[field] || m.oldProblems.has(burdenKey(field, c))) continue;
       const flag = 'b' + field + c;
       binary.push(flag);
       issues.push(term(1, flag));
@@ -47,6 +48,26 @@ function lp(m, limits, phase, best) {
       for (const sign of [1]) { // [D-017] 많은 쪽만 센다
         const expr = col(v => sign * (n * v[field] - m.totals[field] * v.size));
         row([...expr, term(-n * n, flag)], '<=', (field === 'neg' ? 2 : 1) * n - 1);
+      }
+    }
+    if (!m.oldProblems.has(burdenKey('sum', c))) {
+      // 두 부등식이 한 반의 문제 표시를 공유한다. 각 식에서 양수 계수를 다 더한 값이 가능한 최댓값의 상계다.
+      const flag = 'bsum' + c, hasNeg = 'hasNeg' + c;
+      binary.push(flag);
+      issues.push(term(1, flag));
+      for (const [delta, width] of [[negativeDelta, NEGATIVE_TOLERANCE], [netDeficit, m.netTolerance]]) {
+        const coeff = v => delta(v, m.totals, n);
+        const limit = width * n;
+        const bigM = m.units.reduce((a, u) => a + Math.max(0, coeff(u.values)), 0) - limit;
+        if (bigM <= 0) continue; // 어떤 배정도 이 폭을 넘을 수 없다.
+        const expr = [...col(coeff), term(-bigM, flag)];
+        if (delta === netDeficit) {
+          // 음 등급 학생이 없는 반만 종합 하한에서 제외한다. 전체 종합이 0이어도 검사한다.
+          binary.push(hasNeg);
+          row([...col(v => v.neg), term(-m.totals.neg, hasNeg)], '<=', 0);
+          row([...col(v => v.neg), term(-1, hasNeg)], '>=', 0);
+          row([...expr, term(bigM, hasNeg)], '<=', limit + bigM);
+        } else row(expr, '<=', limit);
       }
     }
     if (phase === 'drift') for (const field of ['sum', 'M', 'F', 'size']) {

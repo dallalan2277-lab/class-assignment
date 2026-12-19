@@ -2,7 +2,7 @@
 // 언제나 compareToBase(기초 배정안, 지금 편성안)를 다시 계산한 값으로 그린다(직접 고친 뒤에도 그대로 맞음).
 // 세 질문에 답한다: 무엇이 문제였는가 / 누구를 교환해 해결했는가 / 교환한 뒤 다른 문제는 없는가
 // 근거는 검증기 reasons 에서만 만들고, 등급·석차 값은 문장에 넣지 않는다(표의 반 평균은 숫자로만 보여 준다).
-import { violationLines, preferBrokenText, studentReasonTexts, counterpartText, EXCHANGE_KIND_TEXT, criteriaViolationText, academicWord, repairMinimalityLines, SOFT_TIME_LIMIT_TEXT, repairEditedNote, meanChangeCell } from '../state/teacherText.mjs';
+import { violationLines, preferBrokenText, studentReasonTexts, counterpartText, EXCHANGE_KIND_TEXT, criteriaViolationText, academicWord, repairMinimalityLines, SOFT_TIME_LIMIT_TEXT, repairEditedNote, meanChangeCell, burdenCriteriaText } from '../state/teacherText.mjs';
 import { actions } from '../state/appStore.mjs';
 import { ComparisonRail, warningText } from './MetricsTable.jsx';
 import { CLASSIC_GRADES_ASC as GRADES_ASC, fmtGrade, RollingNumber } from './common.jsx';
@@ -42,7 +42,7 @@ function ProblemTable({ cmp }) {
   const rows = [
     ['꼭 고쳐야 할 문제(필수 조건 위반)', cmp.hard],
     ['권장 조건 충돌', cmp.prefer],
-    ['지도 부담이 몰린 반', cmp.burden],
+    ['지도 부담 쏠림', cmp.burden],
   ];
   return (
     <div class="table-wrap">
@@ -218,6 +218,7 @@ export function RepairDashboard({ compare, ctx, L }) {
         <KeepBar kept={cmp.kept} moved={cmp.moved} />
         <p class="small muted">막대: 진한 부분 = 기초 배정 그대로({cmp.kept}명), 옅은 부분 = 바꾼 학생({cmp.moved}명).{edited ? ' 자동 보정 뒤 직접 고친 결과까지 포함한 숫자입니다.' : ''}</p>
         <MinimalityBlock meta={ctx.meta} ctx={ctx} />
+        {!edited && ctx.meta?.burdenBudgetNote ? <p class="banner banner--warn" role="status">{ctx.meta.burdenBudgetNote}</p> : null}
         {ctx.meta?.mode === 'repair' && ctx.meta.softTimeLimited ? (
           <div class="banner banner--warn" role="status">
             <p class="banner-title">{SOFT_TIME_LIMIT_TEXT}</p>
@@ -225,7 +226,7 @@ export function RepairDashboard({ compare, ctx, L }) {
           </div>
         ) : null}
         <h3>무엇이 문제였는가</h3>
-        <p class="small muted">'지도 부담이 몰린 반'은 −3 학생이나 음(−) 등급 학생이 고르게 나눴을 때보다 많은 반입니다.</p>
+        <p class="small muted">{burdenCriteriaText(compare.criteria)}</p>
         <ProblemTable cmp={cmp} />
         <ComparisonRail title="기초 배정의 학급 간 균형 비교" rows={cmp.perClass.map(p => p.before)}
           className={L.target} acad={!!unit} unit={unit} />

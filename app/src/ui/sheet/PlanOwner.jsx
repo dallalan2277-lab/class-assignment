@@ -2,6 +2,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
 import { CLASS_COUNT_MIN, CLASS_COUNT_MAX } from '../../collab/toInstance.mjs';
+import { autoMoveBudget, validSoftMoveBudget } from '../../core/schema/schema.mjs';
+import { NEGATIVE_TOLERANCE } from '../../core/validator/repairBurden.mjs';
 import { problemKey, sheetSig } from '../../collab/swapPreview.mjs';
 import { Banner, ConfirmModal, SlidingSeg } from '../components/common.jsx';
 import { RUNNING_LOCK_TEXT } from '../state/teacherText.mjs';
@@ -14,6 +16,11 @@ const PHASE = {
 };
 const TOL = [{ value: 0, label: '그대로' }, { value: 1, label: '±1명' }, { value: 2, label: '±2명' }];
 const tolText = (v, what) => (v ? `${what} ±${v}명까지` : `${what} 그대로`);
+function extraSettingsText(repair, n) {
+  if (!repair.resolvePreferred && !repair.relieveBurden) return '꼭 고칠 문제만 풀기';
+  const budget = repair.softMoveBudget ?? autoMoveBudget(n);
+  return (repair.relieveBurden ? `종합 ${repair.netTolerance}점 · ` : '') + (budget ? `추가 이동 ${budget}명까지` : '추가 이동 없음');
+}
 
 const EMPHASIS = [
   { key: 'academic', label: '성적' }, { key: 'burden', label: '지도 부담' }, { key: 'mixing', label: '이전 반 섞기' },
@@ -218,7 +225,7 @@ export function PlanActionBar({ isOwner, analysis, rawSettings, offline, control
             <p>기초 반에서 다시 시작하므로 직접 고친 새 반이 달라질 수 있습니다.</p>
             <p>{tolText(eff.repair.sizeTolerance, '반별 인원')} · {tolText(Math.max(eff.repair.genderTolerance, eff.repair.sizeTolerance), '남녀 수')}
               {props.anyScore && (eff.repair.limitAcademic ? ' · 반 평균 변화 폭 제한' : ' · 반 평균 제한 없음')}
-              {eff.repair.resolvePreferred && ' · 되도록 조건 풀기'}{eff.repair.relieveBurden && ' · 지도 부담 줄이기'}</p>
+              {eff.repair.resolvePreferred && ' · 되도록 조건 풀기'}{eff.repair.relieveBurden && ' · 지도 부담 줄이기'} · {extraSettingsText(eff.repair, analysis.total)}</p>
           </> : <p>정원과 필수 조건을 지키면서 반을 처음부터 다시 짭니다. 대부분의 학생이 바뀝니다.</p>}
           {(resize || !repair) && <RunOptions control={control} resize={resize} anyScore={props.anyScore} />}
           <p>계산만 먼저 하고 표에는 바로 반영하지 않습니다.</p>
@@ -243,6 +250,14 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
   const [err, setErr] = useState('');
   const [countDraft, setCountDraft] = useState(null);
   const [countErr, setCountErr] = useState('');
+  const [budgetDraft, setBudgetDraft] = useState(null);
+  const { softMoveBudget, netTolerance, relieveBurden, resolvePreferred } = eff.repair;
+  const autoBudget = autoMoveBudget(analysis.total);
+  const budgetMode = softMoveBudget == null ? 'auto' : softMoveBudget === 0 ? 'none' : 'custom';
+  const softOff = !relieveBurden && !resolvePreferred;
+  const budgetInvalid = budgetDraft != null && (!/^\d+$/.test(budgetDraft) || !validSoftMoveBudget(Number(budgetDraft)));
+  const netChoices = [3, 5, 7];
+  if (!netChoices.includes(netTolerance)) netChoices.push(netTolerance);
 
   const save = (patch) => {
     setErr('');
@@ -251,6 +266,17 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
   };
   /** 보정 기준 저장(담당자가 고른 값만 바꾸고 나머지는 지금 값 그대로). */
   const saveRepair = (patch) => save({ repair: { ...eff.repair, ...patch } });
+  const pickBudget = mode => {
+    if (locked || softOff || mode === budgetMode) return;
+    setBudgetDraft(null);
+    saveRepair({ softMoveBudget: mode === 'none' ? 0 : mode === 'auto' ? null : Math.min(50, Math.max(1, autoBudget)) });
+  };
+  const commitBudget = () => {
+    if (locked || softOff || budgetDraft == null || budgetInvalid) return;
+    const n = Number(budgetDraft);
+    setBudgetDraft(null);
+    if (n !== softMoveBudget) saveRepair({ softMoveBudget: n });
+  };
   const commitCount = () => {
     if (countDraft === null) return;
     const t = countDraft.trim();
@@ -287,11 +313,18 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
           </div>
         </div>
         {resize ? <p class="small muted">학급 수가 바뀌면 보정 기준 대신 ‘옮기는 정도’를 재편성을 시작할 때 고릅니다.</p> : repair ? (
-          <details class="panel panel--muted plan-criteria" data-testid="repair-criteria">
-            <summary><strong>보정 기준</strong> <span class="small muted">{tolText(eff.repair.sizeTolerance, '반별 인원')} · {tolText(Math.max(eff.repair.genderTolerance, eff.repair.sizeTolerance), '남녀 수')}{eff.repair.resolvePreferred || eff.repair.relieveBurden ? '' : ' · 꼭 고칠 문제만 풀기'}</span></summary>
+          <details class="panel panel--muted plan-criteria repair-criteria" data-testid="repair-criteria">
+            <summary>
+              <span class="repair-summary">
+                <strong>보정 기준</strong>
+                <span class="small muted">{tolText(eff.repair.sizeTolerance, '반별 인원')} · {tolText(Math.max(eff.repair.genderTolerance, eff.repair.sizeTolerance), '남녀 수')}</span>
+                <span class="small muted">{extraSettingsText(eff.repair, analysis.total)}</span>
+              </span>
+            </summary>
             <div class="stack">
-              <p class="small muted">자동 보정은 이 기준 안에서만 학생을 옮깁니다. 기준을 스스로 넓히지 않습니다. "그대로"는 반마다 인원(남녀 수)이 기초 배정과 같게 유지되는 교환만 한다는 뜻입니다.</p>
-              <div class="plan-settings">
+              <section class="plan-settings" aria-labelledby="plan-required">
+                <h3 id="plan-required">꼭 지킬 범위</h3>
+                <p class="small muted">‘그대로’를 고르면 기초 반의 인원을 유지합니다. 최대 ±2명까지 넓힐 수 있습니다.</p>
                 <div class="field">
                   <span class="field-label" id="plan-tol-size">반별 인원</span>
                   <SlidingSeg aria-labelledby="plan-tol-size" value={eff.repair.sizeTolerance} onChange={(v) => !locked && saveRepair({ sizeTolerance: v })}
@@ -309,6 +342,10 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
                       options={[{ value: true, label: '변화 폭 제한', disabled: locked }, { value: false, label: '제한 없음', disabled: locked }]} />
                   </div>
                 ) : null}
+                {eff.repair.sizeTolerance > eff.repair.genderTolerance ? <p class="small plan-note">반별 인원을 넓히면 남녀 수도 같은 폭(±{eff.repair.sizeTolerance}명)까지 함께 허용됩니다.</p> : null}
+              </section>
+              <section class="plan-settings" aria-labelledby="plan-extra">
+                <h3 id="plan-extra">더 고칠 것</h3>
                 <div class="field">
                   <span class="field-label" id="plan-soft-prefer">되도록 같은 반·다른 반 요청</span>
                   <SlidingSeg aria-labelledby="plan-soft-prefer" value={eff.repair.resolvePreferred} onChange={(v) => !locked && saveRepair({ resolvePreferred: v })}
@@ -318,10 +355,38 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
                   <span class="field-label" id="plan-soft-burden">지도 부담 쏠림</span>
                   <SlidingSeg aria-labelledby="plan-soft-burden" value={eff.repair.relieveBurden} onChange={(v) => !locked && saveRepair({ relieveBurden: v })}
                     options={[{ value: true, label: '줄이기', disabled: locked }, { value: false, label: '줄이지 않음', disabled: locked }]} />
+                  <div class="field plan-net-tolerance">
+                    <span class="field-label" id="plan-net-tolerance">종합 점수 허용 폭</span>
+                    <SlidingSeg aria-labelledby="plan-net-tolerance" aria-describedby="plan-net-hint" value={netTolerance}
+                      onChange={v => !locked && relieveBurden && saveRepair({ netTolerance: v })}
+                      options={netChoices.map(value => ({ value, label: value === 5 ? '5점(기본)' : `${value}점`, disabled: locked || !relieveBurden }))} />
+                    <p class="small muted" id="plan-net-hint">{relieveBurden
+                      ? `음 등급 학생이 있는 반에서 고르게 나눴을 때보다 음의 합계가 ${NEGATIVE_TOLERANCE}점 넘게 크거나 종합이 ${netTolerance}점 넘게 낮으면 쏠림으로 봅니다.`
+                      : '지도 부담 쏠림을 ‘줄이기’로 바꾸면 정할 수 있습니다.'}</p>
+                  </div>
                 </div>
-              </div>
-              {eff.repair.sizeTolerance > eff.repair.genderTolerance ? <p class="small plan-note">반별 인원을 넓히면 남녀 수도 같은 폭(±{eff.repair.sizeTolerance}명)까지 함께 허용됩니다.</p> : null}
-              <p class="small muted">인원을 넓혀도 반마다 꼭 지킬 정원(기초 인원 ±2명)은 그대로입니다. 되도록 요청과 지도 부담은 꼭 고칠 문제를 푼 다음, 문제가 실제로 줄 때만 몇 명 더 옮깁니다.</p>
+                <div class="field">
+                  <span class="field-label" id="plan-move-budget">추가로 옮길 학생</span>
+                  <SlidingSeg class="seg--fill" aria-labelledby="plan-move-budget" aria-describedby="plan-budget-hint" value={budgetMode} onChange={pickBudget}
+                    options={[['auto', `자동 ${autoBudget}명`], ['custom', '직접'], ['none', '더 옮기지 않음']]
+                      .map(([value, label]) => ({ value, label, disabled: locked || softOff }))} />
+                  {budgetMode === 'custom' && <div class="row">
+                    <label for="plan-budget-count">최대 인원(0~50명)</label>
+                    <input id="plan-budget-count" class="input input--narrow num" inputMode="numeric" type="number" min="0" max="50" step="1"
+                      disabled={locked || softOff} value={budgetDraft ?? String(softMoveBudget)}
+                      aria-invalid={budgetInvalid || undefined} aria-describedby={budgetInvalid ? 'plan-budget-error' : undefined}
+                      onInput={e => setBudgetDraft(e.currentTarget.value)} onBlur={commitBudget}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') { e.preventDefault(); commitBudget(); }
+                        if (e.key === 'Escape' && budgetDraft != null) { e.stopPropagation(); setBudgetDraft(null); }
+                      }} />
+                  </div>}
+                  {budgetInvalid && <p id="plan-budget-error" class="field-error" role="alert">0~50 사이의 정수를 넣어 주세요. 아직 저장되지 않았습니다.</p>}
+                  <p class="small muted" id="plan-budget-hint">{softOff
+                    ? '되도록 요청과 지도 부담을 모두 꺼서 더 옮기지 않습니다.'
+                    : '꼭 고칠 문제를 푼 뒤, 되도록 요청과 지도 부담을 합쳐 이 인원 안에서만 더 옮깁니다.'}</p>
+                </div>
+              </section>
             </div>
           </details>
         ) : null}

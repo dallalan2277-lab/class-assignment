@@ -1,6 +1,6 @@
 // BaseDiagnosis.jsx — [G2A] "무엇이 문제인가": 기초 배정안 진단(검증기 diagnoseBase 결과).
 //   꼭 고쳐야 할 문제(필수 위반) 목록 · 권장 조건 충돌 · 지도 부담이 몰린 반. 등급·석차 값은 문장에 넣지 않는다.
-import { violationLines, preferBrokenText } from '../state/teacherText.mjs';
+import { violationLines, preferBrokenText, burdenCriteriaText } from '../state/teacherText.mjs';
 import { warningText } from './MetricsTable.jsx';
 
 const MAX = 10;
@@ -33,7 +33,7 @@ export function BaseDiagnosis({ diag, names }) {
         </div>
         <div class="stack">
           <p class="row"><strong>지도 부담이 몰린 반</strong><span class={`badge ${d.counts.burden ? 'badge--warn' : 'badge--ok'}`}>{d.counts.burden}건</span></p>
-          <p class="small muted">−3 학생이나 음(−) 등급 학생이 고르게 나눴을 때보다 많은 반만 셉니다.</p>
+          <p class="small muted">{burdenCriteriaText(diag.criteria)}</p>
           <Lines items={burden} empty="지도 부담이 한 반에 몰린 곳은 없습니다." />
         </div>
       </div>

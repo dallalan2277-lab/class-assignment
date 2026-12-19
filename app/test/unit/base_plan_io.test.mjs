@@ -430,7 +430,7 @@ describe('W2-D 스키마: 새 필드 검사와 옛 자료 호환', () => {
   it('D2 기본 보정 기준은 매번 새 객체(설계 §3 값)', () => {
     const a = defaultRepairSettings();
     a.sizeTolerance = 2;
-    assert.deepEqual(defaultRepairSettings(), { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, academicTolerance: null, softMoveBudget: null, resolvePreferred: true, relieveBurden: true });
+    assert.deepEqual(defaultRepairSettings(), { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, academicTolerance: null, softMoveBudget: null, netTolerance: 5, resolvePreferred: true, relieveBurden: true });
   });
   it('D3 변조(배정 한 명 바꿈) → BASE_ASSIGNMENT_TAMPERED', () => {
     const p = fresh();
@@ -460,11 +460,16 @@ describe('W2-D 스키마: 새 필드 검사와 옛 자료 호환', () => {
     p = fresh(); p.baseAssignment = { ...p.baseAssignment, formatVersion: 2 };
     assert.ok(errCodes(p).includes('UNSUPPORTED_FORMAT'));
     assert.ok(errCodes({ ...fresh(), assignmentMode: 'auto' }).includes('SCHEMA_INVALID'));
-    for (const bad of [{ sizeTolerance: 3 }, { genderTolerance: -1 }, { academicTolerance: -0.5 }, { softMoveBudget: 1.5 }, { resolvePreferred: 'yes' }, { limitAcademic: 0 }, { extra: 1 }]) {
+    for (const bad of [{ sizeTolerance: 3 }, { genderTolerance: -1 }, { academicTolerance: -0.5 }, { softMoveBudget: 1.5 }, { softMoveBudget: -1 },
+      { netTolerance: 0 }, { netTolerance: 16 }, { netTolerance: 5.5 }, { resolvePreferred: 'yes' }, { limitAcademic: 0 }, { extra: 1 }]) {
       const q = fresh(); q.repairSettings = { ...q.repairSettings, ...bad };
       assert.ok(validateProject(q).length > 0, JSON.stringify(bad));
     }
     const ok = fresh(); ok.repairSettings = { sizeTolerance: 2, genderTolerance: 1, limitAcademic: false, academicTolerance: 2.5, softMoveBudget: 0, resolvePreferred: false, relieveBurden: false };
+    // 옛 파일은 추가 이동 한도에 상한 없이 저장됐다(공동 편집 저장만 규칙에서 50까지).
+    { const old = fresh(); old.repairSettings = { ...old.repairSettings, softMoveBudget: 51 }; assert.deepEqual(validateProject(old), []); }
+    assert.deepEqual(validateProject(ok), []);
+    ok.repairSettings.netTolerance = 15;
     assert.deepEqual(validateProject(ok), []);
   });
   it('D6 makeBaseAssignment: 키 순서와 무관한 같은 지문, 깊게 얼림', () => {

@@ -73,11 +73,12 @@ service cloud.firestore {
     // ── 편성 설정(rooms/main.settings) 모양 검사 — app/src/collab/toInstance.mjs 의 effectiveSettings 와 같은 범위 ──
     function validRepair(r) {
       return r is map
-        && r.keys().hasOnly(['sizeTolerance', 'genderTolerance', 'limitAcademic', 'softMoveBudget', 'resolvePreferred', 'relieveBurden'])
+        && r.keys().hasOnly(['sizeTolerance', 'genderTolerance', 'limitAcademic', 'softMoveBudget', 'netTolerance', 'resolvePreferred', 'relieveBurden'])
         && r.get('sizeTolerance', 0) in [0, 1, 2]
         && r.get('genderTolerance', 0) in [0, 1, 2]
         && r.get('limitAcademic', true) is bool
         && optInt(r.get('softMoveBudget', null), 0, 50)
+        && optInt(r.get('netTolerance', null), 1, 15)
         && r.get('resolvePreferred', true) is bool
         && r.get('relieveBurden', true) is bool;
     }

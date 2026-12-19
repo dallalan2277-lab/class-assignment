@@ -193,7 +193,7 @@ test('그 밖의 경로는 담당자도 거부', async () => {
 const HOMEROOM2 = 'homeroom.c@example.com';
 const hr2 = () => as('u-c2', HOMEROOM2);
 const rel = (by, extra = {}) => ({ type: 'must_separate', members: ['s1', 's2'], note: '', createdBy: by, createdAt: TS(), ...extra });
-const SETTINGS = { classCount: 5, mode: 'repair', scoreKind: 'rank', repair: { sizeTolerance: 0, genderTolerance: 1, limitAcademic: true, softMoveBudget: null, resolvePreferred: true, relieveBurden: false } };
+const SETTINGS = { classCount: 5, mode: 'repair', scoreKind: 'rank', repair: { sizeTolerance: 0, genderTolerance: 1, limitAcademic: true, softMoveBudget: null, netTolerance: 5, resolvePreferred: true, relieveBurden: false } };
 
 test('기초 반: 담당자는 만들 때 넣을 수 있고, 기초 반 없는 예전 문서의 칸 수정은 그대로 된다', async () => {
   await assertSucceeds(owner().doc(`rooms/main/members/${HOMEROOM2}`).set({ name: '3반 담임', addedAt: TS() }));
@@ -243,6 +243,10 @@ test('편성 설정: 담당자만 모양에 맞게 바꾸고, 담임은 못 바�
   await assertSucceeds(db.doc('rooms/main').update({ settings: SETTINGS }));
   await assertSucceeds(db.doc('rooms/main').update({ settings: { classCount: 6, mode: 'full', scoreKind: 'score' } }));
   await assertSucceeds(db.doc('rooms/main').update({ title: '1학년 반편성(가상)', settings: { classCount: 5, mode: 'repair', scoreKind: 'rank', repair: { softMoveBudget: 4 } } }));
+  for (const netTolerance of [1, 7, 15]) {
+    await assertSucceeds(db.doc('rooms/main').update({ settings: { ...SETTINGS, repair: { netTolerance } } }));
+    assert.equal((await db.doc('rooms/main').get()).data().settings.repair.netTolerance, netTolerance);
+  }
   for (const bad of [
     { classCount: 1, mode: 'full', scoreKind: 'score' },
     { classCount: 21, mode: 'full', scoreKind: 'score' },
@@ -253,6 +257,7 @@ test('편성 설정: 담당자만 모양에 맞게 바꾸고, 담임은 못 바�
     { classCount: 5, mode: 'full', scoreKind: 'score', extra: 1 },
     { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { sizeTolerance: 3 } },
     { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { softMoveBudget: 51 } },
+    ...[0, 16, 3.5, '5'].map(netTolerance => ({ ...SETTINGS, repair: { netTolerance } })),
     { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { limitAcademic: 'yes' } },
     { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { other: true } },
     'repair',

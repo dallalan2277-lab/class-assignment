@@ -4,6 +4,9 @@
 // - 모르는 종류가 와도 내부 표현 없이 쉬운 안내 문장으로 대신한다.
 // - 순수 함수(브라우저·Node 공용). names = { student(id) → "1반 3번 김가상", cls(id) → "1반" }
 
+import { DEFAULT_NET_TOLERANCE } from '../../core/schema/schema.mjs';
+import { NEGATIVE_TOLERANCE } from '../../core/validator/repairBurden.mjs';
+
 const MAX_NAMES = 8;
 
 function listNames(ids, names) {
@@ -233,6 +236,7 @@ export function repairReasonText(r, names) {
     case 'PREFER_SEPARATE_RESOLVED': return `${who()}: 되도록 떨어뜨려 달라는 요청(분리 권장)대로 다른 반으로 나눴습니다.`;
     case 'PREFER_TOGETHER_RESOLVED': return `${who()}: 되도록 함께 두어 달라는 요청(동반 권장)대로 같은 반으로 모았습니다.`;
     case 'BURDEN_RELIEVED': return `${cls()}에 몰려 있던 지도 부담을 덜었습니다.`;
+    case 'BURDEN_REDUCED': return `${cls()}의 합계 부담이 줄었습니다. 아직 허용 폭을 넘습니다.`;
     default: return '기초 배정안의 문제를 풀었습니다.';
   }
 }
@@ -276,6 +280,16 @@ export function changeRowsOf(comparison, names, criteria = null) {
 
 export const EXCHANGE_KIND_TEXT = Object.freeze({ swap: '맞교환', cycle: '순환 교환', chain: '연쇄 이동', move: '이동' });
 
+export function sumBurdenText(w, cls) {
+  const why = w.negativeExcess && w.netShortfall ? '음의 합계가 크고 종합이 낮습니다'
+    : w.negativeExcess ? '음의 합계가 큽니다' : '종합이 낮습니다';
+  return `${cls}은 고르게 나눴을 때보다 ${why}.`;
+}
+
+export function burdenCriteriaText(criteria) {
+  return `반 인원에 비례해 고르게 나눴을 때보다 −3·−4 학생 수나 음(−) 등급 학생 수가 많은지 봅니다. 음의 합계가 ${NEGATIVE_TOLERANCE}점 넘게 크거나 음 등급 학생이 있는 반의 종합 점수가 ${criteria?.netTolerance ?? DEFAULT_NET_TOLERANCE}점 넘게 낮으면 합계 부담을 한 건 셉니다.`;
+}
+
 /** 보정 기준 한 줄 요약(교사가 정한 값 + 자동 기본값을 푼 실제 숫자). */
 export function criteriaSummaryText(criteria, settings) {
   const parts = [];
@@ -288,6 +302,7 @@ export function criteriaSummaryText(criteria, settings) {
     else if (isNum(criteria?.academicTolerance)) parts.push(`반 평균 ${academicSubject(criteria.academicUnit)} ${fmtTol(criteria.academicTolerance, criteria.academicUnit)} 넘게 달라지지 않게`);
   }
   const extra = (criteria?.resolvePreferred || criteria?.relieveBurden) ? criteria?.softMoveBudget ?? 0 : 0;
+  if (criteria?.relieveBurden) parts.push(`종합 점수 허용 폭 ${criteria.netTolerance ?? DEFAULT_NET_TOLERANCE}점`);
   parts.push(extra ? `권장 조건·지도 부담을 덜려고 최대 ${extra}명 더 옮김` : '권장 조건·지도 부담 때문에 더 옮기지 않음');
   return parts.join(' · ');
 }
@@ -342,6 +357,10 @@ export const skippedCode = (x) => (typeof x === 'string' ? x : x?.code ?? null);
 /** 2단계(권장 조건·지도 부담 완화)를 시간이 모자라 끝까지 못 했는지. */
 export function softTimeLimited(stages) {
   return (stages?.soft?.skipped ?? []).some((x) => skippedCode(x) === 'TIME_LIMIT');
+}
+export function burdenBudgetText(stages, criteria, remaining) {
+  if (!remaining || !criteria?.relieveBurden || !stages?.soft?.skipped?.some(x => skippedCode(x) === 'BUDGET')) return '';
+  return `추가 이동 한도를 다 써서 지도 부담 쏠림 ${remaining}개 반이 남았습니다. 한도를 늘려 다시 돌리면 더 줄일 수 있는지 확인해 보세요.`;
 }
 export const SOFT_TIME_LIMIT_TEXT = '시간이 모자라 권장 조건·지도 부담 완화는 끝까지 해 보지 못했습니다.';
 

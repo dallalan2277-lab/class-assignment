@@ -197,7 +197,7 @@ export function connectBackend(loc = globalThis.location) {
     updateSettings(settings) {
       const s = settings ?? {};
       const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
-      const repair = s.repair ? pick(s.repair, ['sizeTolerance', 'genderTolerance', 'limitAcademic', 'softMoveBudget', 'resolvePreferred', 'relieveBurden']) : null;
+      const repair = s.repair ? pick(s.repair, ['sizeTolerance', 'genderTolerance', 'limitAcademic', 'softMoveBudget', 'netTolerance', 'resolvePreferred', 'relieveBurden']) : null;
       const clean = { ...pick(s, ['classCount', 'mode', 'scoreKind']), ...(repair ? { repair } : {}) };
       return track(updateDoc(roomRef, { settings: clean }));
     },

@@ -1,4 +1,4 @@
-import { add, counts, within, meanWithin, problems, candidate, better, drift } from './model.mjs';
+import { add, counts, within, meanWithin, problems, burdenAmounts, candidate, better, drift } from './model.mjs';
 
 const expired = end => performance.now() >= end;
 const legal = (m, x, rows, limits) => rows.every((r, c) => within(r, limits[c]))
@@ -148,42 +148,49 @@ export function soften(m, limits, hard, criteria, end, shouldCancel) {
   let current = hard, resolvedCount = 0, movedCount = 0;
   while (movedCount < budget && !shouldCancel?.()) {
     const x = current.x.slice(), rows = counts(m, x);
-    const old = problems(m, x, rows);
-    if (![...old].some(active)) break;
+    const amounts = burdenAmounts(m, rows);
+    const old = problems(m, x, rows, amounts);
+    const targetsToSolve = [...old].filter(active);
+    if (!targetsToSolve.length) break;
     if (expired(end)) { skipped.push({ code: 'TIME_LIMIT' }); break; }
     let best, blockedByBudget = false;
     function visit(trial, totals, moved) {
-      if (moved > budget) {
-        // 한도만 넘지 않았다면 쓸 수 있었던 교환인지 기록한다(멈춘 이유를 정확히 알리려고).
-        if (!blockedByBudget) {
-          const next = problems(m, trial, totals);
-          if (next.size < old.size && ![...next].some(p => !old.has(p)) && [...old].some(p => !next.has(p) && active(p))) blockedByBudget = true;
-        }
-        return;
+      if (moved > budget && (best || blockedByBudget)) return;
+      const after = burdenAmounts(m, totals);
+      let reduction = 0;
+      if (criteria.relieveBurden) for (let c = 0; c < m.k; c++) {
+        const prev = amounts[c], now = after[c];
+        if (now.negativeExcess > prev.negativeExcess) return;
+        // 음의 합계가 한도를 넘은 반은 양수만 보태 종합을 맞춘 것을 부담 감소로 치지 않는다.
+        // (교환 자체는 막지 않는다: 같은 교환이 권장 조건을 풀 수도 있다.)
+        if (prev.negativeExcess && now.negativeExcess === prev.negativeExcess && now.netShortfall < prev.netShortfall) continue;
+        reduction += prev.excess - now.excess;
       }
-      const next = problems(m, trial, totals);
-      if (next.size >= old.size || [...next].some(p => !old.has(p))) return;
+      const next = problems(m, trial, totals, after);
+      for (const p of next) if (!old.has(p)) return;
       // 켜 둔 종류의 문제만 센다(꺼 둔 종류가 덤으로 풀려도 순위·건수에 넣지 않는다).
-      const solved = [...old].filter(p => !next.has(p) && active(p));
-      if (!solved.length) return;
+      const solved = targetsToSolve.filter(p => !next.has(p)).length;
+      if (!solved && reduction <= 0) return;
+      // 한도 밖의 교환도 위와 같은 해소·부분 감소·안전 기준으로 판정한다.
+      if (moved > budget) { blockedByBudget = true; return; }
       const cost = m.units.reduce((n, u) => n + (trial[u.index] !== current.x[u.index] ? u.size : 0), 0);
-      const ratio = solved.length / cost;
-      if (best && ratio < best.ratio) return;
+      const ratio = solved / cost, relief = reduction / cost;
+      if (best && (ratio < best.ratio || (ratio === best.ratio && relief < best.relief))) return;
       const delta = drift(m, totals);
-      if (best && ratio === best.ratio && delta >= best.delta - 1e-8) return;
-      best = { x: trial.slice(), moved, ratio, delta, solved: solved.length };
+      if (best && ratio === best.ratio && relief === best.relief && delta >= best.delta - 1e-8) return;
+      best = { x: trial.slice(), moved, ratio, relief, delta, solved };
     }
     if (m.units.length <= 14) {
       enumerate(m, limits, end, visit, () => budget + 3, hard.x); // 한도를 조금 넘는 교환까지 보아야 '한도 때문에 멈춤'을 구분한다
     } else {
       const free = m.units.filter(u => u.fixedClass < 0);
       const targets = new Set();
-      for (const id of old) if (active(id)) {
+      for (const id of targetsToSolve) {
         if (typeof id === 'number') {
           targets.add(m.pairs[id].a);
           targets.add(m.pairs[id].b);
         } else {
-          const c = Number(id.replace(/^\D+/, ''));
+          const c = Number(id.split(':')[1]);
           for (const u of free) if (x[u.index] === c) targets.add(u.index);
         }
       }
@@ -209,7 +216,7 @@ export function soften(m, limits, hard, criteria, end, shouldCancel) {
       }
       // 맞교환보다 효율이 높을 수 있는 경우 세 반 순환도 비교한다.
       // 한 번의 순환이라도 이미 바꾼 학생은 추가 한도에서 중복 계산하지 않는다.
-      if (budget >= 3 && (!best || best.ratio * 3 <= old.size)) {
+      if (!best || (budget >= 3 && best.ratio * 3 <= targetsToSolve.length)) {
         let checked = 0;
         outer: for (const a of targets) {
           if (m.units[a].fixedClass >= 0) continue;
@@ -219,7 +226,7 @@ export function soften(m, limits, hard, criteria, end, shouldCancel) {
             if (second === from) continue;
             for (let third = 0; third < m.k; third++) {
               if (third === from || third === second) continue;
-              if (expired(end) || checked >= 150000) break outer;
+              if (expired(end) || checked >= 150000 || (budget < 3 && blockedByBudget)) break outer;
               move(m, x, rows, a, second);
               move(m, x, rows, b, third);
               if (within(rows[second], limits[second])) for (const { index: c } of groups[third]) {

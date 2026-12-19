@@ -845,17 +845,22 @@ describe('R. 가상 샌드박스 — 기존 반편성안 보정 트랙(G2A)', ()
     const d = diagnoseBase(instance, base.assignment, criteria);
     assert.equal(d.counts.hard, 3, '필수 위반 3건(필수 분리 2 + 필수 동반 1)');
     assert.equal(d.counts.prefer, 1);
-    assert.ok(d.counts.burden <= 2, `지도 부담 ${d.counts.burden}건`);
+    // [D-031] 기존 음 등급 인원 쏠림 두 건에 합계 부담 두 건이 추가된다.
+    assert.equal(d.burden.filter(w => w.code === 'BURDEN_SUM').length, 2);
+    assert.equal(d.counts.burden, 4);
     const c = new Collector(sb.project);
     c.ingestMany(sb.submissions);
     assert.equal(c.dashboard().conflicts.length, 0);
     assert.deepEqual(c.dashboard().blockers, []);
   });
 
-  it('R6. 자동 보정 결과: REPAIRED · 바뀐 학생 10명 이하 · 필수 위반 0 · 독립 검증 통과', () => {
+  it('R6. 자동 보정 결과: REPAIRED · 필수 이동 5명과 추가 한도 6명 이내 · 필수 위반 0 · 독립 검증 통과', () => {
     const r = repairResults[false];
     assert.equal(r.status, 'REPAIRED');
-    assert.ok(r.movedCount >= 2 && r.movedCount <= 10, `이동 ${r.movedCount}명`);
+    assert.equal(r.stages.hard.movedCount, 5);
+    assert.equal(r.stages.soft.budget, 6); // 136명은 50명 단위 올림 × 2명
+    assert.ok(r.stages.soft.movedCount <= r.stages.soft.budget);
+    assert.ok(r.movedCount >= 2 && r.movedCount <= 11, `이동 ${r.movedCount}명`);
     assert.deepEqual(r.verification, { valid: true, criteriaOk: true, movedCountMatches: true });
     assert.deepEqual(r.comparison.hard.after, []);
     assert.equal(r.comparison.hard.resolved.length, 3);

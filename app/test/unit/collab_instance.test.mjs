@@ -41,7 +41,10 @@ test('effectiveSettings: 설정이 없으면 기초 반이 다 있을 때 보정
   assert.deepEqual([based.classCount, based.mode, based.configured], [4, 'repair', false]);
   const partBase = small(); partBase[5].baseClass = null;
   assert.deepEqual([effectiveSettings(partBase, null).classCount, effectiveSettings(partBase, null).mode], [3, 'full'], '기초 반이 한 명이라도 비면 전체 자동');
-  assert.deepEqual(e.repair, { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, softMoveBudget: null, resolvePreferred: true, relieveBurden: true });
+  assert.deepEqual(e.repair, { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, softMoveBudget: null, netTolerance: 5, resolvePreferred: true, relieveBurden: true });
+  for (const netTolerance of [undefined, null, 0, 16, 3.5, '7']) {
+    assert.equal(effectiveSettings(students, { repair: { netTolerance } }).repair.netTolerance, 5);
+  }
   const bad = effectiveSettings(students, { classCount: 25, mode: 'mix', scoreKind: 'x', repair: { sizeTolerance: 5, softMoveBudget: -1, limitAcademic: 'yes' } });
   assert.deepEqual([bad.classCount, bad.mode, bad.scoreKind], [5, 'full', 'score']);
   assert.equal(bad.repair.sizeTolerance, 0);
@@ -93,7 +96,7 @@ test('성적 종류: 성적(높을수록 좋음)·석차(낮을수록 좋음)는
 });
 
 test('보정 방식: 학급 = 기초 반 번호, 필수 정원 = 기초 인원 ± 2, criteria = resolveCriteria', () => {
-  const sheet = { ...demo(), settings: { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { genderTolerance: 1, softMoveBudget: 3 } } };
+  const sheet = { ...demo(), settings: { classCount: 5, mode: 'repair', scoreKind: 'score', repair: { genderTolerance: 1, softMoveBudget: 3, netTolerance: 7 } } };
   const r = buildInstance(sheet);
   assert.equal(r.ok, true, r.message);
   const counts = [1, 2, 3, 4, 5].map((n) => sheet.students.filter((s) => s.baseClass === n).length);
@@ -103,6 +106,7 @@ test('보정 방식: 학급 = 기초 반 번호, 필수 정원 = 기초 인원 �
   assert.equal(r.baseAssignment.d0, `N${sheet.students[0].baseClass}`);
   assert.equal(r.criteria.genderTolerance, 1);
   assert.equal(r.criteria.softMoveBudget, 3);
+  assert.equal(r.criteria.netTolerance, 7);
   assert.equal(r.criteria.limitAcademic, true, '성적이 있으면 반 평균 제한을 적용한다');
   for (const s of sheet.students) s.score = null;
   assert.equal(buildInstance(sheet).criteria.limitAcademic, false, '성적이 없으면 반 평균 제한도 없다');

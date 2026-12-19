@@ -6,6 +6,8 @@ import { runRepair } from '../../src/core/engine/repair/index.mjs';
 import { repairModel, limitsOf } from '../../src/core/engine/repair/model.mjs';
 import { optimize } from '../../src/core/engine/repair/highs.mjs';
 import { compareToBase, diagnoseBase, isBaseComplete, resolveCriteria } from '../../src/core/validator/repairCheck.mjs';
+import { balanceReport } from '../../src/core/validator/validator.mjs';
+import { studentReasonTexts } from '../../src/ui/state/teacherText.mjs';
 import { createEngineHandler } from '../../src/worker/engine.worker.mjs';
 import { fixture, relate, randomSmall, school } from '../fixtures/repairScenarios.mjs';
 
@@ -111,7 +113,7 @@ test('7. 지도 부담 경고만 완화하며 근거에 등급·성적·메모�
   const d = fixture(['xxxx', 'xxxx'], { grades: [-3, -3, -1, -1] });
   const r = await runRepair({ ...d, criteria: { softMoveBudget: 2 } });
   assert.equal(r.movedCount, 2);
-  assert.equal(r.comparison.burden.resolved.length, 2); // [D-017] 많은 쪽(N1의 −3·음수 등급)만 센다
+  assert.equal(r.comparison.burden.resolved.length, 3); // [D-031] N1의 −3 수·음수 인원과 음 합계 초과(기대 4, 실제 8)
   assert.equal(r.comparison.burden.created.length, 0);
   const { reasons } = r.comparison.exchanges[0];
   assert.ok(reasons.every(v => v.code === 'BURDEN_RELIEVED'));
@@ -127,6 +129,125 @@ test('-4 두 명을 갈라 놓고 같은 반의 -3 쏠림과 따로 센다', asy
   assert.deepEqual(r.comparison.burden.resolved.map(w => w.grade).filter(Boolean).sort(), [-3, -4]);
   assert.equal(r.comparison.burden.after.length, 0);
   assert.deepEqual(r.comparison.perClass.map(c => c.after.grade[-4]), [1, 1]);
+});
+
+test('136명 5반에서 인원은 고르지만 음의 합계와 종합이 모두 쏠린 반을 한 번만 세고 보정한다', async () => {
+  const d = school(136, 5, 0);
+  // 반별 음의 합계 −14, −10, −9, −8, −6과 종합 0, 6, 8, 10, 14.
+  const positive = [14, 16, 17, 18, 20];
+  const grades = [7, 4, 3, 2, 0].map((twos, c) => [
+    ...Array(twos).fill(-2), ...Array(Math.max(0, 6 - twos)).fill(-1),
+    ...Array(Math.floor(positive[c] / 3)).fill(3), positive[c] % 3,
+  ]);
+  for (const s of d.instance.students) s.schoolLifeGrade = grades[Number(d.baseAssignment[s.studentId].slice(1)) - 1].shift() ?? 0;
+  const before = diagnoseBase(d.instance, d.baseAssignment);
+  assert.deepEqual(before.perClass.map(p => p.net), [0, 6, 8, 10, 14]);
+  assert.deepEqual(before.burden.map(w => [w.code, w.classId]), [['BURDEN_SUM', 'N1']]);
+  assert.ok(before.burden[0].negativeExcess > 0 && before.burden[0].netShortfall > 0);
+  assert.ok(!balanceReport(d.instance, d.baseAssignment).warnings.some(w => w.code === 'BURDEN_SUM'));
+  const result = await runRepair({ ...d, criteria: {} });
+  verify(result);
+  assert.equal(result.stages.soft.budget, 6);
+  assert.ok(result.movedCount > 0 && result.movedCount <= 6);
+  assert.equal(result.comparison.burden.after.length, 0);
+  const off = await runRepair({ ...d, criteria: { relieveBurden: false } });
+  assert.equal(off.movedCount, 0);
+});
+
+test('합계의 정수 경계와 전체 종합 0, 전체 음 0, 음이 없는 반의 종합 하한 제외', () => {
+  function sums(grades, netTolerance = 5) {
+    const d = fixture(['xxxxxx', 'xxxxxx'], { grades });
+    return diagnoseBase(d.instance, d.baseAssignment, { netTolerance }).burden.filter(w => w.code === 'BURDEN_SUM');
+  }
+  const zero = [-2, -2, -2, 0, 0, 0, -1, -1, -1, 3, 3, 3];
+  assert.equal(sums(zero)[0].netShortfall, 12, '종합이 0이어도 한 반이 6점 낮으면 1점 × 12명 초과');
+  assert.deepEqual(sums(zero, 6), []);
+  assert.deepEqual(sums([-2, -2, -2, -2, 0, 0, -1, -1]), [], '음의 합계가 정확히 3점 크면 정상');
+  assert.deepEqual(sums([0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3]), []);
+  assert.deepEqual(sums([0, 0, 0, 0, 0, 0, -1, 3, 3, 3, 3, 3]), []);
+});
+
+test('한도 안에서 완전히 풀 수 없으면 초과량을 줄이고, 두 당사자와 한도 사유를 남긴다', async () => {
+  const d = fixture(['xxxxxx', 'xxxxxx'], { grades: [-2, -2, 0, 0, 0, 0, -1, -1, 3, 3, 3, 3] });
+  const run = softMoveBudget => runRepair({ ...d, criteria: { softMoveBudget, netTolerance: 1 } });
+  const blocked = await run(1);
+  assert.equal(blocked.movedCount, 0);
+  assert.deepEqual(blocked.stages.soft.skipped, [{ code: 'BUDGET' }]);
+  const r = await run(2);
+  verify(r);
+  assert.equal(r.stages.soft.resolvedCount, 0);
+  assert.equal(r.movedCount, 2);
+  assert.deepEqual(r.stages.soft.skipped, [{ code: 'BUDGET' }]);
+  const { burden, exchanges: [swap] } = r.comparison;
+  assert.equal(burden.reduced.length, 1);
+  assert.equal(burden.before[0].excess - burden.after[0].excess, 5 * 12);
+  assert.deepEqual(burden.created, []);
+  assert.deepEqual(burden.resolved, []);
+  assert.deepEqual(swap.reasons, [{ code: 'BURDEN_REDUCED', classId: 'N1' }]);
+  for (const id of swap.studentIds) {
+    assert.equal(swap.roles[id], 'party');
+    assert.match(studentReasonTexts(swap, id, { cls: () => '1반' }).join(''), /합계 부담이 줄었습니다/);
+  }
+});
+
+test('같은 합계 부담이 남아도 음 초과를 키우거나 양수만 보태는 교환은 하지 않는다', async () => {
+  const grades = [-2, -2, -2, -2, -2, -2, -2, -1, 0, 0, -2, -1, -1, -1, -1, -1, 3, 3, 3, 3];
+  for (const [a, b] of [[7, 10], [8, 16]]) {
+    const d = fixture(['xxxxxxxxxx', 'xxxxxxxxxx'], { grades });
+    for (let i = 0; i < grades.length; i++) if (i !== a && i !== b) fix(d, i, i < 10 ? 1 : 2);
+    if (a === 7) relate(d, 'PREFER_SEPARATE', a, 0); // 요청은 풀리지만 음 초과가 늘어난다.
+    const r = await runRepair({ ...d, criteria: { softMoveBudget: 2 } });
+    verify(r);
+    assert.equal(r.movedCount, 0);
+    assert.deepEqual(r.stages.soft.skipped, [{ code: 'NO_SAFE_EXCHANGE' }]);
+  }
+});
+
+test('양수만 보태는 교환은 부담 감소로 치지 않지만 같은 교환이 권장 조건을 풀면 막지 않는다', async () => {
+  const grades = [-2, -2, -2, -2, -2, -2, -2, -1, 0, 0, -2, -1, -1, -1, -1, -1, 3, 3, 3, 3];
+  const d = fixture(['xxxxxxxxxx', 'xxxxxxxxxx'], { grades });
+  for (let i = 0; i < grades.length; i++) if (i !== 8 && i !== 16) fix(d, i, i < 10 ? 1 : 2);
+  relate(d, 'PREFER_SEPARATE', 8, 0);
+  for (const relieveBurden of [true, false]) {
+    const r = await runRepair({ ...d, criteria: { softMoveBudget: 2, relieveBurden } });
+    verify(r);
+    assert.equal(r.movedCount, 2);
+    assert.equal(r.comparison.prefer.after.length, 0);
+  }
+});
+
+test('HiGHS가 전체 종합 0에서 반의 새 합계 부담을 한 건으로 계산하고 피할 수 있으면 피한다', async () => {
+  const highs = await getHighs();
+  for (const forced of [true, false]) {
+    const d = fixture(['xxxx', 'xxxx'], { grades: [3, -1, -1, -1, 3, -1, -1, -1] });
+    fix(d, 0, 2);
+    if (forced) fix(d, 4, 2);
+    const criteria = resolveCriteria(d.instance, { netTolerance: 1, softMoveBudget: 0 });
+    const m = repairModel(d.instance, d.baseAssignment, diagnoseBase(d.instance, d.baseAssignment, criteria), criteria);
+    const r = optimize(highs, m, limitsOf(m, criteria), null, performance.now() + 5000, 1);
+    assert.equal(r.proven && r.tieBreakProven, true);
+    assert.equal(r.best.created, forced ? 1 : 0);
+    const whole = await runRepair({ ...d, criteria, loadHighs: getHighs });
+    verify(whole);
+    assert.deepEqual(whole.comparison.burden.created.map(w => w.code), forced ? ['BURDEN_SUM'] : []);
+  }
+});
+
+test('HiGHS 합계 제약은 인원용 상한보다 큰 종합 부족도 허용하고 음이 없는 반은 제외한다', async () => {
+  const highs = await getHighs();
+  for (const allNegative of [true, false]) {
+    const grades = allNegative ? [-4, -4, 3, 3, -4, -4, 3, 3] : [0, 0, 3, 3, 0, 0, 3, -1];
+    const d = fixture(['xxxx', 'xxxx'], { grades });
+    for (const i of [0, 1, 4, 5]) fix(d, i, 1);
+    for (const i of [2, 3, 6, 7]) fix(d, i, 2);
+    relate(d, 'PREFER_SEPARATE', 0, 4); // 피할 수 없는 새 요청 충돌로 동률 단계를 반드시 실행한다.
+    const criteria = resolveCriteria(d.instance, { netTolerance: 1, softMoveBudget: 0 });
+    const m = repairModel(d.instance, d.baseAssignment, diagnoseBase(d.instance, d.baseAssignment, criteria), criteria);
+    const r = optimize(highs, m, limitsOf(m, criteria), null, performance.now() + 5000, 1);
+    assert.equal(r.proven && r.tieBreakProven, true);
+    // 첫 경우 종합 부족은 (14−1)×8 = 104 > 8². −4 수, 음 학생 수, 합계 부담만 더한다.
+    assert.equal(r.best.created, allNegative ? 4 : 1);
+  }
 });
 
 test('8. 필수 조건 불가능, 기준에 막힘, 시간 초과를 구분하고 가정만 보고한다', async () => {
@@ -186,8 +307,17 @@ test('자동 기준은 유효 석차의 실제 표준편차와 배정 인원을 
   d.instance.students[2].scores.rank = 10;
   assert.equal(resolveCriteria(d.instance).academicTolerance, 0);
   assert.equal(resolveCriteria(fixture().instance).academicUnit, null);
-  assert.equal(resolveCriteria(school(136, 5, 3).instance).softMoveBudget, 4);
-  assert.equal(resolveCriteria(school(300, 10, 3).instance).softMoveBudget, 10);
+  // [D-031] 50명마다 2명씩 올림. 제외한 학생은 자동 한도에 넣지 않는다.
+  assert.equal(resolveCriteria(school(136, 5, 3).instance).softMoveBudget, 6);
+  assert.equal(resolveCriteria(school(300, 10, 3).instance).softMoveBudget, 12);
+  const group = school(51, 2, 0).instance;
+  assert.equal(resolveCriteria(group).softMoveBudget, 4);
+  group.students[0].excluded = true;
+  assert.equal(resolveCriteria(group).softMoveBudget, 2);
+  const invalid = resolveCriteria(group, { softMoveBudget: -1, netTolerance: 1.5 });
+  assert.deepEqual([invalid.softMoveBudget, invalid.netTolerance], [2, 5]);
+  assert.deepEqual(invalid.invalid.sort(), ['netTolerance', 'softMoveBudget']);
+  assert.equal(resolveCriteria(group, { softMoveBudget: 51 }).softMoveBudget, 51); // 옛 파일 호환
 });
 
 test('독립 검증기는 엔진을 가져오지 않으며 Worker는 진행·결과·취소를 보낸다', async () => {
@@ -287,7 +417,8 @@ test('학년 규모 JS 단독 탐색은 원본을 보존하고 같은 입력에 
   assert.equal(a.minimality.proven, false);
   assert.equal(a.minimality.method, null);
   assert.equal(a.stages.hard.movedCount, 5);
-  assert.ok(a.stages.soft.movedCount <= 4);
+  assert.equal(a.stages.soft.budget, 6);
+  assert.ok(a.stages.soft.movedCount <= a.stages.soft.budget);
 });
 
 test('필수 성비와 학급 정원은 가정 계산에서도 완화하지 않는다', async () => {

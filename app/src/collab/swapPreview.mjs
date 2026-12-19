@@ -25,6 +25,7 @@ export function problemKey(problem) {
     case 'EMPTY_CLASS': return `CAPACITY_VIOLATION|${classNo}`;
     case 'CAPACITY_VIOLATION':
     case 'BURDEN':
+    case 'BURDEN_SUM':
     case 'BURDEN_WORST': return `${code}|${classNo}`;
     case 'GENDER_RULE_VIOLATION': return `${code}|${classNo}|${raw.gender}`;
     default: return `${code}|${relationId ?? studentIds.slice().sort().join(',')}`;
@@ -196,7 +197,11 @@ export function previewMoves({ students, relations, settings, moves, before }) {
   const justCompleted = !complete(current) && complete(afterAnalysis);
   const a = current.plan, b = afterAnalysis.plan;
   const diff = (kind) => compareProblems(a.problems[kind], b.problems[kind], kind, justCompleted);
-  const hard = diff('hard'), prefer = diff('prefer'), burden = diff('burden');
+  const hard = diff('hard'), prefer = diff('prefer');
+  const details = plan => plan.problems.burden.flatMap(p => p.items ?? [p]);
+  const burden = compareProblems(details(a), details(b), 'burden', justCompleted);
+  burden.beforeCount = a.problems.burden.length;
+  burden.afterCount = b.problems.burden.length;
   const verdict = verdictFor(hard, prefer, burden);
   const classes = {};
   const touched = new Set(moves.flatMap(({ from, to }) => [from, to]));

@@ -10,7 +10,7 @@ import { verifyPlan } from './verifyPlan.mjs';
 import { compareToBase } from '../core/validator/repairCheck.mjs';
 import { analyzeSheet, problemCounts, sheetNames } from './analysis.mjs';
 import {
-  preflightIssueLines, infeasibleView, repairMinimalityLines, whatIfLineText, SOFT_TIME_LIMIT_TEXT, softTimeLimited,
+  preflightIssueLines, infeasibleView, repairMinimalityLines, whatIfLineText, SOFT_TIME_LIMIT_TEXT, softTimeLimited, burdenBudgetText,
 } from '../ui/state/teacherText.mjs';
 
 /** Vite 방식 Worker(브라우저 전용). Node 시험은 workerFactory 를 주입한다. */
@@ -99,7 +99,7 @@ export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, w
   const result = reply.result ?? {};
 
   // ── 엔진 결과 → 학생별 새 반 번호 ──
-  let engineAssignment = null, minimalityProven = null, extraLines = [];
+  let engineAssignment = null, minimalityProven = null, extraLines = [], reducedClasses = 0;
   if (mode === 'repair') {
     if (result.status === 'REPAIRED' || result.status === 'NO_CHANGE_NEEDED') {
       engineAssignment = result.assignment;
@@ -131,6 +131,7 @@ export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, w
   if (mode === 'repair') {
     const cmp = compareToBase(built.instance, built.baseAssignment, raw, built.settings.repair);
     if (cmp.criteriaCheck?.ok !== true) return invalid(['기초 배정안 보정 기준을 벗어났습니다.']);
+    reducedClasses = cmp.burden.reduced.length;
   }
   const assignment = {};
   for (const id of ids) assignment[id] = classNoOf(raw[id]);
@@ -182,6 +183,12 @@ export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, w
   }
   if (resize) head += ` 기초 배정에서 ${baseMoved}명이 옮겨집니다. 정원 때문에 적어도 ${resize.minimumMoves}명이 옮겨야 합니다.`;
   const tail = [];
+  if (reducedClasses) {
+    summary.burdenReductionNote = `기초 배정과 비교해 ${reducedClasses}개 반의 합계 부담이 줄었지만 아직 허용 폭을 넘습니다.`;
+    tail.push(summary.burdenReductionNote);
+  }
+  const budgetNote = mode === 'repair' && burdenBudgetText(result.stages, built.settings.repair, a.burden);
+  if (budgetNote) { summary.burdenBudgetNote = budgetNote; tail.push(budgetNote); }
   if (a.prefer) tail.push(`되도록 지킬 조건 가운데 ${a.prefer}건은 남아 있습니다.`);
   return {
     ok: true,

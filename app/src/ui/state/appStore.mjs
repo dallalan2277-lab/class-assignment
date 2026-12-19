@@ -24,7 +24,7 @@ import { createPlan, commitOp, undo, redo, canUndo, canRedo, clonePlan, confirmP
 import { exportAssignment, exportChangeList } from '../../core/exporters/excel.mjs';
 import { exportTemplate } from '../../core/exporters/templates.mjs';
 import { createDemoData } from './demoData.mjs';
-import { changeRowsOf, softTimeLimited, RUN_INPUT_CHANGED_TEXT, EXPORT_BLOCKED_TEXT, MEASURE_CHOICE_NEEDED_TEXT, START_OVER_DONE_TEXT, MODE_LOCKED_TEXT } from './teacherText.mjs';
+import { changeRowsOf, softTimeLimited, burdenBudgetText, RUN_INPUT_CHANGED_TEXT, EXPORT_BLOCKED_TEXT, MEASURE_CHOICE_NEEDED_TEXT, START_OVER_DONE_TEXT, MODE_LOCKED_TEXT } from './teacherText.mjs';
 import { lookupsOf } from './lookups.mjs';
 
 export { MIN_PASSWORD_LENGTH };
@@ -1284,6 +1284,7 @@ function acceptRepairResult(result, snapshot, { settings, baseHash, timeLimitMs,
     // [F3] 같은 인원 안의 비교를 다 했는지, 2단계를 시간 때문에 끝까지 못 했는지(문장 고르기용)
     tieBreakProven: minimality.tieBreakProven === false ? false : minimality.tieBreakProven === true ? true : null,
     softTimeLimited: softTimeLimited(result.stages),
+    burdenBudgetNote: burdenBudgetText(result.stages, settings, new Set((result.comparison?.burden?.after ?? []).map((w) => w.classId)).size),
   };
   const generation = {
     generationId, snapshotId: snapshot.snapshotId, createdAt: new Date().toISOString(), mode: 'repair', status: result.status, engine: result.engineVersion ?? null,

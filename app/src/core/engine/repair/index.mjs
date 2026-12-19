@@ -91,7 +91,7 @@ export async function runRepair({ instance, baseAssignment, criteria: settings, 
     return infeasible('preflight', issue.code, message, diagnoseBase(instance, baseAssignment, criteria));
   }
   const before = diagnoseBase(instance, baseAssignment, criteria);
-  const m = repairModel(instance, baseAssignment, before);
+  const m = repairModel(instance, baseAssignment, before, criteria);
   let highs;
   async function find(limits, deadline, probe = false) {
     const t = performance.now();

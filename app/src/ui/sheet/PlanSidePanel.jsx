@@ -254,12 +254,14 @@ export function AutoAssignView({ analysis, control, byId, goInput, openImport, o
             <p class="plan-preview-summary">
               <span>꼭 고칠 문제 {s.hardBefore} → {s.hardAfter}건</span>
               {' · '}<span>되도록 조건 {s.preferBefore} → {s.preferAfter}건</span>
-              {s.burdenBefore || s.burdenAfter ? <>{' · '}<span>지도 부담 쏠림 {s.burdenBefore} → {s.burdenAfter}건</span></> : null}
+              {s.burdenBefore || s.burdenAfter ? <>{' · '}<span>지도 부담 쏠림 {s.burdenBefore} → {s.burdenAfter}개 반</span></> : null}
               {s.baseMovedCount != null ? <>{' · '}<span>기초 배정에서 {s.baseMovedCount}명 변경</span></> : null}
             </p>
           </div>
+          {s.burdenReductionNote && <p>{s.burdenReductionNote}</p>}
+          {s.burdenBudgetNote && <p class="plan-note" role="status">{s.burdenBudgetNote}</p>}
           {result.mode === 'repair' ? (
-            <p data-testid="auto-minimal">{s.minimalityProven ? '가장 적게 옮기는 방법임을 확인했습니다.' : '찾은 것 중 가장 적게 옮기는 방법입니다.'}</p>
+            <p data-testid="auto-minimal">{s.minimalityProven ? '꼭 고칠 문제를 풀 때 가장 적게 옮기는 방법임을 확인했습니다.' : '꼭 고칠 문제를 풀 때, 찾은 방법 중 가장 적게 옮기는 방법을 썼습니다.'}</p>
           ) : null}
           {s.ranges && <p class="small muted" data-testid="auto-choices">{result.choices}</p>}
           {s.ranges ? <div>

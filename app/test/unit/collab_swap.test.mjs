@@ -223,6 +223,7 @@ const me = 'teacher@example.test';
 const sdk = {
   initializeApp: () => ({}), getAuth: () => ({ currentUser: { email: me } }), getFirestore: () => ({}),
   doc: (_, id) => id, collection: () => ({}), serverTimestamp: () => 123,
+  updateDoc: async (id, patch) => store.set(id, patch),
   runTransaction: async (_, run) => {
     const writes = [];
     const result = await run({
@@ -246,7 +247,7 @@ const sdk = {
 globalThis.swapMock = sdk;
 const stub = Object.keys(sdk).map((k) => `export const ${k}=globalThis.swapMock.${k};`).join('') +
   'export let connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithCredential,signOut,onAuthStateChanged,' +
-  'connectFirestoreEmulator,getDoc,getDocFromServer,getDocs,getDocsFromServer,setDoc,updateDoc,deleteDoc,onSnapshot,writeBatch,query,where;';
+  'connectFirestoreEmulator,getDoc,getDocFromServer,getDocs,getDocsFromServer,setDoc,deleteDoc,onSnapshot,writeBatch,query,where;';
 const config = "export const activeFirebaseConfig=()=>({}),isEmulatorMode=()=>false,ROOM_ID='main';export let EMULATOR,emulatorLoginEmail;";
 const hooks = registerHooks({
   resolve(s, ctx, next) {
@@ -259,6 +260,12 @@ const hooks = registerHooks({
 const { connectBackend } = await import('../../src/collab/backend.mjs');
 hooks.deregister();
 delete globalThis.swapMock;
+
+test('공동 보정 기준 저장은 추가 이동 한도와 종합 허용 폭을 모두 보존한다', async () => {
+  store.clear();
+  await connectBackend().updateSettings({ mode: 'repair', repair: { softMoveBudget: null, netTolerance: 7, unknown: 12 } });
+  assert.deepEqual([...store.values()][0].settings.repair, { softMoveBudget: null, netTolerance: 7 });
+});
 
 test('새 반 저장은 삭제·다른 선생님의 변경이 있으면 전원 중단하고, 일치하면 새 반만 바꾼다', async () => {
   const backend = connectBackend();
@@ -305,6 +312,17 @@ test('0 일반 되돌리기는 마지막에 내가 등급 0을 넣은 학생만 
   assert.deepEqual(store.get('a'), { ...zero, grade: null, updatedAt: 123 });
   assert.deepEqual(['b', 'c', 'd'].map((id) => store.get(id).grade), [0, 0, -1]);
   assert.deepEqual(await backend.revertGradeZero(['a']), { reverted: 0, skipped: 1 });
+});
+
+test('합계 부담이 다른 반으로 옮겨 가면 맞교환에서 해소와 새 쏠림을 구별한다', () => {
+  const data = sheet([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3], [], 'repair');
+  data.settings.repair = { netTolerance: 1 };
+  data.students.forEach((s, i) => { s.grade = [-2, -1, -1, 0, 3, -1, -1, 0, -1, -1, 1, 1][i]; });
+  const p = previewMoves({ ...data, moves: [move('a', 1, 2), move('e', 2, 1)] });
+  assert.deepEqual(p.burden.resolved.map(problemKey), ['BURDEN_SUM|1']);
+  assert.deepEqual(p.burden.introduced.map(problemKey), ['BURDEN_SUM|2']);
+  assert.deepEqual([p.burden.beforeCount, p.burden.afterCount], [1, 1]);
+  assert.equal(p.verdict, 'SOFT_WORSE');
 });
 
 test('이미 지도 부담이 몰린 반에 -4 학생을 더하면 새 쏠림으로 세고, 빼면 풀린 것으로 센다', () => {

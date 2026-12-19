@@ -1,7 +1,7 @@
 // MetricsTable.jsx — 새 반별 지표 표. 양(+)·음(−)을 따로 보여 준다(둘을 뺀 순합은 화면에 내지 않는다).
 // 성적을 쓰지 않는 편성이면 성적 열을 숨기고 안내 한 줄만 보여 준다.
 import { fmtGrade, fmt1 } from './common.jsx';
-import { academicMeanLabel } from '../state/teacherText.mjs';
+import { academicMeanLabel, sumBurdenText } from '../state/teacherText.mjs';
 
 const range = (list, pick) => {
   const vals = list.map(pick).filter((v) => typeof v === 'number' && Number.isFinite(v));
@@ -10,6 +10,7 @@ const range = (list, pick) => {
 
 /** 검증기 경고를 쉬운 문장으로(원문 대신 코드로 다시 쓴다). */
 export function warningText(w, className) {
+  if (w.code === 'BURDEN_SUM') return sumBurdenText(w, className(w.classId));
   // 검증기는 기대값보다 많은 쪽과 적은 쪽을 모두 경고한다. 적은 쪽을 '몰려 있다'고 쓰지 않는다.
   const few = Number.isFinite(w.count) && Number.isFinite(w.expected) && w.count < w.expected;
   if (w.code === 'EXTREME_CONCENTRATION') return few

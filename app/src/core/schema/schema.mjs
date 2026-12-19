@@ -304,7 +304,11 @@ export const REPAIR_TOLERANCE_VALUES = Object.freeze([0, 1, 2]);
  * 자동 보정이 지키는 인원 기준은 repairSettings.sizeTolerance(기본 0)이고, 이 값은 그 선택지의 최댓값과 같다.
  */
 export const REPAIR_CAPACITY_SLACK = 2;
-const REPAIR_SETTING_KEYS = Object.freeze(['sizeTolerance', 'genderTolerance', 'limitAcademic', 'academicTolerance', 'softMoveBudget', 'resolvePreferred', 'relieveBurden']);
+const REPAIR_SETTING_KEYS = Object.freeze(['sizeTolerance', 'genderTolerance', 'limitAcademic', 'academicTolerance', 'softMoveBudget', 'netTolerance', 'resolvePreferred', 'relieveBurden']);
+export const DEFAULT_NET_TOLERANCE = 5;
+export const validNetTolerance = v => Number.isInteger(v) && v >= 1 && v <= 15;
+export const validSoftMoveBudget = v => isNonNegInt(v) && v <= 50;
+export const autoMoveBudget = n => 2 * Math.ceil(n / 50);
 
 /** 편성 방식. 값이 없으면(옛 자료) 'full'. */
 export function assignmentModeOf(project) {
@@ -314,7 +318,7 @@ export function assignmentModeOf(project) {
 /** 보정 기준 기본값(새 객체). null 은 "자동 기본값"(보정 계산 때 풀어 쓴다). */
 export function defaultRepairSettings() {
   // 반 평균 제한 해제는 limitAcademic:false 로만 표현한다(academicTolerance:null 은 언제나 '자동 기본값'). [개정 1]
-  return { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, academicTolerance: null, softMoveBudget: null, resolvePreferred: true, relieveBurden: true };
+  return { sizeTolerance: 0, genderTolerance: 0, limitAcademic: true, academicTolerance: null, softMoveBudget: null, netTolerance: DEFAULT_NET_TOLERANCE, resolvePreferred: true, relieveBurden: true };
 }
 
 /** 기초 배정안 학생 배정표의 내용 지문(키 정렬 결정적 JSON 의 FNV-1a). */
@@ -346,8 +350,12 @@ function validateRepairFields(p) {
       if (rs.academicTolerance !== undefined && rs.academicTolerance !== null && !(typeof rs.academicTolerance === 'number' && Number.isFinite(rs.academicTolerance) && rs.academicTolerance >= 0)) {
         errors.push(err('SCHEMA_INVALID', '반 평균 허용 폭은 0 이상의 숫자이거나 비워 두어야 합니다(자동).', 'repairSettings.academicTolerance'));
       }
-      if (rs.softMoveBudget !== undefined && rs.softMoveBudget !== null && !isNonNegInt(rs.softMoveBudget)) {
+      // 옛 프로젝트 파일은 상한 없이 저장됐으므로 읽을 때는 0 이상의 정수만 본다(공동 편집 저장은 규칙에서 50까지).
+      if (rs.softMoveBudget != null && !isNonNegInt(rs.softMoveBudget)) {
         errors.push(err('SCHEMA_INVALID', '추가 이동 한도는 0 이상의 정수이거나 비워 두어야 합니다(자동).', 'repairSettings.softMoveBudget'));
+      }
+      if (rs.netTolerance != null && !validNetTolerance(rs.netTolerance)) {
+        errors.push(err('SCHEMA_INVALID', '종합 점수 허용 폭은 1~15 사이의 정수여야 합니다.', 'repairSettings.netTolerance'));
       }
       for (const k of ['limitAcademic', 'resolvePreferred', 'relieveBurden']) {
         if (rs[k] !== undefined && typeof rs[k] !== 'boolean') errors.push(err('SCHEMA_INVALID', `${k} 는 true/false 여야 합니다.`, `repairSettings.${k}`));
