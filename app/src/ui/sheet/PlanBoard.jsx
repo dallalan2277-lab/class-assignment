@@ -138,7 +138,7 @@ function groupRows(items, k, includeEmpty, order, scoreKind) {
     .map(([key, students]) => ({ key, students, label: key === 'none' ? '미배정' : key > k ? `새 ${key}반(범위 밖)` : classText(key) }));
 }
 
-export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuery, rows, analysis, selection, clear, openPreview, order, setOrder, showScore, ...props }) {
+export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuery, rows, analysis, selection, clear, openPreview, order, setOrder, showScore, reviewTools, focused, toggleFocus, ...props }) {
   const scoreKind = showScore ? analysis.settings.scoreKind : null;
   const options = classOptions(analysis.input.classes);
   const cls = options.some((o) => o.value === planCls) ? planCls : 'all';
@@ -156,7 +156,11 @@ export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuer
           <h3>새 반별 학생</h3>
           <SlidingSeg aria-label="보기 방식" value={mode} onChange={changeView}
             options={[{ value: 'board', label: '보드' }, { value: 'table', label: '표' }]} />
+          {toggleFocus && <button type="button" class="btn plan-focus" aria-pressed={focused} onClick={toggleFocus}>
+            {focused ? '집중 해제' : '명단 집중'}
+          </button>}
         </div>
+        {reviewTools}
         <div class="row plan-filters">
           <input class="input" type="search" aria-label="학생 검색" placeholder="이름 또는 2-15" value={query}
             style={{ width: '10rem' }} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -190,7 +194,7 @@ export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuer
   );
 }
 
-export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, pick, move, preview, flashes, who, order, scoreKind }) {
+export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, pick, move, preview, flashes, who, order, scoreKind, compare }) {
   const { a, b } = selection;
   const k = analysis.settings.classCount;
   const groups = useMemo(() => groupRows(rows, k, true, order, scoreKind), [rows, k, order, scoreKind]);
@@ -198,7 +202,7 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
   const hard = new Set(analysis.plan.problems.hard.flatMap((p) => p.studentIds));
   const duplicates = duplicateNameSet(rows);
   return (
-    <div class="class-board">
+    <div class="class-board" style={compare ? { '--lane-rows': Math.max(1, ...groups.map((g) => g.students.length)) } : undefined}>
       {groups.map(({ key, label, students }) => {
         const stat = analysis.plan.classes[key - 1];
         const after = preview?.classes[key]?.after;
@@ -207,10 +211,10 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
           <section class="class-lane" key={key} data-class-no={key} aria-label={label}>
             <div class="lane-head" data-class-no={key} style={{ flexWrap: 'wrap', gap: '3px', paddingInline: 'var(--sp-2)' }}>
               <span class="lane-title">{label}</span>
-              <span class="lane-count">{students.length}{after && after.size !== students.length && ` → ${after.size}`}명
-                {stat && ` · 남${stat.M} 여${stat.F}`}</span>
+              {(!compare || !canMove) && <span class="lane-count">{students.length}{after && after.size !== students.length && ` → ${after.size}`}명
+                {stat && ` · 남${stat.M} 여${stat.F}`}</span>}
               {canMove && <button type="button" class="btn" aria-label={`여기로 옮기기 · 새 ${key}반`}
-                style={{ width: '100%', minHeight: '28px', fontSize: 'var(--fs-sm)' }} onClick={() => move(key)}>여기로 옮기기</button>}
+                style={{ width: compare ? 'auto' : '100%', minHeight: '28px', fontSize: 'var(--fs-sm)' }} onClick={() => move(key)}>여기로 옮기기</button>}
             </div>
             <div class="lane-body">
               {students.map((s) => {
@@ -226,6 +230,9 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
                 const marks = markLabels(s, duplicates);
                 const sameName = marks.includes('동명이인');
                 const score = scoreText(s.score, scoreKind);
+                const scoreEl = score && <span class="card-score">{score}</span>;
+                const flagEls = flags.map((flag) => <span class="card-flag" key={flag}>{flag}</span>);
+                const inlineMark = compare && flags.length === 1;
                 const title = [studentLabel(s), ...marks, gradeLabel(s.grade), score && `${scoreKind === 'rank' ? '석차' : '성적'} ${score}`,
                   ...flags.map((f) => f === '!' ? '꼭 고칠 문제' : f),
                   flash && `${who(flash.by)} 선생님이 수정`].filter(Boolean).join(' · ');
@@ -237,11 +244,13 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
                     <span class="card-top">
                       <span class="card-seat" style={{ fontWeight: sameName ? 700 : undefined }}>{s.prevClass ?? '?'}-{s.number ?? '?'}</span>
                       <span class="card-name" title={studentLabel(s)}>{s.name || '(이름 없음)'}</span>
+                      {inlineMark && flagEls}
+                      {compare && scoreEl}
                       <span class={`card-grade ${gradeClass(s.grade)}`} title={gradeLabel(s.grade)}>{s.grade == null ? '—' : fmtGrade(s.grade)}</span>
                     </span>
-                    {(score || flags.length > 0 || marks.length > 0) && <span class="card-flags">
-                      {score && <span class="card-score">{score}</span>}
-                      {flags.map((flag) => <span class="card-flag" key={flag}>{flag}</span>)}
+                    {((!compare && score) || (!inlineMark && flags.length > 0) || marks.length > 0) && <span class="card-flags">
+                      {!compare && scoreEl}
+                      {!inlineMark && flagEls}
                       {marks.map((mark) => <span class="mark-chip" key={mark}>{mark}</span>)}
                     </span>}
                   </button>

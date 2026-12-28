@@ -27,10 +27,15 @@ export function PlanTab({
   jump, clearJump, selectedId, setSelectedId, practice, offline, goInput, openImport, auto, setAuto, onToast,
 }) {
   const { plan, settings } = analysis;
-  const docked = useDocked();
+  const desktop = useDocked();
   const wide = useMedia('(min-width: 1280px)', false);
   const [preference, setPreference] = useState(readPlanView);
-  const mode = preference ?? (settings.classCount <= 6 && wide ? 'board' : 'table');
+  const mode = preference ?? (settings.classCount <= 7 && wide ? 'board' : 'table');
+  const [focusList, setFocusList] = useState(false);
+  const focused = desktop && mode === 'board' && focusList;
+  // 여러 반을 비교할 때는 검토 창을 필요할 때만 열어 명단 폭을 확보한다.
+  const compare = desktop && mode === 'board' && (focused || settings.classCount >= 7);
+  const docked = desktop && !compare;
   const [query, setQuery] = useState('');
   const [planCls, setPlanCls] = useState('all');
   const [order, setOrder] = useState('seat');
@@ -102,7 +107,10 @@ export function PlanTab({
     if (choice.a && choice.a === selectedId) setSelectedId?.(null);
     setChoice({}); setError(''); setOpen(false);
   };
-  const changeView = (value) => { setPreference(value); writePlanView(value); };
+  const changeView = (value) => {
+    if (value !== 'board') setFocusList(false);
+    setPreference(value); writePlanView(value);
+  };
   const onGo = (target) => {
     setOpen(false);
     setQuery('');
@@ -242,19 +250,25 @@ export function PlanTab({
   );
 
   const common = { analysis, selection, bundles, relBy, preview, move, clear, offline, busy: busy || auto.applying, undo };
+  const reviewTools = !docked && <div class="row plan-review-tools">
+    <button type="button" class="btn" onClick={() => showProblems(null)}>문제</button>
+    <button type="button" class="btn" onClick={() => show('move')}>옮기기</button>
+    {isOwner && <button type="button" class="btn" onClick={showAuto}>자동 편성 결과</button>}
+  </div>;
   return (
-    <div class="plan-tab" data-tab="plan">
-      <PlanActionBar {...{ backend, rows, relations, analysis, rawSettings, isOwner, control, practice, offline, anyScore, openImport }} />
-      <PlanKpis analysis={analysis} onShow={showProblems} />
-      {plan.assigned === 0 && <p class="small muted" data-screen="plan-unassigned">아직 새 반이 정해진 학생이 없습니다. {isOwner ? '편성 기준을 확인하고 자동 편성을 시작하거나 직접 배정하세요.' : '담당 선생님이 편성하면 여기에 나타납니다.'}</p>}
-      <ClassBalanceTable analysis={analysis} anyScore={showScore} onGo={onGo} />
-      {!docked && <div class="row">
-        <button type="button" class="btn" onClick={() => showProblems(null)}>문제</button>
-        <button type="button" class="btn" onClick={() => show('move')}>옮기기</button>
-        {isOwner && <button type="button" class="btn" onClick={showAuto}>자동 편성 결과</button>}
-      </div>}
-      <div class="plan-workspace" style={docked ? { minHeight: '11rem' } : { height: '75dvh', gridTemplateRows: 'minmax(0, 1fr)' }}>
+    <div class={`plan-tab${compare ? ' plan-compare' : ''}${focused ? ' plan-focused' : ''}`} data-tab="plan">
+      {(!focused || offline || auto.running || control.dialog) &&
+        <PlanActionBar {...{ backend, rows, relations, analysis, rawSettings, isOwner, control, practice, offline, anyScore, openImport }} />}
+      <div class="plan-overview">
+        <PlanKpis analysis={analysis} onShow={showProblems} />
+        {plan.assigned === 0 && <p class="small muted" data-screen="plan-unassigned">아직 새 반이 정해진 학생이 없습니다. {isOwner ? '편성 기준을 확인하고 자동 편성을 시작하거나 직접 배정하세요.' : '담당 선생님이 편성하면 여기에 나타납니다.'}</p>}
+        <ClassBalanceTable analysis={analysis} anyScore={showScore} onGo={onGo} />
+      </div>
+      {!desktop && reviewTools}
+      <div class="plan-workspace" style={desktop ? { minHeight: '11rem' } : { height: '75dvh', gridTemplateRows: 'minmax(0, 1fr)' }}>
         <PlanMain {...common} {...{ mode, changeView, planCls, setPlanCls, order, setOrder, showScore, query, setQuery, rows, flashes, who, pick, changeCell, warnings }}
+          compare={compare} reviewTools={compare && reviewTools} focused={focused}
+          toggleFocus={desktop && mode === 'board' ? () => setFocusList(!focused) : null}
           openPreview={docked ? null : () => show('move')}
           targetClass={pending?.classNos?.[0]} />
         <PlanSidePanel {...common} {...{ tab, docked, open, filter, showProblems, onGo, begin, gather, operation, apply,

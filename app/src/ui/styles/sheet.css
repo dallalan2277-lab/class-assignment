@@ -898,7 +898,7 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .sheet-app .student-card .card-score:not(:last-child) { margin-right: 2px; }
 /* 1366px 안팎에서 7개 반을 가로로 밀지 않고 한 번에 본다: 칸 사이와 카드 안 여백만 조금 줄인다(이름 네 글자가 들어가는 폭). */
 @media (min-width: 1340px) and (max-width: 1630px) {
-  .class-board:has(.card-score):has(> :nth-child(7)) {
+  .plan-tab:not(.plan-compare) .class-board:has(.card-score):has(> :nth-child(7)) {
     grid-auto-columns: minmax(8rem, 1fr); gap: 4px; padding-inline: var(--sp-2);
     & .lane-head { padding-inline: var(--sp-2); }
     & .lane-body { padding-inline: 4px; }
@@ -953,3 +953,86 @@ button.problem-card:focus-visible { outline: 2px solid var(--accent-vivid); outl
 .verdict-badge[data-verdict='BLOCKED'] { color: var(--err-fg); background: var(--err-bg); border-color: var(--err-line); }
 .verdict-badge[data-verdict='RESOLVES'] { color: var(--ok-fg); background: var(--ok-bg); border-color: var(--ok-line); }
 .verdict-badge[data-verdict='SOFT_WORSE'] { color: var(--warn-fg); background: var(--warn-bg); border-color: var(--warn-line); }
+
+/* 보드에서 여러 반 비교: 검토 도구는 서랍으로, 반별 균형은 펼칠 때만 한 줄을 쓴다. */
+.plan-overview { display: contents; }
+.sheet-app:has(> .sheet-header) > .sheet-main--wide:has(.plan-compare) {
+  max-width: none; padding: 6px 10px;
+}
+.plan-compare { gap: 5px; }
+.plan-compare .plan-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.plan-compare .plan-overview {
+  flex: none; display: flex; flex-wrap: wrap; align-items: stretch; gap: 5px; min-width: 0;
+}
+.plan-focused .plan-overview { display: none; }
+.plan-compare .plan-kpis {
+  flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 0; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.plan-compare .plan-kpi {
+  flex: 1 0 auto; justify-content: center; gap: 8px; padding: 3px 10px;
+  min-height: 34px; border: 0; border-radius: 0; background: transparent;
+}
+.plan-compare .plan-kpi + .plan-kpi { border-left: 1px solid var(--line); }
+.plan-compare .plan-kpi:hover { background: var(--accent-soft); }
+.plan-compare .plan-kpi > span:first-child { display: flex; align-items: center; gap: 8px; }
+.plan-compare .plan-kpi br { display: none; }
+.plan-compare .plan-kpi-label { font-size: var(--fs-sm); }
+.plan-compare .plan-kpi-value { font-size: 1rem; }
+.plan-compare .plan-balance { justify-content: center; padding: 2px 8px 2px 14px; border-radius: var(--radius-sm); max-width: 100%; }
+.plan-compare .plan-balance:has([aria-expanded="true"]) { flex-basis: 100%; padding-block: 5px; }
+.plan-compare .plan-balance-head { align-items: center; }
+.plan-compare .plan-balance-head h3 { font-size: var(--fs-sm); }
+
+@media (min-width: 1100px) and (min-height: 560px) {
+  .plan-main-head { padding: 4px 8px; gap: 4px 10px; }
+  .plan-main-head .row { gap: 6px; }
+  .plan-main-head .seg { padding: 2px; }
+  .plan-main-head :is(.input, .btn, .seg-btn), .plan-main-foot .btn {
+    min-height: 32px; padding: 2px 10px; font-size: var(--fs-sm);
+  }
+  .plan-main-head .seg-btn { min-height: 30px; padding-inline: 14px; }
+  .plan-main-head .plan-focus { color: var(--accent); border-color: var(--accent-line); }
+  .plan-main-head .plan-focus[aria-pressed="true"] { color: var(--surface); background: var(--accent); }
+}
+.plan-compare .plan-main-foot { min-height: 28px; padding: 2px 10px; }
+.plan-compare .plan-main-foot .btn { min-height: 24px; padding-block: 0; }
+.plan-compare .class-board {
+  grid-auto-columns: minmax(10.75rem, 1fr); gap: 5px; padding: 4px;
+  container-type: size;
+}
+/* 가장 긴 반을 기준으로 줄을 맞추되, 25px보다 좁아지면 명단 안에서 스크롤한다. */
+.plan-compare .class-lane {
+  --student-height: clamp(25px, (100cqh - 38px) / var(--lane-rows), var(--row-limit, 38px));
+  background: var(--surface);
+}
+.plan-focused .class-board { --row-limit: 40px; }
+.plan-compare .lane-head { align-items: center; background: var(--panel-2); min-height: 34px; padding-block: 2px; }
+.plan-compare .lane-title { font-size: 0.9375rem; }
+.plan-compare .lane-count { font-size: 0.8125rem; }
+.plan-compare .lane-head .btn { padding-inline: 6px; color: var(--accent); }
+.plan-compare .lane-body { gap: 0; padding: 0; }
+.plan-compare .student-card:has(> .card-top) {
+  min-height: var(--student-height); padding: 0 5px; font-size: 0.9375rem; line-height: 1.25;
+  border-radius: 0; border-color: transparent; border-bottom-color: var(--line);
+}
+.plan-compare .student-card:nth-child(even):not(.is-picked-a,.is-picked-b,.is-target) { background: var(--panel); }
+.plan-compare .student-card:hover:not(.is-picked-a,.is-picked-b) { background: var(--accent-soft); border-color: var(--accent-line); }
+.plan-compare .student-card:focus-visible { outline-offset: -2px; }
+.plan-compare .student-card.is-conflict { border-color: var(--err-line); }
+.plan-compare .student-card .card-top { gap: 4px; }
+.plan-compare .student-card .card-seat { font-size: 0.75rem; min-width: 2rem; }
+.plan-compare .student-card .card-name { white-space: normal; overflow-wrap: anywhere; }
+.plan-compare .student-card .card-score { font-size: 0.75rem; margin: 0; }
+.plan-compare .student-card .card-grade { min-width: 1.5rem; padding: 2px; text-align: center; font-size: 0.8125rem; }
+.plan-compare .student-card .card-flag { order: 0; padding-inline: 2px; }
+@media (max-height: 700px) {
+  .sheet-app:has(.plan-focused) > .sheet-header { height: 44px; }
+  .sheet-app:has(> .sheet-header) > .sheet-main--wide:has(.plan-focused) { padding-block: 1px; }
+  .plan-focused .plan-main-foot:not(:has(button, strong)) { display: none; }
+}
+@media (min-width: 1650px) {
+  .plan-compare .student-card:has(> .card-top) { padding-inline: 9px; font-size: 1rem; }
+  .plan-compare .student-card .card-top { gap: 8px; }
+  .plan-compare .student-card :is(.card-score, .card-seat, .card-grade) { font-size: var(--fs-sm); }
+}
