@@ -30,7 +30,7 @@ test('지문에는 학생 핵심 값·관계 내용·설정이 반영되며 수�
   for (const [obj, key, value] of [
     [data.students[0], 'grade', null], [data.students[0], 'score', 0], [data.students[0], 'name', '변경(가상)'],
     [data.relations[0], 'members', ['a', 'c']], [data.relations[0], 'type', 'fixed'], [data.relations[0], 'classNo', 2],
-    [data.settings, 'mode', 'repair'],
+    [data.relations[0], 'splitAt', 1], [data.settings, 'mode', 'repair'],
   ]) {
     const old = sig();
     obj[key] = value;

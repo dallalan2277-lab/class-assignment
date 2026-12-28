@@ -1,12 +1,12 @@
 // InputTab.jsx — 첫째 탭 "학생 입력"(담임이 주로 쓰는 곳).
 // 위: 이전 반 진행 칩(반 고르기 겸 진행률) → 표 카드(도구 줄 + 학생 표) + 오른쪽 "학생 상세" 패널(등급·교우관계·메모).
 // 담당자 도구(명단 가져오기·담임 초대·학생 추가·가상 명단·모두 지우기)는 머리의 [담당자 도구] 서랍에 모은다.
-// 표 칸: (전체일 때) 이전 반 · 번호 · 이름 · 성별 · 학교생활 등급 · 관계 · 메모 · (있을 때) 성적/석차. 새 반은 둘째 탭에서 본다.
+// 표 칸: (전체일 때) 이전 반 · 번호 · 이름 · 성별 · (있을 때) 표시 · 학교생활 등급 · 관계 · 메모 · (있을 때) 성적/석차. 새 반은 둘째 탭에서 본다.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
-import { FIELDS, sortStudents, groupByPrevClass } from '../../collab/cells.mjs';
+import { FIELDS, MARK_KEYS, nameKey, relationMates, sortStudents, groupByPrevClass } from '../../collab/cells.mjs';
 import {
-  classProgressSummary, duplicateNameSet, filterInputStudents, findNextUnreviewed, practiceSummary,
+  classProgressSummary, duplicateNameSet, filterInputStudents, findNextUnreviewed, markLabels, practiceSummary,
 } from '../../collab/derived.mjs';
 import { Banner, ConfirmModal, GRADE_META, Icon } from '../components/common.jsx';
 import { Cell } from './Cell.jsx';
@@ -14,11 +14,10 @@ import { ImportPanel } from './ImportPanel.jsx';
 import { OwnerDrawer } from './OwnerDrawer.jsx';
 import { StudentPanel } from './StudentPanel.jsx';
 import { Dialog, SidePanel, useDocked } from './shell.jsx';
-import { classOptions, inClass, jumpToRows, readScorePref, relationsByStudent, useStableGroups, useTyping, writeScorePref } from './shared.jsx';
+import { classOptions, inClass, jumpToRows, studentLabel, readScorePref, relationsByStudent, useStableGroups, useTyping, writeScorePref } from './shared.jsx';
 
 const FIELD = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
 const ZERO = `${GRADE_META[0].num} ${GRADE_META[0].name}`;
-const compact = (v) => String(v ?? '').replace(/\s+/g, '');
 const isInt = (v) => Number.isInteger(v);
 
 const rangeText = (r) => (r === 'all' ? '전체' : r === 'none' ? '이전 반 미입력' : `이전 ${r}반`);
@@ -163,7 +162,15 @@ export function InputTab({
   const scoreLabel = rank ? '석차' : '성적';
   const showPrev = range === 'all' || range === 'none';
   const showGroups = range === 'all' && groups.length > 0;
-  const cols = [...(showPrev ? ['prevClass'] : []), 'number', 'name', 'gender', 'grade', 'rel', 'note', ...(showScore ? ['score'] : [])];
+  // 표시: 다문화·특수반·동명이인, 그리고 관계 가운데 남친/여친. 아무도 없으면 열을 두지 않는다.
+  const marksOf = useMemo(() => new Map(students.map((s) => {
+    const marks = markLabels(s, dupNames).map((text) => ({ text }));
+    const partners = new Set((relBy.get(s.id) ?? []).filter((r) => r.type === 'couple').flatMap((r) => relationMates(r, s.id)).filter((id) => byId.has(id)));
+    if (partners.size) marks.push({ text: '남친/여친', title: [...partners].map((id) => studentLabel(byId.get(id))).join(', ') });
+    return [s.id, marks];
+  })), [students, dupNames, relBy, byId]);
+  const showMarks = [...marksOf.values()].some((m) => m.length);
+  const cols = [...(showPrev ? ['prevClass'] : []), 'number', 'name', 'gender', ...(showMarks ? ['marks'] : []), 'grade', 'rel', 'note', ...(showScore ? ['score'] : [])];
 
   const selected = selId ? byId.get(selId) ?? null : null;
   const panelOpen = docked || (detailOpen && !!selected);
@@ -280,7 +287,8 @@ export function InputTab({
 
   // ── 표 머리 ──
   const head = (key) => {
-    if (key === 'rel') return <th key="rel" scope="col" class="th-rel" title="꼭 다른 반·꼭 같은 반·되도록 다른 반·되도록 같은 반·새 반 고정">관계</th>;
+    if (key === 'rel') return <th key="rel" scope="col" class="th-rel" title="꼭 다른 반·꼭 같은 반·되도록 다른 반·되도록 같은 반·남친/여친·그룹 대 그룹 꼭 다른 반·새 반 고정">관계</th>;
+    if (key === 'marks') return <th key="marks" scope="col" class="th-marks" title="다문화·특수반은 학생 상세에서 고칩니다. 동명이인은 이름이 같으면 저절로 붙고, 남친/여친은 관계에서 옵니다.">표시</th>;
     const f = FIELD[key];
     const num = f.kind === 'int' || f.kind === 'number';
     return (
@@ -301,7 +309,16 @@ export function InputTab({
         </td>
       );
     }
-    const extra = key === 'name' && dupNames.has(compact(s.name))
+    if (key === 'marks') {
+      const flash = MARK_KEYS.map((k) => flashes[`${s.id}:${k}`]).filter(Boolean).sort((a, b) => b.until - a.until)[0];
+      return (
+        <td key="marks" class={`cell cell-marks${flash ? ' is-remote' : ''}`}>
+          {marksOf.get(s.id)?.map(({ text, title }) => <span key={text} class="mark-chip" title={title}>{text}</span>)}
+          {flash ? <span class="cell-by" data-testid="cell-by">{who(flash.by)}</span> : null}
+        </td>
+      );
+    }
+    const extra = key === 'name' && dupNames.has(nameKey(s.name))
       ? <span class="cell-dup" title="같은 이름의 학생이 더 있습니다. 이전 반·번호로 구분하세요.">{isInt(s.prevClass) ? s.prevClass : '?'}-{isInt(s.number) ? s.number : '?'}</span>
       : null;
     return (
@@ -391,7 +408,7 @@ export function InputTab({
                       {g.students.map((s) => (
                         <tr key={s.id} data-id={s.id} class={selId === s.id ? 'is-selected' : undefined} aria-selected={selId === s.id ? 'true' : undefined}
                           onFocusIn={() => { if (!quiet.current) select(s.id); }}
-                          onClick={(e) => { if (e.target === e.currentTarget || e.target.tagName === 'TD') select(s.id); }}>
+                          onClick={(e) => { if (e.target === e.currentTarget || e.target.tagName === 'TD' || e.target.classList.contains('mark-chip')) select(s.id); }}>
                           {rowCells(s)}
                         </tr>
                       ))}
@@ -411,7 +428,7 @@ export function InputTab({
 
           <SidePanel open={panelOpen} title="학생 상세" docked={docked} class="input-side"
             onClose={selected || !docked ? closePanel : undefined}>
-            <StudentPanel backend={backend} student={selected} rows={rows} byId={byId} selfRels={selected ? relBy.get(selected.id) ?? [] : []}
+            <StudentPanel backend={backend} student={selected} rows={rows} byId={byId} relations={relations} selfRels={selected ? relBy.get(selected.id) ?? [] : []}
               me={me} isOwner={isOwner} who={who} classCount={settings.classCount} offline={offline} dupNames={dupNames}
               relFocusTrigger={selected && relTrigger.id === selected.id ? relTrigger.n : 0}
               onNoteEditing={setNoteEditingId} onPendingRel={(on) => { pendingRel.current = on; }}
@@ -449,10 +466,11 @@ export function InputTab({
           onCancel={() => {
             const note = askSwitch.note && !askSwitch.rel;
             setAskSwitch(null);
-            setTimeout(() => document.querySelector(note ? '.student-panel .sp-remote button' : '.student-panel [data-testid="rel-add"]')?.focus(), 0);
+            const at = (q) => document.querySelector(`.student-panel ${q}`);
+            setTimeout(() => (note ? at('.sp-remote button') : at('[data-testid="rel-add"]:enabled') ?? at('[data-testid="rel-search"]'))?.focus(), 0);
           }}
           onConfirm={() => { const t = askSwitch; setAskSwitch(null); pendingRel.current = false; noteConflict.current = false; t.go(); }}>
-          {askSwitch.rel ? <p>상대 학생을 골라 놓고 [넣기]를 누르지 않았습니다. 이대로 {askSwitch.closing ? '닫으면' : '다른 학생으로 옮기면'} 고른 관계는 저장되지 않습니다.</p> : null}
+          {askSwitch.rel ? <p>학생을 골라 놓고 [넣기]를 누르지 않았습니다. 이대로 {askSwitch.closing ? '닫으면' : '다른 학생으로 옮기면'} 고른 관계는 저장되지 않습니다.</p> : null}
           {askSwitch.note ? <p>메모를 고치는 사이 다른 선생님이 같은 메모를 바꿔서 내 글을 저장하지 않고 멈춰 두었습니다. 이대로 {askSwitch.closing ? '닫으면' : '옮기면'} 내 글은 사라집니다. 남기려면 [돌아가기]를 누른 뒤 [내 글로 저장]을 눌러 주세요.</p> : null}
         </ConfirmModal>
       ) : null}

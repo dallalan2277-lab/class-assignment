@@ -61,6 +61,7 @@ async function serverRelations() {
   return (j.documents ?? []).map((d) => ({
     id: d.name.split('/').pop(), type: d.fields?.type?.stringValue,
     members: (d.fields?.members?.arrayValue?.values ?? []).map((v) => v.stringValue),
+    ...(d.fields?.splitAt ? { splitAt: Number(d.fields.splitAt.integerValue) } : {}),
   }));
 }
 async function serverSettings() {
@@ -171,9 +172,9 @@ async function ensureScoreColumn(page) {
 const summaryOf = (page) => page.$eval('[data-testid="plan-summary"]', (el) => ({ hard: Number(el.dataset.hard), prefer: Number(el.dataset.prefer), assigned: Number(el.dataset.assigned) }));
 const classSizes = (page) => page.$$eval('[data-testid="class-stats"] tr[data-class-no]', (trs) => Object.fromEntries(trs.map((tr) => [tr.dataset.classNo, Number(tr.dataset.size)])));
 /** 가상 엑셀 파일(시험이 만든다). rows = [[반, 번호, 이름, 성별], …] */
-function xlsxBuffer(rows, header = ['반', '번호', '이름', '성별']) {
+function xlsxBuffer(rows, header = ['반', '번호', '이름', '성별'], more = {}) {
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([header, ...rows]), '학년명단');
+  for (const [name, table] of Object.entries({ 학년명단: [header, ...rows], ...more })) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(table), name);
   return Buffer.from(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
 }
 
@@ -656,6 +657,65 @@ async function main() {
     await s2.pA.locator(`[data-rel-for="${x.id}"]`).waitFor({ state: 'detached', timeout: T });
   });
 
+  await runner.scenario('새 ①-2 — 그룹 대 그룹: A 가 두 그룹을 한 번에 넣으면 B 화면 네 학생 줄에 보이고, 지우면 함께 사라짐', async () => {
+    const rels = await serverRelations();
+    const free = (cls) => s2.rows.filter((r) => r.prevClass === cls && !rels.some((q) => q.members.includes(r.id))).slice(0, 2);
+    const [a1, a2] = free(1), [b1, b2] = free(3);
+    const four = [a1, a2, b1, b2].map((r) => r.id);
+    const onB = (text) => s2.pB.waitForFunction(([ids, t]) => ids.every((id) => document.querySelector(`[data-relbtn="${id}"]`)?.textContent === t), [four, text], { timeout: T });
+    await onB('넣기');
+    await s2.pA.click(`[data-relbtn="${a1.id}"]`);
+    const panel = s2.pA.locator(`[data-rel-for="${a1.id}"]`);
+    await panel.getByRole('button', { name: '그룹 대 그룹 꼭 다른 반', exact: true }).click();
+    for (const [box, r] of [['rel-mate-search', a2], ['rel-search', b1], ['rel-search', b2]]) {
+      await panel.getByTestId(box).fill(`${r.prevClass}-${r.number}`);
+      await panel.getByTestId(box).press('Enter');
+    }
+    await panel.getByTestId('rel-add').click();
+    await onB('1건');
+    const made = (await serverRelations()).find((r) => r.type === 'must_separate_groups');
+    check(JSON.stringify([made?.members, made?.splitAt]) === JSON.stringify([four, 2]), '서버에 관계 1건(앞 2명이 한 그룹, 뒤 2명이 상대 그룹)', made);
+    await s2.pB.click(`[data-relbtn="${b1.id}"]`);
+    const [facing, same] = await s2.pB.locator(`[data-rel-for="${b1.id}"] .rel-side`).allInnerTexts();
+    check(/^상대 그룹/.test(facing) && facing.includes(a1.name) && facing.includes(a2.name) && /^같은 그룹/.test(same) && same.includes(b2.name),
+      'B 가 상대 그룹 학생을 펼치면 두 그룹이 나뉘어 보임', `${facing} / ${same}`);
+    await s2.pB.keyboard.press('Escape');
+    await panel.locator('.rel-del').click();
+    await onB('넣기');
+    check((await serverRelations()).length === rels.length, 'A 가 지우면 네 학생 줄에서 함께 사라짐');
+    await panel.getByTestId('rel-search').press('Escape');
+    await panel.waitFor({ state: 'detached', timeout: T });
+  });
+
+  await runner.scenario('새 ①-3 — 학생 표시와 남친/여친: A 가 넣으면 B 화면 그 줄에 글자로 보이고, 빼면 사라짐', async () => {
+    const rels = await serverRelations();
+    const [c, d] = s2.rows.filter((r) => r.prevClass === 2 && !rels.some((q) => q.members.includes(r.id)));
+    const chipsOnB = (want) => s2.pB.waitForFunction((list) => list.every(([id, text]) => [...document.querySelectorAll(`tr[data-id="${id}"] .cell-marks .mark-chip`)].map((e) => e.textContent).join('·') === text),
+      want.map(([r, text]) => [r.id, text]), { timeout: T });
+    check(await s2.pB.locator('.cell-marks').count() === 0, 'B: 표시가 하나도 없으면 표시 열이 없음');
+    await s2.pA.click(`[data-relbtn="${c.id}"]`);
+    const panel = s2.pA.locator(`[data-rel-for="${c.id}"]`);
+    await s2.pA.getByTestId('mark-multicultural').click();
+    await s2.pA.getByTestId('mark-specialClass').click();
+    await chipsOnB([[c, '다문화·특수반'], [d, '']]);
+    await panel.getByRole('button', { name: '남친/여친(되도록 다른 반)', exact: true }).click();
+    await panel.getByTestId('rel-search').fill(`${d.prevClass}-${d.number}`);
+    await panel.getByTestId('rel-search').press('Enter');
+    await panel.getByTestId('rel-add').click();
+    await chipsOnB([[c, '다문화·특수반·남친/여친'], [d, '남친/여친']]);
+    const saved = (await serverStudents()).find((r) => r.id === c.id);
+    const made = (await serverRelations()).find((r) => r.type === 'couple');
+    check(saved.multicultural === true && saved.specialClass === true && made?.members.join() === [c.id, d.id].join(), 'A 가 넣은 표시와 관계가 서버에 저장되고 B 화면 두 줄에 새로고침 없이 보임', made);
+    check(await s2.pB.locator(`tr[data-id="${d.id}"] .mark-chip`).getAttribute('title').then((t) => t.includes(c.name)), 'B: 남친/여친 글자에 마우스를 올리면 상대가 누구인지 나옴');
+    await s2.pA.getByTestId('mark-multicultural').click();
+    await s2.pA.getByTestId('mark-specialClass').click();
+    await panel.locator('.rel-del').click();
+    await s2.pB.waitForFunction(() => !document.querySelector('.cell-marks'), null, { timeout: T });
+    check((await serverRelations()).length === rels.length, 'A 가 모두 빼면 B 화면의 표시 열도 사라짐');
+    await panel.getByTestId('rel-search').press('Escape');
+    await panel.waitFor({ state: 'detached', timeout: T });
+  });
+
   await runner.scenario('새 ③ — 가상 명단으로 자동 보정 → 미리 보기 → 반영 → A·B 꼭 고칠 문제 0건, 변경 수 = 미리 보기', async () => {
     await gotoTab(s2.pA, 'plan');
     await openPlanSettings(s2.pA); // 편성 방식·보정 기준은 [편성 기준] 서랍에 있다
@@ -1046,11 +1106,15 @@ async function main() {
     await s2.pA.waitForSelector('[data-testid="import-preview"]', { timeout: T });
     const errs = await s2.pA.locator('[data-testid="import-errors"]').innerText();
     check(await s2.pA.getAttribute('[data-testid="import-preview"]', 'data-ok') === 'false' && await s2.pA.locator('[data-testid="import-replace"]').isDisabled(), '오류 있는 파일: 미리 보기 + 오류 목록, 채우기 단추 꺼짐', errs.split('\n')[0]);
-    const good = xlsxBuffer([[1, 1, '가져온가상가', '남'], [1, 2, '가져온가상나', '여'], [1, 3, '가져온가상다', '여'], [2, 1, '가져온가상라', '남'], [2, 2, '가져온가상마', '여'], [2, 3, '가져온가상바', '남']]);
+    // 명단 옆 열(학생 표시·구여친/구남친)과 떨어뜨릴 학생 시트도 함께 들어온다
+    const good = xlsxBuffer([[1, 1, '가져온가상가', '남', 'O', '', '가져온가상마'], [1, 2, '가져온가상나', '여', 'X', 'O'], [1, 3, '가져온가상다', '여'], [2, 1, '가져온가상라', '남'], [2, 2, '가져온가상마', '여'], [2, 3, '가져온가상바', '남']],
+      ['반', '번호', '이름', '성별', '다문화', '특수반', '구여친/구남친'], { 떨어뜨릴_학생: [['그룹명', '학생1', '학생2', '학생3'], ['1', '가져온가상나', '가져온가상다', '가져온가상라']] });
     await s2.pA.setInputFiles('[data-testid="import-panel"] input[type=file]', { name: '명단(가상).xlsx', mimeType: xmime, buffer: good });
     await s2.pA.waitForSelector('[data-testid="import-preview"][data-ok="true"]', { timeout: T });
     const sum = await s2.pA.locator('[data-testid="import-summary"]').innerText();
     check(/학생 6명/.test(sum) && /1반 3명, 2반 3명/.test(sum), '바른 파일: 미리 보기(학생 수·반별 인원)', sum);
+    const relText = await s2.pA.locator('[data-testid="import-relations"]').innerText();
+    check(/다문화 1명/.test(sum) && /특수반 1명/.test(sum) && /관계 2건/.test(relText), '학생 표시와 관계 수도 미리 보임', { sum, relText });
     await s2.pA.click('[data-testid="import-replace"]');
     await s2.pA.locator('.modal').getByRole('button', { name: '지우고 새로 채우기' }).click();
     // 가져오기는 넓은 대화상자 안에서 한다. 채우기가 끝나면(표 6줄) 대화상자를 닫아야 뒤의 탭을 누를 수 있다.
@@ -1061,8 +1125,13 @@ async function main() {
       await pg.waitForFunction(() => document.querySelectorAll('tbody tr[data-id]').length === 6, null, { timeout: T });
     }
     await s2.pA.waitForSelector('[data-save-state="synced"]', { timeout: T });
-    const names = (await serverStudents()).map((v) => v.name).sort();
-    check(names.length === 6 && names.every((n) => n.startsWith('가져온가상')) && (await serverRelations()).length === 0, 'A·B 표와 서버 모두 가져온 6명(기존 명단·관계는 지워짐)', names);
+    const saved = await serverStudents();
+    const names = saved.map((v) => v.name).sort();
+    check(names.length === 6 && names.every((n) => n.startsWith('가져온가상')), 'A·B 표와 서버 모두 가져온 6명(기존 명단은 지워짐)', names);
+    const last = (id) => saved.find((v) => v.id === id)?.name.at(-1);
+    const rels = (await serverRelations()).map((r) => `${r.type} ${r.members.map(last).join('')}`).sort();
+    const marks = saved.filter((v) => v.multicultural || v.specialClass).map((v) => `${v.name.at(-1)}${v.multicultural ? ' 다문화' : ''}${v.specialClass ? ' 특수반' : ''}`).sort();
+    check(String(rels) === 'couple 가마,must_separate 나다라' && String(marks) === '가 다문화,나 특수반', '기존 관계는 지워지고 파일의 관계와 표시만 새 학생에게 붙음', { rels, marks });
   });
 
   // 외부 요청: 에뮬레이터(127.0.0.1) 밖으로 나간 요청이 없어야 한다(실제 클라우드·구글에 닿지 않음).

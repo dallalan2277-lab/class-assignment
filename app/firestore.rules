@@ -31,7 +31,8 @@ service cloud.firestore {
 
     // ── 칸 값 검사 ──
     function cellKeys() {
-      return ['prevClass', 'number', 'name', 'gender', 'score', 'grade', 'note', 'newClass'];
+      return ['prevClass', 'number', 'name', 'gender', 'score', 'grade', 'note', 'newClass',
+              'multicultural', 'specialClass'];
     }
     // 칸 수정은 한 번에 한 칸만: 바뀐 것이 updatedField 가 가리키는 칸 하나와 수정 기록 세 항목뿐이어야 한다.
     // (오래된 화면 값으로 행 전체를 다시 써서 다른 선생님이 고친 칸을 되돌리는 일을 서버에서 막는다)
@@ -43,16 +44,18 @@ service cloud.firestore {
     function optInt(v, lo, hi) {
       return v == null || (v is int && v >= lo && v <= hi);
     }
-    // baseClass(기초 반)는 선택 필드다: 운영 저장소의 예전 학생 문서에는 없다(없음 = null).
+    // baseClass(기초 반)와 학생 표시(multicultural 다문화·specialClass 특수반)는 선택 필드다:
+    // 운영 저장소의 예전 학생 문서에는 없다(없음 = null·표시 없음).
     function validCells(d) {
       return d.keys().hasAll(['prevClass', 'number', 'name', 'gender', 'score', 'grade', 'note', 'newClass',
                               'updatedBy', 'updatedAt', 'updatedField'])
         && d.keys().hasOnly(['prevClass', 'number', 'name', 'gender', 'score', 'grade', 'note', 'newClass',
-                             'updatedBy', 'updatedAt', 'updatedField', 'baseClass'])
+                             'updatedBy', 'updatedAt', 'updatedField', 'baseClass', 'multicultural', 'specialClass'])
         && optInt(d.get('baseClass', null), 1, 30)
+        && d.get('multicultural', false) is bool && d.get('specialClass', false) is bool
         && optInt(d.prevClass, 1, 30)
         && optInt(d.number, 1, 99)
-        && d.name is string && d.name.size() <= 40
+        && d.name is string && d.name.size() <= 80
         && d.gender in ['남', '여', '']
         && (d.score == null || (d.score is number && d.score >= 0 && d.score <= 1000))
         && optInt(d.grade, -4, 3)
@@ -107,21 +110,30 @@ service cloud.firestore {
     }
     function validRelation(d) {
       return d.keys().hasAll(['type', 'members', 'note', 'createdBy', 'createdAt'])
-        && d.keys().hasOnly(['type', 'members', 'note', 'createdBy', 'createdAt', 'classNo'])
-        && d.type in ['must_separate', 'must_together', 'prefer_separate', 'prefer_together', 'fixed']
+        && d.keys().hasOnly(['type', 'members', 'note', 'createdBy', 'createdAt', 'classNo', 'splitAt'])
+        && d.type in ['must_separate', 'must_together', 'prefer_separate', 'prefer_together', 'couple', 'fixed', 'must_separate_groups']
         && d.members is list
-        && d.members.size() >= 1 && d.members.size() <= 6
+        && d.members.size() >= 1 && d.members.size() <= 12
         && d.members.toSet().size() == d.members.size()
         && memberOk(d.members, 0) && memberOk(d.members, 1) && memberOk(d.members, 2)
         && memberOk(d.members, 3) && memberOk(d.members, 4) && memberOk(d.members, 5)
+        && memberOk(d.members, 6) && memberOk(d.members, 7) && memberOk(d.members, 8)
+        && memberOk(d.members, 9) && memberOk(d.members, 10) && memberOk(d.members, 11)
         && d.note is string && d.note.size() <= 200
         && d.createdBy == myEmail()
         && d.createdAt == request.time
-        && (
+        && (validGroups(d) || (!('splitAt' in d) && (
           (d.type == 'fixed' && d.members.size() == 1 && d.get('classNo', null) is int && d.classNo >= 1 && d.classNo <= 30)
-          || (d.type in ['must_separate', 'must_together'] && d.members.size() >= 2 && !('classNo' in d))
-          || (d.type in ['prefer_separate', 'prefer_together'] && d.members.size() == 2 && !('classNo' in d))
-        );
+          || (d.type in ['must_separate', 'must_together'] && d.members.size() >= 2 && d.members.size() <= 6 && !('classNo' in d))
+          || (d.type in ['prefer_separate', 'prefer_together', 'couple'] && d.members.size() == 2 && !('classNo' in d))
+        )));
+    }
+    // 그룹 대 그룹: members 앞쪽 splitAt 명이 한 그룹, 나머지가 상대 그룹(한 그룹 1~6명).
+    function validGroups(d) {
+      return d.type == 'must_separate_groups' && !('classNo' in d)
+        && d.get('splitAt', null) is int
+        && d.splitAt >= 1 && d.splitAt <= 6
+        && d.members.size() - d.splitAt >= 1 && d.members.size() - d.splitAt <= 6;
     }
 
     match /rooms/{room} {
@@ -154,7 +166,7 @@ service cloud.firestore {
         allow delete: if isOwner(room);
       }
 
-      // 학생 한 명 = 문서 하나. 칸 수정은 모든 구성원(8칸 중 한 칸, 기초 반은 제외), 행 추가·가져오기 반영·삭제는 담당자만.
+      // 학생 한 명 = 문서 하나. 칸 수정은 모든 구성원(8칸과 학생 표시 중 하나, 기초 반은 제외), 행 추가·가져오기 반영·삭제는 담당자만.
       match /students/{id} {
         allow read: if isMember(room);
         allow update: if validCells(request.resource.data)

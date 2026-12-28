@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeSheet } from '../../src/collab/analysis.mjs';
 import {
-  practiceSummary, recentEditors, duplicateNameSet, classProgressSummary, filterInputStudents, findNextUnreviewed,
+  practiceSummary, recentEditors, duplicateNameSet, markLabels, classProgressSummary, filterInputStudents, findNextUnreviewed,
 } from '../../src/collab/derived.mjs';
 import { decideCellKey } from '../../src/ui/sheet/gridKeys.mjs';
 
@@ -35,6 +35,13 @@ test('최근 수정자마다 가장 최근 시각만 남기며 내 수정·생�
 
 test('동명이인은 공백을 정리하고 빈 이름은 빼고 찾는다', () => {
   assert.deepEqual(duplicateNameSet([...students, { name: '  ' }]), new Set(['가나(가상)']));
+});
+
+test('학생에게 붙일 표시: 다문화·특수반은 저장된 값, 동명이인은 이름으로 정한다', () => {
+  const duplicates = duplicateNameSet(students);
+  assert.deepEqual(markLabels({ ...students[0], multicultural: true, specialClass: true }, duplicates), ['다문화', '특수반', '동명이인']);
+  assert.deepEqual(markLabels({ ...students[2], multicultural: false }, duplicates), []);
+  assert.deepEqual(markLabels(students[0]), []);
 });
 
 test('전체와 이전 반별 진행률은 확인한 0과 미검토를 구분한다', () => {

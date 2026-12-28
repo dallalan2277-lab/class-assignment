@@ -11,14 +11,14 @@ import {
   onSnapshot, serverTimestamp, writeBatch, query, where, runTransaction,
 } from 'firebase/firestore';
 import { ROOM_ID, EMULATOR, isEmulatorMode, emulatorLoginEmail, activeFirebaseConfig } from './config.mjs';
-import { FIELD_KEYS, LIMITS, BASE_FIELD, emptyStudent, demoSheet, relationProblem } from './cells.mjs';
+import { FIELD_KEYS, LIMITS, BASE_FIELD, GROUP_SEPARATE, MARK_KEYS, emptyStudent, demoSheet, relationGroups, relationProblem } from './cells.mjs';
 
 const BATCH_MAX = 400; // writeBatch 는 한 번에 500건까지 — 여유를 둔다
 const chunks = (list, n = BATCH_MAX) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
 const okClass = (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= LIMITS.classMax);
 /** 화면에 그대로 보여 줄 쉬운 문장을 가진 오류(friendlyError 가 문장을 그대로 돌려준다). */
 const friendly = (message, cause, extra = {}) => Object.assign(new Error(message), { code: 'friendly', friendly: true, cause, ...extra });
-const MUST_TYPES = ['must_separate', 'must_together'];
+const MUST_TYPES = ['must_separate', 'must_together', GROUP_SEPARATE];
 
 /** 관계 문서 모양(보안 규칙과 같은 필드만). createdBy·createdAt 은 쓰는 쪽에서 붙인다. */
 function relationData(rel) {
@@ -27,6 +27,7 @@ function relationData(rel) {
   return {
     type: rel.type, members: rel.members.slice(), note: String(rel.note ?? ''),
     ...(rel.type === 'fixed' ? { classNo: rel.classNo } : {}),
+    ...(rel.type === GROUP_SEPARATE ? { splitAt: rel.splitAt } : {}),
   };
 }
 
@@ -139,8 +140,10 @@ export function connectBackend(loc = globalThis.location) {
       const rest = Array.isArray(r.members) ? r.members.filter((m) => m !== studentId) : [];
       // '꼭' 관계에 두 명 이상 남으면 남은 학생끼리의 조건은 그대로 지킨다(관계는 수정이 없어 새로 만든다).
       if (!MUST_TYPES.includes(r.type) || rest.length < 2) return;
+      // 그룹 대 그룹은 나누는 자리도 다시 센다. 한 그룹이 비면 지킬 조건이 없으므로 모양 검사에 걸려 만들지 않는다.
+      const splitAt = r.type === GROUP_SEPARATE ? relationGroups(r)?.[0].filter((m) => m !== studentId).length : undefined;
       let data;
-      try { data = relationData({ type: r.type, members: rest, note: r.note }); } catch { return; }
+      try { data = relationData({ type: r.type, members: rest, note: r.note, splitAt }); } catch { return; }
       b.set(doc(relationsCol), { ...data, createdBy: myEmail(), createdAt: serverTimestamp() });
     });
   }
@@ -203,8 +206,8 @@ export function connectBackend(loc = globalThis.location) {
       return track(updateDoc(roomRef, { settings: clean }));
     },
 
-    // ── 관계(꼭/되도록 같은 반·다른 반, 새 반 고정) ──
-    /** 실시간 구독. cb(relations:[{ id, type, members, classNo?, note, createdBy, createdAt }]) */
+    // ── 관계(꼭/되도록 같은 반·다른 반, 그룹 대 그룹, 새 반 고정) ──
+    /** 실시간 구독. cb(relations:[{ id, type, members, classNo?, splitAt?, note, createdBy, createdAt }]) */
     subscribeRelations(cb, onError) {
       return serverFirst(relationsCol, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))), onError);
     },
@@ -255,7 +258,7 @@ export function connectBackend(loc = globalThis.location) {
     },
     /** 칸 하나 저장: 그 필드 하나 + updatedBy·updatedAt(서버 시각)·updatedField 만 updateDoc. */
     updateCell(studentId, field, value) {
-      if (!FIELD_KEYS.includes(field)) return Promise.reject(new Error(`없는 칸: ${field}`));
+      if (!FIELD_KEYS.includes(field) && !MARK_KEYS.includes(field)) return Promise.reject(new Error(`없는 칸: ${field}`));
       return track(updateDoc(doc(studentsCol, studentId), {
         [field]: value, updatedBy: myEmail(), updatedAt: serverTimestamp(), updatedField: field,
       }));
@@ -267,7 +270,7 @@ export function connectBackend(loc = globalThis.location) {
     /**
      * 학생 행 지우기(담당자). 그 학생이 든 관계도 함께 정리한다(보통 한 batch).
      * - 지울 관계는 서버에서 읽는다(끊긴 동안의 사본으로 정하지 않는다). 읽지 못하면 아무것도 지우지 않는다.
-     * - '꼭 같은 반·꼭 다른 반'에 두 명 이상 남으면 남은 학생끼리의 관계로 다시 만든다.
+     * - '꼭 같은 반·꼭 다른 반'에 두 명 이상 남으면 남은 학생끼리의 관계로 다시 만든다(그룹 대 그룹은 두 그룹에 모두 남을 때).
      * - 지우는 사이 다른 선생님이 이 학생에게 건 관계는 지운 뒤 한 번 더 찾아 정리한다.
      */
     async deleteStudent(studentId) {
@@ -385,7 +388,8 @@ export function connectBackend(loc = globalThis.location) {
       return changed;
     },
     /**
-     * 명단 가져오기(담당자). rows = [{ prevClass, number, name, gender, score?, baseClass?, newClass? }] (importSheet.parseForSheet 결과 줄).
+     * 명단 가져오기(담당자). rows = [{ prevClass, number, name, gender, score?, baseClass?, newClass?, 학생 표시? }] (importSheet.parseForSheet 결과 줄).
+     * relations = [{ type, members, splitAt?, classNo?, note? }] 도 함께 넣는다(members 는 rows 의 자리 번호).
      * replace=true 면 지금 있는 학생·관계를 새 명단으로 바꾼다. 기초 반이 있으면 새 반도 기초 반으로 시작한다.
      * 원래 자료를 잃지 않는 순서로 한다:
      *  - 가져올 줄을 먼저 다 만들고(여기서 틀리면 아무것도 안 건드림), 지울 대상은 서버에서 읽는다(못 읽으면 시작 안 함).
@@ -393,7 +397,7 @@ export function connectBackend(loc = globalThis.location) {
      *  - 더 크면 새 명단을 먼저 다 넣은 뒤에야 이전 자료를 지운다. 넣다가 실패하면 넣던 것을 되돌린다.
      * @returns {Promise<number>} 만든 학생 수
      */
-    async importStudents(rows, { replace = false } = {}) {
+    async importStudents(rows, { replace = false, relations = [] } = {}) {
       const list = (rows ?? []).map((r) => {
         const baseClass = okClass(r.baseClass ?? null) ? (r.baseClass ?? null) : null;
         const newClass = okClass(r.newClass ?? null) && r.newClass != null ? r.newClass : baseClass;
@@ -402,10 +406,15 @@ export function connectBackend(loc = globalThis.location) {
           prevClass: r.prevClass ?? null, number: r.number ?? null, name: String(r.name ?? ''), gender: r.gender ?? '',
           score: typeof r.score === 'number' ? r.score : null,
           ...(baseClass != null ? { [BASE_FIELD.key]: baseClass } : {}),
+          ...Object.fromEntries(MARK_KEYS.filter((k) => r[k] === true).map((k) => [k, true])),
           newClass,
         };
       });
-      const fresh = list.map((s) => [doc(studentsCol), { ...s, ...stampCreate() }]);
+      const refs = list.map(() => doc(studentsCol));
+      const fresh = [
+        ...list.map((s, i) => [refs[i], { ...s, ...stampCreate() }]),
+        ...relations.map((r) => [doc(relationsCol), { ...relationData({ ...r, members: r.members.map((i) => refs[i].id) }), createdBy: myEmail(), createdAt: serverTimestamp() }]),
+      ];
       if (!replace) { await createAll(fresh, '명단 가져오기'); return list.length; }
 
       const [snap, rels] = await track(Promise.all([getDocsFromServer(studentsCol), getDocsFromServer(relationsCol)]));

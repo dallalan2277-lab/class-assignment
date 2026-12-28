@@ -465,6 +465,8 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .sheet--input col.col-number { width: 3.75rem; }
 .sheet--input col.col-name { width: 9.5rem; }
 .sheet--input col.col-gender { width: 4.25rem; }
+.sheet--input col.col-marks { width: 6.75rem; }
+.sheet.sheet--input:has(col.col-marks) { min-width: 53rem; }
 .sheet--input col.col-grade { width: 11.75rem; }
 .sheet--input col.col-rel { width: 4.75rem; }
 .sheet--input col.col-note { width: auto; }
@@ -507,6 +509,16 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
   color: var(--text-muted); background: var(--panel); border: 1px solid var(--line);
 }
 .cell-name:has(.cell-dup) .sheet-input { padding-right: 3.25rem; }
+
+/* 학생 표시(다문화·특수반·동명이인·남친/여친): 입력 표·보드 카드·새 반 표가 같은 꼬리표를 쓴다 */
+.mark-chip {
+  display: inline-block; flex: none; padding: 0 4px; border-radius: 4px; font-size: 0.6875rem; font-weight: 600; line-height: 1.45; white-space: nowrap;
+  color: var(--text-muted); background: var(--surface); border: 1px solid var(--line-strong);
+}
+.sheet.sheet--input tbody tr:not(.sheet-group) td.cell-marks { padding: 2px 4px; line-height: 1.2; vertical-align: middle; }
+.cell-marks .mark-chip { margin: 1px; }
+.plan-cell .mark-chip { margin-left: 4px; }
+.sheet tbody tr td.plan-cell:has(.mark-chip) { white-space: normal; } /* 표시가 여럿이면 잘리지 않고 다음 줄로 */
 
 /* 상세 패널에서 메모를 고치는 중: 표의 메모 칸은 잠시 읽기 전용 */
 .sheet.sheet--input td.cell.is-locked .sheet-input { color: var(--text-muted); font-style: italic; cursor: not-allowed; }
@@ -575,6 +587,9 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .sp-dup { color: var(--warn-fg); font-weight: 600; }
 .sp-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sp-badge { padding: 1px 8px; border-radius: var(--radius-pill); font-size: 0.75rem; font-weight: 700; color: var(--text); background: var(--panel); border: 1px solid var(--line); }
+.sp-marks { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); margin-top: 4px; }
+.sp-marks .check { min-height: 28px; gap: 6px; font-size: var(--fs-sm); }
+.sp-marks .check input { width: 16px; height: 16px; }
 .sp-badge.is-fixed { color: var(--info-fg); background: var(--info-bg); border-color: var(--info-line); }
 .sp-section { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
 .sp-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 28px; }
@@ -608,21 +623,25 @@ body:has(.sheet-tabs, .plan-tab) .undo-toast .btn:not(.btn--ghost) { white-space
 .student-panel .rel-panel { position: static; display: flex; flex-direction: column; gap: var(--sp-2); max-width: none; margin: 0; font-size: var(--fs-sm); }
 .student-panel .rel-list { display: flex; flex-direction: column; gap: 6px; list-style: none; margin: 0; padding: 0; }
 .student-panel .rel-item { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.student-panel .rel-item > span:first-child { flex: none; } /* 옛 가로 배치의 너비(14rem)가 여기서는 높이로 잡혀 카드가 비어 보인다 */
 .rel-item-main { overflow-wrap: anywhere; }
+.rel-side { display: block; }
 .rel-item-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .rel-type { margin-right: 2px; }
-.rel-item.t-must_separate .rel-type { color: var(--err-fg); }
+.rel-item.t-must_separate .rel-type, .rel-item.t-must_separate_groups .rel-type { color: var(--err-fg); }
 .rel-item.t-must_together .rel-type { color: var(--info-fg); }
-.rel-item.t-prefer_separate .rel-type, .rel-item.t-prefer_together .rel-type { color: var(--warn-fg); }
+.rel-item.t-prefer_separate .rel-type, .rel-item.t-prefer_together .rel-type, .rel-item.t-couple .rel-type { color: var(--warn-fg); }
 .student-panel .rel-del { min-height: 28px; padding: 0 var(--sp-2); }
 .student-panel .rel-new { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .student-panel .rel-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
 .student-panel .rel-kinds button { min-height: 32px; padding: 2px var(--sp-2); font-size: var(--fs-sm); }
+.student-panel .rel-kinds button:nth-last-child(-n + 2) { grid-column: 1 / -1; } /* 남친/여친·그룹 대 그룹은 이름이 길어 한 줄을 다 쓴다 */
 .student-panel .rel-new .field > label { font-size: var(--fs-sm); }
 .student-panel .rel-new .input { min-height: 36px; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); }
 .student-panel .rel-search { position: relative; }
 .student-panel .rel-cands { max-width: none; max-height: 14rem; margin-top: 4px; }
 .student-panel .rel-picked .name-chip { font-size: var(--fs-sm); }
+.student-panel .rel-picked .is-self { padding-right: 10px; min-height: 38px; } /* 빼기 단추가 있는 칸과 같은 높이 */
 .rel-dup { color: var(--warn-fg); font-weight: 600; }
 .rel-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .student-panel .rel-actions .btn { min-height: 34px; font-size: var(--fs-sm); }

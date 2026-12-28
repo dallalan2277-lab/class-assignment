@@ -3,14 +3,14 @@
 import { createDemoProject, demoGrades, demoRanks } from '../ui/state/demoData.mjs';
 
 export const LIMITS = Object.freeze({
-  classMax: 30, numberMax: 99, nameMax: 40, noteMax: 500, scoreMin: 0, scoreMax: 1000,
+  classMax: 30, numberMax: 99, nameMax: 80, noteMax: 500, scoreMin: 0, scoreMax: 1000,
 });
 
 /** 칸 정의(표 왼쪽부터 순서대로). kind: int | number | text | gender | grade */
 export const FIELDS = Object.freeze([
   { key: 'prevClass', label: '이전 반', kind: 'int', min: 1, max: LIMITS.classMax, hint: '1~30 사이 숫자' },
   { key: 'number', label: '번호', kind: 'int', min: 1, max: LIMITS.numberMax, hint: '1~99 사이 숫자' },
-  { key: 'name', label: '이름', kind: 'text', max: LIMITS.nameMax, hint: '40자 이하' },
+  { key: 'name', label: '이름', kind: 'text', max: LIMITS.nameMax, hint: '80자 이하' },
   { key: 'gender', label: '성별', kind: 'gender', hint: '남 또는 여' },
   { key: 'score', label: '성적', kind: 'number', min: LIMITS.scoreMin, max: LIMITS.scoreMax, hint: '0~1000 사이 숫자' },
   { key: 'grade', label: '학교생활 등급', kind: 'grade', hint: '-4 ~ +3, 아직 안 봤으면 비워 둠' },
@@ -28,16 +28,85 @@ export const fieldOf = (key) => FIELDS.find((f) => f.key === key) ?? null;
  */
 export const BASE_FIELD = Object.freeze({ key: 'baseClass', label: '기초 반', kind: 'int', min: 1, max: LIMITS.classMax, hint: '1~30 사이 숫자' });
 
+/**
+ * 학생 표시(켬/끔). 기초 반처럼 선택 필드라 예전 학생 문서에는 없지만(없음 = 표시 없음), 담임도 고친다.
+ * 동명이인은 저장하지 않고 이름으로 알아낸다(derived.duplicateNameSet).
+ */
+export const MARKS = Object.freeze([
+  Object.freeze({ key: 'multicultural', label: '다문화' }),
+  Object.freeze({ key: 'specialClass', label: '특수반' }),
+]);
+export const MARK_KEYS = Object.freeze(MARKS.map((m) => m.key));
+/** 이름이 같은지 볼 때의 모양: 띄어쓰기·대소문자·한글 저장 방식(자모 나눔)의 차이를 없앤다. */
+export const nameKey = (v) => String(v ?? '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
+
 // ── 관계(rooms/main/relations/{id}) — 보안 규칙의 모양 검사와 같게 맞춘다 ──
-export const RELATION_TYPES = Object.freeze(['must_separate', 'must_together', 'prefer_separate', 'prefer_together', 'fixed']);
+/**
+ * 그룹 대 그룹: members 앞쪽 splitAt 명이 한 그룹, 나머지가 상대 그룹이다.
+ * 서로 다른 그룹의 학생끼리만 꼭 다른 반이고, 같은 그룹 안의 학생끼리는 묶지도 떼어 놓지도 않는다.
+ */
+export const GROUP_SEPARATE = 'must_separate_groups';
+/** couple(남친/여친)은 '되도록 다른 반'과 똑같이 계산하고, 까닭만 이름으로 드러낸다. */
+export const RELATION_TYPES = Object.freeze(['must_separate', 'must_together', 'prefer_separate', 'prefer_together', 'couple', 'fixed', GROUP_SEPARATE]);
 export const RELATION_LABELS = Object.freeze({
   must_separate: '꼭 다른 반', must_together: '꼭 같은 반', prefer_separate: '되도록 다른 반', prefer_together: '되도록 같은 반', fixed: '새 반 고정',
+  couple: '남친/여친(되도록 다른 반)',
+  [GROUP_SEPARATE]: '그룹 대 그룹 꼭 다른 반',
 });
-export const RELATION_LIMITS = Object.freeze({ mustMin: 2, mustMax: 6, noteMax: 200 });
+export const RELATION_LIMITS = Object.freeze({ mustMin: 2, mustMax: 6, groupMax: 6, noteMax: 200 });
+
+/** 그룹 대 그룹 관계의 두 그룹. 나누는 자리가 틀렸으면 null. */
+export function relationGroups(rel) {
+  const { members, splitAt } = rel ?? {};
+  if (!Array.isArray(members) || !Number.isInteger(splitAt) || splitAt < 1 || splitAt >= members.length) return null;
+  return [members.slice(0, splitAt), members.slice(splitAt)];
+}
+
+/** 이 관계가 그 학생과 묶는 상대 학생들. 그룹 대 그룹은 상대 그룹만(같은 그룹 학생은 묶지 않는다). */
+export function relationMates(rel, studentId) {
+  const members = Array.isArray(rel?.members) ? rel.members : [];
+  if (!members.includes(studentId)) return [];
+  const groups = rel.type === GROUP_SEPARATE ? relationGroups(rel) : null;
+  if (groups) return groups[0].includes(studentId) ? groups[1] : groups[0];
+  return members.filter((m) => m !== studentId);
+}
+
+const SEPARATES = new Set(['must_separate', 'prefer_separate', 'couple', GROUP_SEPARATE]);
+const GATHERS = new Set(['must_together', 'prefer_together']);
+
+/**
+ * 새 관계가 이미 있는 관계와 겹치거나 서로 반대되면 그 이유 문장, 괜찮으면 null.
+ * 반대 관계는 새 관계가 묶는 모든 학생 쌍에서 찾는다(그룹 대 그룹은 서로 다른 그룹의 학생끼리만).
+ * 같은 종류가 이미 있을 때: 보통 관계는 members 맨 앞 학생(관계를 넣는 학생)의 쌍만 막는다.
+ * 그룹 대 그룹은 일부만 겹치면 넣을 수 있고, 새로 떼어 놓는 학생이 하나도 없을 때만 막는다.
+ * @param nameOf 학생 id → 화면 이름
+ */
+export function relationConflict(rel, relations, nameOf) {
+  const label = RELATION_LABELS[rel.type];
+  const groups = rel.type === GROUP_SEPARATE ? relationGroups(rel) : null;
+  const pairs = groups ? groups[0].flatMap((a) => groups[1].map((b) => [a, b]))
+    : rel.members.flatMap((a, i) => rel.members.slice(i + 1).map((b) => [a, b]));
+  let isNew = !groups;
+  for (const [a, b] of pairs) {
+    const pair = `${nameOf(a)}과(와) ${nameOf(b)}`;
+    let covered = false;
+    for (const r of relations ?? []) {
+      if (!relationMates(r, a).includes(b)) continue;
+      if (r.type === rel.type) {
+        if (!groups && a === rel.members[0]) return `${pair} 사이에는 이미 '${label}' 관계가 있습니다.`;
+        covered = true;
+      } else if ((SEPARATES.has(rel.type) && GATHERS.has(r.type)) || (GATHERS.has(rel.type) && SEPARATES.has(r.type))) {
+        return `${pair} 사이에는 이미 '${RELATION_LABELS[r.type]}' 관계가 있어 '${label}'을(를) 함께 넣을 수 없습니다. 먼저 기존 관계를 지워 주세요.`;
+      }
+    }
+    if (!covered) isNew = true;
+  }
+  return isNew ? null : `고른 두 그룹은 이미 '${label}' 관계로 나뉘어 있습니다.`;
+}
 
 /**
  * 관계 한 건의 모양 검사(저장 전 화면 방어용, 보안 규칙과 같은 기준). 문제가 없으면 null, 있으면 쉬운 문장.
- * @param {{type, members, classNo?, note?}} rel
+ * @param {{type, members, classNo?, splitAt?, note?}} rel
  */
 export function relationProblem(rel) {
   if (!rel || !RELATION_TYPES.includes(rel.type)) return '관계 종류를 골라 주세요.';
@@ -46,13 +115,19 @@ export function relationProblem(rel) {
   if (new Set(m).size !== m.length) return '같은 학생을 두 번 고를 수 없습니다.';
   const note = rel.note ?? '';
   if (typeof note !== 'string' || note.length > RELATION_LIMITS.noteMax) return `메모는 ${RELATION_LIMITS.noteMax}자 이하로 적어 주세요.`;
+  if (rel.type !== GROUP_SEPARATE && rel.splitAt != null) return '학생을 두 그룹으로 나누는 것은 그룹 대 그룹 관계에서만 합니다.';
   if (rel.type === 'fixed') {
     if (m.length !== 1) return '새 반 고정은 학생 한 명에게만 정합니다.';
     if (!Number.isInteger(rel.classNo) || rel.classNo < 1 || rel.classNo > LIMITS.classMax) return '고정할 새 반 번호(1~30)를 골라 주세요.';
     return null;
   }
   if (rel.classNo != null) return '새 반 번호는 새 반 고정에만 적습니다.';
-  if (rel.type.startsWith('prefer_')) return m.length === 2 ? null : '‘되도록’ 관계는 학생 두 명 사이에만 정합니다.';
+  if (rel.type === GROUP_SEPARATE) {
+    const groups = relationGroups(rel);
+    if (!groups) return '두 그룹에 학생을 한 명 이상씩 골라 주세요.';
+    return groups.every((g) => g.length <= RELATION_LIMITS.groupMax) ? null : `한 그룹은 ${RELATION_LIMITS.groupMax}명까지 고를 수 있습니다.`;
+  }
+  if (rel.type.startsWith('prefer_') || rel.type === 'couple') return m.length === 2 ? null : '‘되도록’ 관계는 학생 두 명 사이에만 정합니다.';
   return m.length >= RELATION_LIMITS.mustMin && m.length <= RELATION_LIMITS.mustMax ? null : '‘꼭’ 관계는 학생 2~6명 사이에 정합니다.';
 }
 
@@ -139,7 +214,7 @@ export function isValidStudent(s) {
   }
   const b = s[BASE_FIELD.key];
   if (!(b === undefined || b === null || (Number.isInteger(b) && b >= BASE_FIELD.min && b <= BASE_FIELD.max))) return false;
-  return true;
+  return MARK_KEYS.every((k) => s[k] === undefined || typeof s[k] === 'boolean');
 }
 
 const nullLast = (a, b, direction = 1) => (a == null && b == null ? 0 : a == null ? 1 : b == null ? -1 : (a - b) * direction);

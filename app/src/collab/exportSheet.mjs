@@ -1,6 +1,6 @@
 import { compareForNumbering } from '../core/projections/projections.mjs';
 import { CHANGED_MARK, EXPORT_ERRORS, neutralizeFormula, toCsv } from '../core/exporters/excel.mjs';
-import { LIMITS } from './cells.mjs';
+import { LIMITS, MARKS } from './cells.mjs';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -25,6 +25,7 @@ function makeTable(students, settings, kind, includeSensitive) {
     }
     if (includeSensitive.includes('grade')) columns.push(['등급', s => s.grade]);
     if (includeSensitive.includes('score')) columns.push([settings?.scoreKind === 'rank' ? '석차' : '성적', s => s.score]);
+    if (includeSensitive.includes('marks')) columns.push(...MARKS.map(({ key, label }) => [label, s => s[key] === true ? 'O' : '']));
   }
 
   const sorted = students.map(s => ({

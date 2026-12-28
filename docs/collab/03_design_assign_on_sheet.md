@@ -18,10 +18,11 @@
 rooms/main                      { title, owner, createdAt, settings? }
   settings = { classCount: int 2..20, mode: 'full'|'repair', scoreKind: 'score'|'rank',
                repair?: { sizeTolerance:0|1|2, genderTolerance:0|1|2, limitAcademic:bool, softMoveBudget:null|int 0..50, resolvePreferred:bool, relieveBurden:bool } }
-rooms/main/students/{id}        기존 8칸 + 수정 기록 3개 + baseClass?(기초 반, int 1..30 | null)
-rooms/main/relations/{id}       { type, members:[studentId…], classNo?, note, createdBy, createdAt }
-  type = 'must_separate' | 'must_together' | 'prefer_separate' | 'prefer_together' | 'fixed'
-  members: must_* 2~6명, prefer_* 정확히 2명, fixed 1명(+ classNo int 1..30). note ≤ 200자.
+rooms/main/students/{id}        기존 8칸 + 수정 기록 3개 + baseClass?(기초 반, int 1..30 | null) + multicultural?·specialClass?(다문화·특수반, bool — `12_spec_sheet_import_marks.md`)
+rooms/main/relations/{id}       { type, members:[studentId…], classNo?, splitAt?, note, createdBy, createdAt }
+  type = 'must_separate' | 'must_together' | 'prefer_separate' | 'prefer_together' | 'couple' | 'fixed' | 'must_separate_groups'
+  members: must_* 2~6명, prefer_*·couple(남친/여친) 정확히 2명, fixed 1명(+ classNo int 1..30). note ≤ 200자.
+  must_separate_groups(2026-12-28, `11_spec_group_separate.md`): 앞쪽 splitAt 명 ↔ 나머지, 한 그룹 1~6명. splitAt 은 이 종류에만.
 ```
 - `settings` 없음 = 아직 편성 설정 전. 기본값(화면·계산 공통, 2026-12-18 검수 뒤 고침): 모든 학생에게 기초 반이 있으면 `mode:'repair'`·`classCount` = 가장 큰 기초 반 번호, 아니면 `mode:'full'`·`classCount` = 이전 반 수. `scoreKind:'score'`.
 - `scoreKind`: `score` = 높을수록 좋음(과목명 '성적'), `rank` = 석차·낮을수록 좋음(과목명 '석차'). 옛 `academicSettings`와 같은 뜻(`core/importers/basePlan.mjs`의 `academicSettingsFor`).
@@ -32,9 +33,9 @@ rooms/main/relations/{id}       { type, members:[studentId…], classNo?, note, 
 | 경로 | 읽기 | 쓰기 |
 |---|---|---|
 | `rooms/main` | 구성원 | 담당자: `title`·`settings`만 수정(모양 검사) |
-| `students/{id}` | 구성원 | 구성원: 지금처럼 한 번에 한 칸(8칸 중 하나, `baseClass` 제외). 담당자 추가: ① 만들기(`updatedField=='create'`, `baseClass` 넣어도 됨) ② 가져오기 반영(`updatedField=='import'`, 바뀌는 칸이 `baseClass`·`newClass`·`score`와 수정 기록뿐) ③ 삭제 |
+| `students/{id}` | 구성원 | 구성원: 지금처럼 한 번에 한 칸(8칸과 학생 표시 중 하나, `baseClass` 제외). 담당자 추가: ① 만들기(`updatedField=='create'`, `baseClass` 넣어도 됨) ② 가져오기 반영(`updatedField=='import'`, 바뀌는 칸이 `baseClass`·`newClass`·`score`와 수정 기록뿐) ③ 삭제 |
 | `relations/{id}` | 구성원 | 구성원: 만들기(모양 검사, `createdBy==내 이메일`, `createdAt==request.time`). 수정 없음(지우고 다시 만든다). 삭제: 만든 사람 또는 담당자 |
-- `baseClass`는 선택 필드다(운영 저장소에 이미 있는 학생 문서에는 없다). 기존 문서의 칸 수정이 깨지면 안 된다.
+- `baseClass`와 학생 표시는 선택 필드다(운영 저장소에 이미 있는 학생 문서에는 없다). 기존 문서의 칸 수정이 깨지면 안 된다.
 - 기존 규칙 시험 14건은 그대로 통과해야 한다.
 
 ## 3. 모듈 계약 (`app/src/collab/`, 모두 순수 ESM — 브라우저·Node 공용)
@@ -80,13 +81,14 @@ export async function runAuto({ students, relations, settings }, { timeLimitMs =
 - 상태 문장: `INFEASIBLE`·`BLOCKED_BY_CRITERIA`·`UNKNOWN`·`NOT_READY`를 구분해 교사용 문장으로(옛 `teacherText.mjs` 문구 재사용).
 
 ### 3.4 `backend.mjs` 추가 (W1)
-`subscribeRoom(cb)`, `updateSettings(settings)`, `subscribeRelations(cb)`, `addRelation({type, members, classNo?, note})`, `deleteRelation(id)`, `replaceRelation(id, data)`(한 batch로 지우고 만들기), `applyNewClasses({[studentId]: classNo|null})`(바뀐 학생만, 문서당 한 칸 쓰기, batch 400), `markGradeZero(studentIds)`(안 본 학생을 0으로, batch), `importStudents(rows, { replace })`(담당자. `replace`면 학생·관계를 모두 지운 뒤 만들기), `applyBaseRows([{ id, baseClass, newClass, score? }])`(`updatedField:'import'`), `deleteStudent`는 그 학생이 든 관계도 지움, `clearAll`은 관계도 지움. `fillDemo`는 가상 학생 136명에 더해 **가상 관계 몇 건과 기초 반**을 넣어 보정 연습이 되게 한다(옛 `ui/state/demoData.mjs` 활용).
+`subscribeRoom(cb)`, `updateSettings(settings)`, `subscribeRelations(cb)`, `addRelation({type, members, classNo?, splitAt?, note})`, `deleteRelation(id)`, `replaceRelation(id, data)`(한 batch로 지우고 만들기), `applyNewClasses({[studentId]: classNo|null})`(바뀐 학생만, 문서당 한 칸 쓰기, batch 400), `markGradeZero(studentIds)`(안 본 학생을 0으로, batch), `importStudents(rows, { replace, relations })`(담당자. `replace`면 학생·관계를 모두 새것으로 바꾸기, `relations`는 함께 읽은 관계), `applyBaseRows([{ id, baseClass, newClass, score? }])`(`updatedField:'import'`), `deleteStudent`는 그 학생이 든 관계도 지움, `clearAll`은 관계도 지움. `fillDemo`는 가상 학생 136명에 더해 **가상 관계 몇 건과 기초 반**을 넣어 보정 연습이 되게 한다(옛 `ui/state/demoData.mjs` 활용).
 - `cells.mjs`: 표 8칸 정의(`FIELDS`)는 그대로. 기초 반은 `BASE_FIELD`로 따로 내보낸다.
 
 ### 3.5 `importSheet.mjs` (W2)
 ```js
 export async function parseForSheet(input /* ArrayBuffer|Uint8Array|string(붙여 넣은 글) */, { XLSX = null, fileName = '' } = {})
-// → { ok, kind:'roster'|'basePlan', rows:[{ prevClass, number, name, gender:'남'|'여', score:number|null, baseClass:number|null }],
+// → { ok, kind:'roster'|'basePlan', rows:[{ prevClass, number, name, gender:'남'|'여', score:number|null, baseClass:number|null, multicultural?:true, specialClass?:true }],
+//     relations:[{ type, members:[rows 의 자리 번호…], splitAt?, classNo?, note? }],   // 2026-12-28, 12_spec_sheet_import_marks.md
 //     scoreKind:'score'|'rank'|null, classCount:number|null(기초 반 수), summary:{ students, classes:[{prevClass,count}], baseClasses:[{baseClass,count}] },
 //     issues:[{ severity:'error'|'warn'|'info', message, ref? }] }      // error 가 하나라도 있으면 ok:false, rows 는 반영 금지
 export function matchBaseToStudents(parsed, students)   // 명단이 이미 있을 때: 기초 배정 줄을 기존 학생에 연결
@@ -94,14 +96,14 @@ export function matchBaseToStudents(parsed, students)   // 명단이 이미 있�
 export function templateFor(kind /* 'roster'|'basePlan' */, { XLSX })   // 빈 양식 내려받기(옛 exporters/templates.mjs 재사용)
 ```
 - 옛 `core/importers/{tableParser,roster,basePlan,scores}.mjs`를 쓴다. 한 파일에 "새 반/배정 반" 열이 있으면 `basePlan`, 없으면 `roster`(성적·석차 열이 있으면 함께). 엑셀·CSV·탭으로 붙여 넣은 글 모두.
-- 범위 밖 값(성적 0~1000 밖, 반 1~30 밖, 번호 1~99 밖, 이름 40자 초과)은 오류로 알린다(저장 규칙과 같게 — `cells.mjs`의 `LIMITS`).
+- 범위 밖 값(성적 0~1000 밖, 반 1~30 밖, 번호 1~99 밖, 이름 80자 초과)은 오류로 알린다(저장 규칙과 같게 — `cells.mjs`의 `LIMITS`).
 
 ### 3.6 `exportSheet.mjs` (W2)
 ```js
-export async function buildExport({ students, relations, settings }, { kind /* 'teacher'|'public' */, format /* 'xlsx'|'csv' */, XLSX = null, includeSensitive = [] /* 'grade'|'score' */ } = {})
+export async function buildExport({ students, relations, settings }, { kind /* 'teacher'|'public' */, format /* 'xlsx'|'csv' */, XLSX = null, includeSensitive = [] /* 'grade'|'score'|'marks' */ } = {})
 // → { ok, fileName, mime, data(Uint8Array|string), table:{ header:[…], rows:[[…]] }, issues }
 ```
-- 줄 = 학생. 열: 새 반, 새 번호, 이름, 성별, 이전 반, 이전 번호 (+ teacher: 기초 반·변경 표시 — 기초 반이 있을 때, + 승인한 민감 열). `public`에는 등급·성적·메모·관계·기초 반이 절대 없다.
+- 줄 = 학생. 열: 새 반, 새 번호, 이름, 성별, 이전 반, 이전 번호 (+ teacher: 기초 반·변경 표시 — 기초 반이 있을 때, + 승인한 민감 열). `public`에는 등급·성적·메모·관계·다문화·특수반·기초 반이 절대 없다.
 - 새 번호 매기는 규칙은 옛 `projections.compareForNumbering` 그대로. 수식 주입 방지 `neutralizeFormula`, CSV는 옛 `toCsv`.
 - 새 반이 빈 학생이 있으면 `ok:false`(누가 비었는지). 내보낸 파일을 다시 읽어 표와 한 줄도 다르지 않음을 시험한다.
 
@@ -129,7 +131,7 @@ export async function buildExport({ students, relations, settings }, { kind /* '
 ## 8. 독립 검수 뒤 고친 동작 (2026-12-18, `review-assign-astra.md` 조치 결과와 같은 내용)
 - **명단 바꾸기**(`importStudents(rows,{replace:true})`): 가져올 줄을 먼저 다 만들고, 지울 대상은 서버에서 읽는다(`getDocsFromServer`, 못 읽으면 시작 안 함). 지우기+만들기가 400건 이하면 한 batch. 더 크면 새 명단을 다 넣은 뒤에야 이전 자료를 지우고, 넣다 실패하면 넣던 것을 되돌린다.
 - **나눠 쓰기**(400건 초과): 중간에 실패하면 `{done,total}`과 쉬운 문장을 가진 오류(`friendly:true`)를 던진다. 새 반 반영·기초 반 반영·등급 0·모두 지우기는 다시 하면 남은 것만 이어서 된다.
-- **학생 지우기**: 걸린 관계를 모두 정리한다. '꼭 같은 반·꼭 다른 반'에 두 명 이상 남으면 남은 학생끼리의 관계로 다시 만든다(만든 사람 = 담당자). 지운 뒤 한 번 더 찾아, 그사이 등록된 관계도 치운다.
+- **학생 지우기**: 걸린 관계를 모두 정리한다. '꼭 같은 반·꼭 다른 반'에 두 명 이상 남으면 남은 학생끼리의 관계로 다시 만든다(만든 사람 = 담당자). 그룹 대 그룹은 두 그룹에 모두 학생이 남을 때만 다시 만든다. 지운 뒤 한 번 더 찾아, 그사이 등록된 관계도 치운다.
 - **구독**: 방 문서·관계도 학생처럼 서버가 한 번 답하기 전의 사본은 넘기지 않는다.
 - **분석**: 보정 방식인데 기초 반이 비어 있으면 정원 판정을 보류한다. 새 반이 빈 학생은 관계 위반 문장·대상 목록에서 뺀다.
 - **자동 편성 결과 재확인**: 숫자로 바꾸기 전에 원본 결과를 `validateHard`로 검사하고(학생·반이 정확히 맞아야 함), 보정이면 `compareToBase(...).criteriaCheck.ok`까지 요구한다. 어기면 `VERIFY_FAILED`.

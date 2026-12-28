@@ -5,25 +5,28 @@ import {
 } from '../core/importers/basePlan.mjs';
 import { parseScoreCell } from '../core/importers/scores.mjs';
 import { templateTable } from '../core/exporters/templates.mjs';
-import { LIMITS } from './cells.mjs';
+import { LIMITS, MARKS, RELATION_LABELS } from './cells.mjs';
+import { buildRelations, extraColumn, groupSheetOf, readYesNo } from './importRelations.mjs';
 
 // 원본 위치는 연결 오류를 안내할 때만 쓴다. 표에 저장할 칸에는 섞이지 않는다.
 const SOURCE = Symbol('source');
 const error = (message, ref) => ({ severity: 'error', message, ...(ref && { ref }) });
 const digits = text => text.replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10)).replace(/．/g, '.');
+// 학년 열을 따로 두고 반 번호만 적는 열을 '학반'이라고도 한다.
+const headerText = text => (/^\s*학\s*반\s*$/.test(text) ? '반' : digits(text));
 const numericFields = new Set(['classNo', 'number', 'targetClass', 'score', 'rank']);
 
 function prepareSheet(sheet, issues) {
   const { rows, values, name, rowNumbers } = sheet;
-  const { index } = findHeaderRow(rows, c => classifyBasePlanHeader(digits(c)), { maxScan: 15 });
-  const header = (rows[index] ?? []).map(digits);
+  const { index } = findHeaderRow(rows, c => classifyBasePlanHeader(headerText(c)), { maxScan: 15 });
+  const header = (rows[index] ?? []).map(headerText);
   const fields = header.map(h => {
     const c = classifyBasePlanHeader(h);
     if (c?.bare || c?.gradeClass === 1) return 'classNo';
     return c?.gradeClass ? 'targetClass' : c?.field;
   });
   const normalized = rows.map((row, i) => {
-    if (i <= index) return row.map(digits);
+    if (i <= index) return row.map(headerText);
     return row.map((v, j) => {
       if (!numericFields.has(fields[j])) return v;
       const raw = values?.[i]?.[j];
@@ -39,9 +42,41 @@ function prepareSheet(sheet, issues) {
   });
   return {
     name, rows: normalized, fields, index,
+    extras: header.flatMap((h, j) => (extraColumn(h) ? [[extraColumn(h), j]] : [])),
     ref: i => ({ sheet: name, row: rowNumbers[i] ?? i + 1 }),
     label: extractClassLabel(digits(name)) || normalized.slice(0, index).flat().some(extractClassLabel),
   };
+}
+
+/** 숨긴 시트의 이름(엑셀만). 명단 양식이 자기 계산에 쓰는 시트라 학생 명단이 아니면 읽지 않는다. */
+function hiddenSheets(input, XLSX) {
+  const book = XLSX.read(input instanceof ArrayBuffer ? new Uint8Array(input) : input, { type: 'array', sheetRows: 1 });
+  return new Set(book.SheetNames.filter((_, i) => book.Workbook?.Sheets?.[i]?.Hidden));
+}
+
+/** 그룹 시트의 줄들. 어떤 관계로 읽었는지 알리고, 시트 이름으로 알 수 없으면 읽지 않는다. */
+function readGroups(sheet, { index, columns, type }, issues) {
+  if (!type) {
+    issues.push({ severity: 'warn', message: "시트 이름만으로는 떼어 놓을 학생인지 같은 반이 될 학생인지 알 수 없어 읽지 않았습니다. 시트 이름을 '떨어뜨릴 학생'이나 '같은 반 학생'으로 바꿔 주세요.", ref: sheet.ref(index) });
+    return [];
+  }
+  issues.push({ severity: 'info', message: `시트 이름을 보고 줄마다 '${RELATION_LABELS[type]}'으로 읽었습니다.`, ref: { sheet: sheet.name } });
+  return sheet.rows.slice(index + 1).map((row, i) => ({ type, cells: columns.map(j => row[j] ?? ''), ref: sheet.ref(index + 1 + i) }));
+}
+
+/** 한 줄에서 더 읽는 것: 켜진 학생 표시(marks)와 관계가 되는 칸(extra — buildRelations 가 푼다). */
+function readExtras(sheet, i, issues) {
+  const extra = { ref: sheet.ref(i), grade: Number(/\d+/.exec(sheet.rows[i][sheet.fields.indexOf('grade')])?.[0]) || null };
+  for (const [key, j] of sheet.extras) {
+    // 동명이인은 적힌 값이 아니라 이름으로 알아낸다. 열이 있으면 그 관계를 바란다는 뜻으로만 본다.
+    extra[key] = key === 'sameName' || [extra[key], sheet.rows[i][j]].filter(Boolean).join(', ');
+  }
+  const marks = MARKS.filter(({ key, label }) => {
+    const on = readYesNo(extra[key] ?? '');
+    if (on === null) issues.push({ severity: 'warn', message: `'${label}' 칸이 O인지 X인지 알 수 없어 표시하지 않았습니다.`, ref: extra.ref });
+    return on;
+  }).map(({ key }) => key);
+  return { extra, marks };
 }
 
 function countBy(rows, key) {
@@ -67,6 +102,7 @@ function readRoster(sheets, scoreKind, issues) {
   const grid = [keys.map(k => ROSTER_FIELD_LABELS[k])];
   const refs = [null];
   const scores = [];
+  const places = []; // 줄마다 [시트, 자리]
   for (const sheet of sheets) {
     const { fields, rows, index } = sheet;
     const missing = ['classNo', 'number', 'name', 'gender'].filter(k => !fields.includes(k));
@@ -87,6 +123,7 @@ function readRoster(sheets, scoreKind, issues) {
         if (field === scoreKind) score = cell.value ?? null;
       }
       scores.push(score);
+      places.push([sheet, i]);
     }
   }
   const roster = importRoster(grid, {
@@ -100,7 +137,7 @@ function readRoster(sheets, scoreKind, issues) {
   if (!roster.ok) return [];
   return roster.students.flatMap((s, i) => s.excluded ? [] : [{
     ref: refs[i + 1], classNo: s.currentClassId, number: s.currentNumber, name: s.name,
-    gender: s.gender, score: scores[i], baseClass: null,
+    gender: s.gender, score: scores[i], baseClass: null, ...readExtras(...places[i], issues),
   }]);
 }
 
@@ -145,16 +182,33 @@ function readPlan(sheets, scoreKind, issues) {
     if (!Number.isInteger(baseClass) || baseClass < 1 || baseClass > LIMITS.classMax) {
       issues.push(error(`기초 반은 1~${LIMITS.classMax} 사이 정수로 입력해 주세요.`, ref));
     }
-    rows.push({ ...r, ref, baseClass, score: scoreKind ? r[scoreKind] : null });
+    rows.push({ ...r, ref, baseClass, score: scoreKind ? r[scoreKind] : null, ...readExtras(byName.get(r.ref.sheet), r.ref.row - 1, issues) });
   }
   return rows;
 }
 
+/**
+ * 명단·기초 배정안 읽기. 돌려주는 모양은 docs/collab/03_design_assign_on_sheet.md 3.5.
+ * relations 의 members 는 rows 의 자리 번호다(저장할 때 학생 문서 번호로 바꾼다).
+ * 표시가 있는 학생의 줄에만 그 표시의 key 가 true 로 들어 있다(다문화 multicultural·특수반 specialClass).
+ */
 export async function parseForSheet(input, { XLSX = null, fileName = '' } = {}) {
   const book = readWorkbookTables(input, { XLSX, defaultSheetName: fileName || '시트1' });
   const issues = [];
   if (!book.ok) issues.push(error(book.message));
-  const sheets = (book.sheets ?? []).map(s => prepareSheet(s, issues));
+  const hidden = book.source === 'xlsx' ? hiddenSheets(input, XLSX) : new Set();
+  const skipped = [];
+  const groups = [];
+  const sheets = (book.sheets ?? []).flatMap(s => {
+    const found = [];
+    const sheet = prepareSheet(s, found);
+    const isRoster = ['name', 'number', 'gender'].every(k => sheet.fields.includes(k));
+    if (hidden.has(s.name) && !isRoster) { skipped.push(s.name); return []; }
+    const group = sheet.fields.includes('name') ? null : groupSheetOf(sheet);
+    if (group) { groups.push(...readGroups(sheet, group, issues)); return []; }
+    issues.push(...found);
+    return [sheet];
+  });
   const tables = sheets.filter(s => s.fields.includes('name'));
   const isPlan = sheets.some(s => s.fields.includes('targetClass'))
     || (tables.length > 1 && tables.some(s => s.label));
@@ -178,23 +232,26 @@ export async function parseForSheet(input, { XLSX = null, fileName = '' } = {}) 
           || s.rows.some(row => row.some(c => normalizeGender(c)) && row.filter(c => /^\d+$/.test(c)).length >= 2
             && row.some(c => /^[가-힣a-z]{2,}$/i.test(c.trim()) && !normalizeGender(c)))) {
         issues.push(error('이름 열을 찾지 못했습니다. 머리글을 확인해 주세요.', s.ref(s.index)));
-      } else if (!isPlan) issues.push({ severity: 'info', message: '학생 명단이 아닌 시트를 건너뛰었습니다.', ref: s.ref(s.index) });
+      } else if (!isPlan) skipped.push(s.name);
     } else if (s.rows.length === s.index + 1) {
       issues.push(error('머리글 아래에 학생 명단이 없습니다.', s.ref(s.index)));
     }
   }
   const records = isPlan ? readPlan(sheets, scoreKind, issues) : readRoster(tables, scoreKind, issues);
-  const rows = records.map(({ classNo: prevClass, number, name, gender, score, baseClass, ref }) => {
+  const rows = records.map(({ classNo: prevClass, number, name, gender, score, baseClass, marks, ref }) => {
     if (prevClass > LIMITS.classMax) issues.push(error(`이전 반은 1~${LIMITS.classMax} 사이로 입력해 주세요.`, ref));
     if (number > LIMITS.numberMax) issues.push(error(`번호는 1~${LIMITS.numberMax} 사이로 입력해 주세요.`, ref));
     if (name.length > LIMITS.nameMax) issues.push(error(`이름은 ${LIMITS.nameMax}자까지 입력할 수 있습니다.`, ref));
-    const row = { prevClass, number, name, gender: gender === 'M' ? '남' : '여', score, baseClass };
+    const row = { prevClass, number, name, gender: gender === 'M' ? '남' : '여', score, baseClass, ...Object.fromEntries(marks.map(key => [key, true])) };
     return Object.defineProperty(row, SOURCE, { value: ref });
   });
   if (!rows.length && !issues.some(i => i.severity === 'error')) issues.push(error('가져올 학생이 없습니다.'));
   const ok = !issues.some(i => i.severity === 'error');
+  const linked = ok ? buildRelations(rows, groups, records.map(r => r.extra)) : { relations: [], issues: [] };
+  issues.push(...linked.issues);
+  if (skipped.length) issues.push({ severity: 'info', message: `학생 명단이 아닌 시트는 읽지 않았습니다: ${skipped.join(', ')}` });
   const summary = { students: rows.length, classes: countBy(rows, 'prevClass'), baseClasses: countBy(rows, 'baseClass') };
-  return { ok, kind, rows: ok ? rows : [], scoreKind, classCount: isPlan ? summary.baseClasses.length : null, summary, issues };
+  return { ok, kind, rows: ok ? rows : [], relations: linked.relations, scoreKind, classCount: isPlan ? summary.baseClasses.length : null, summary, issues };
 }
 
 export function matchBaseToStudents(parsed, students) {

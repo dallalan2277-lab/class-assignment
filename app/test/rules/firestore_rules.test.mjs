@@ -123,7 +123,8 @@ test('구성원: 허용 밖 필드·범위 밖 값·잘못된 종류·남의 이
   await assertFails(ref.update(cell(HOMEROOM, 'score', 1001)));
   await assertFails(ref.update(cell(HOMEROOM, 'score', '90')));
   await assertFails(ref.update(cell(HOMEROOM, 'note', '가'.repeat(501))));
-  await assertFails(ref.update(cell(HOMEROOM, 'name', 'ㄱ'.repeat(41))));
+  await assertSucceeds(ref.update(cell(HOMEROOM, 'name', 'ㄱ'.repeat(80))));
+  await assertFails(ref.update(cell(HOMEROOM, 'name', 'ㄱ'.repeat(81))));
   await assertFails(ref.update(cell(HOMEROOM, 'gender', '기타')));
   await assertFails(ref.update(cell(HOMEROOM, 'prevClass', 0)));
   await assertFails(ref.update(cell(HOMEROOM, 'newClass', 31)));
@@ -147,6 +148,28 @@ test('구성원: 한 번에 한 칸만 — 여러 칸·행 전체 다시 쓰기�
   const snap = await owner().doc('rooms/main/students/s1').get();
   assert.equal(snap.data().score, 85, '담당자가 넣은 성적이 그대로 남아야 한다');
   assert.equal(snap.data().note, '메모(가상)');
+});
+
+test('학생 표시(다문화·특수반): 구성원은 하나씩 켜고 끄고, 표시가 없는 예전 문서도 그대로 쓴다', async () => {
+  const ref = hr().doc('rooms/main/students/s1');
+  assert.equal('multicultural' in (await ref.get()).data(), false, 's1 은 표시가 없는 예전 모양');
+  for (const key of ['multicultural', 'specialClass']) {
+    for (const on of [true, false, true]) await assertSucceeds(ref.update(cell(HOMEROOM, key, on)));
+    for (const bad of ['O', 1, null]) await assertFails(ref.update(cell(HOMEROOM, key, bad)), `${key} ${bad}`);
+  }
+  await assertFails(ref.update({ ...cell(HOMEROOM, 'multicultural', false), specialClass: false }), '두 표시를 한꺼번에');
+  await assertFails(ref.update({ ...cell(HOMEROOM, 'grade', 1), multicultural: false }), '다른 칸에 끼워 넣기');
+  await assertSucceeds(ref.update(cell(HOMEROOM, 'grade', 1)), '표시가 있는 학생의 다른 칸');
+  await assertFails(stranger().doc('rooms/main/students/s1').update(cell(STRANGER, 'multicultural', true)));
+  const saved = (await ref.get()).data();
+  assert.deepEqual([saved.multicultural, saved.specialClass], [true, true]);
+  // 명단 가져오기는 표시를 켠 채로 학생을 만든다
+  const made = owner().doc('rooms/main/students/marked');
+  await assertFails(made.set(student(OWNER, { number: 20, multicultural: 'O' })));
+  await assertFails(made.set(student(OWNER, { number: 20, sameName: true })), '없는 표시');
+  await assertSucceeds(made.set(student(OWNER, { number: 20, multicultural: true })));
+  await assertFails(made.update({ multicultural: false, updatedBy: OWNER, updatedAt: TS(), updatedField: 'import' }), '기초 반 연결은 표시를 못 바꾼다');
+  await assertSucceeds(made.delete());
 });
 
 test('방 문서 없이 명단만 남은 다른 방: 그 계정도 학생·명단을 읽지 못한다', async () => {
@@ -313,6 +336,47 @@ test('관계: 구성원은 모양에 맞게 내 이름으로만 만들고, 수�
   assert.equal(all.size, 5);
 });
 
+test('관계: 남친/여친은 두 명 사이에만 만든다', async () => {
+  const couple = (extra) => rel(HOMEROOM, { type: 'couple', ...extra });
+  const ref = hr().doc('rooms/main/relations/couple');
+  await assertSucceeds(ref.set(couple()));
+  await assertFails(ref.update({ note: '바꿈' }));
+  await assertSucceeds(ref.delete());
+  const col = hr().collection('rooms/main/relations');
+  for (const bad of [{ members: ['s1'] }, { members: ['s1', 's2', 'b1'] }, { members: ['s1', 's1'] }, { classNo: 1 }, { splitAt: 1 }, { createdBy: HOMEROOM2 }]) {
+    await assertFails(col.add(couple(bad)), JSON.stringify(bad));
+  }
+});
+
+test('관계: 그룹 대 그룹은 한 그룹 1~6명일 때만 만들고, 나누는 자리(splitAt)는 이 종류에만 적는다', async () => {
+  const col = hr().collection('rooms/main/relations');
+  const ids = (n) => Array.from({ length: n }, (_, i) => `g${i}`);
+  const groups = (left, right, extra = {}) => rel(HOMEROOM, { type: 'must_separate_groups', members: ids(left + right), splitAt: left, ...extra });
+  const swapped = (i, value) => ids(12).map((id, j) => (j === i ? value : id));
+  for (const [left, right] of [[1, 1], [2, 3], [6, 1], [1, 6], [6, 6]]) {
+    const ref = hr().doc(`rooms/main/relations/group-${left}-${right}`);
+    await assertSucceeds(ref.set(groups(left, right)));
+    const saved = (await ref.get()).data();
+    assert.deepEqual([saved.splitAt, saved.members], [left, ids(left + right)]);
+    await assertFails(ref.update({ splitAt: 1, note: '바꿈' }), '만든 뒤에는 못 고친다');
+    await assertSucceeds(ref.delete());
+  }
+  const noSplit = groups(2, 2); delete noSplit.splitAt;
+  for (const [why, doc] of [
+    ['나누는 자리 없음', noSplit],
+    ['앞 그룹 0명', groups(0, 2)], ['상대 그룹 0명', groups(2, 0)], ['앞 그룹 7명', groups(7, 1)], ['상대 그룹 7명', groups(1, 7)], ['모두 13명', groups(6, 7)],
+    ['음수', groups(2, 2, { splitAt: -1 })], ['정수 아님', groups(2, 2, { splitAt: 1.5 })], ['글자', groups(2, 2, { splitAt: '2' })], ['빈 값', groups(2, 2, { splitAt: null })],
+    ['같은 학생이 두 그룹에', groups(2, 2, { members: ['g0', 'g1', 'g2', 'g0'] })],
+    ['반 번호를 함께 적음', groups(2, 2, { classNo: 1 })], ['모르는 칸', groups(2, 2, { reason: '사유' })], ['남의 이름으로', groups(2, 2, { createdBy: HOMEROOM2 })],
+    ...[6, 7, 8, 9, 10, 11].flatMap((i) => [[`${i + 1}번째 학생이 빈 글자`, groups(6, 6, { members: swapped(i, '') })], [`${i + 1}번째 학생이 숫자`, groups(6, 6, { members: swapped(i, 7) })]]),
+    ['꼭 다른 반에 나누는 자리', rel(HOMEROOM, { splitAt: 1 })],
+    ['되도록 다른 반에 나누는 자리', rel(HOMEROOM, { type: 'prefer_separate', splitAt: 1 })],
+    ['새 반 고정에 나누는 자리', rel(HOMEROOM, { type: 'fixed', members: ['b1'], classNo: 3, splitAt: 1 })],
+    ['꼭 같은 반 7명', rel(HOMEROOM, { type: 'must_together', members: ids(7) })],
+  ]) await assertFails(col.add(doc), why);
+  await assertFails(stranger().collection('rooms/main/relations').add({ ...groups(2, 2), createdBy: STRANGER }), '외부인');
+});
+
 test('관계: 지우기는 만든 사람 또는 담당자만', async () => {
   await assertFails(hr2().doc('rooms/main/relations/r1').delete(), '남이 만든 관계');
   await assertFails(hr().doc('rooms/main/relations/r2').delete(), '남이 만든 관계');
@@ -383,4 +447,32 @@ test('한꺼번에 쓰기(batch): 담임의 새 반 150명 반영·담당자의 
   await assertSucceeds(del.commit());
   const m1 = (await o.doc('rooms/main/students/m1').get()).data();
   assert.deepEqual([m1.baseClass, m1.newClass, m1.grade], [4, 4, 0]);
+});
+
+test('명단 통째로 바꾸기(batch 하나): 이전 학생·관계를 지우고 표시가 든 새 명단과 관계를 함께 만든다', async () => {
+  const o = owner();
+  const count = async (col) => (await o.collection(`rooms/main/${col}`).get()).size;
+  const wipe = async (batch) => { for (const col of ['relations', 'students']) for (const d of (await o.collection(`rooms/main/${col}`).get()).docs) batch.delete(d.ref); };
+  const ids = Array.from({ length: 134 }, (_, i) => `n${i}`);
+  const relations = [
+    ...Array.from({ length: 9 }, (_, i) => ({ type: 'must_separate', members: ids.slice(i * 6, i * 6 + 6) })),
+    { type: 'must_separate_groups', members: ids.slice(60, 72), splitAt: 6 }, { type: 'must_together', members: ids.slice(80, 84) },
+    ...Array.from({ length: 5 }, (_, i) => ({ type: 'couple', members: ids.slice(90 + i * 2, 92 + i * 2) })),
+    { type: 'prefer_separate', members: ['n101', 'n102'], note: '동명이인' }, { type: 'fixed', members: ['n103'], classNo: 6 },
+  ];
+  const replace = async (bad = {}) => {
+    const batch = o.batch();
+    await wipe(batch);
+    ids.forEach((id, i) => batch.set(o.doc(`rooms/main/students/${id}`), student(OWNER, {
+      prevClass: i % 7 + 1, number: Math.floor(i / 7) + 1, name: i ? `새가상${i}(가상)` : '가'.repeat(48), score: 477.25,
+      ...(i % 10 === 0 && { multicultural: true }), ...(i % 30 === 0 && { specialClass: true }),
+    })));
+    relations.forEach((r, i) => batch.set(o.doc(`rooms/main/relations/n${i}`), rel(OWNER, { ...r, ...(i === relations.length - 1 && bad) })));
+    return batch.commit();
+  };
+  const before = [await count('students'), await count('relations')];
+  await assertFails(replace({ classNo: 31 }), '관계 하나라도 어긋나면 전체가 거부');
+  assert.deepEqual([await count('students'), await count('relations')], before, '거부되면 이전 명단이 그대로 남는다');
+  await assertSucceeds(replace());
+  assert.deepEqual([await count('students'), await count('relations')], [134, relations.length]);
 });

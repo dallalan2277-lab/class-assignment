@@ -6,6 +6,7 @@
 // - Worker 만들기·READY 대기·종료는 ui/state/cloudRepair.mjs 와 같은 방식(한 번 쓰고 끝냄).
 // - 교사용 문장은 ui/state/teacherText.mjs 의 옛 문구를 쓴다. 등급·성적·메모는 문장에 넣지 않는다.
 import { buildInstance, classNoOf, normalizeSheet } from './toInstance.mjs';
+import { GROUP_SEPARATE, relationGroups } from './cells.mjs';
 import { verifyPlan } from './verifyPlan.mjs';
 import { compareToBase } from '../core/validator/repairCheck.mjs';
 import { analyzeSheet, problemCounts, sheetNames } from './analysis.mjs';
@@ -58,6 +59,32 @@ function runInWorker(message, { workerFactory, timeLimitMs, onProgress, signal }
       return fail(Object.assign(new Error(data?.error?.message ?? 'worker error'), { code: data?.error?.code }));
     };
   });
+}
+
+/**
+ * 그룹 대 그룹 관계는 계산할 때 학생 쌍으로 풀린다. 원인을 알릴 때는 쌍마다 한 줄씩이 아니라 관계 하나로 묶는다.
+ * - 부딪친 조건: 두 그룹의 학생을 모두 보인다. 지워진 학생은 뺀다(activeIds = 지금 명단).
+ * - 지금 어긋난 쌍(보정 기준에 막혔을 때): 어긋난 학생만 모은다. 보통 관계도 함께 걸린 쌍은 원래 줄도 남긴다.
+ */
+function mergeGroupConflicts(diagnosis, relations, activeIds) {
+  const groupsOf = new Map(relations.filter((r) => r?.type === GROUP_SEPARATE)
+    .map((r) => [r.id, relationGroups(r)?.map((g) => g.filter((id) => activeIds.has(id)))]));
+  const all = diagnosis.conflicts ?? [];
+  const isClash = (c) => c.kind === 'MUST_SEPARATE_VIOLATION';
+  const merged = new Set();
+  const conflicts = [];
+  for (const c of all) {
+    const ids = isClash(c) ? c.relationIds ?? [] : [c.relationId];
+    const grouped = ids.filter((id) => groupsOf.get(id));
+    if (!grouped.length || grouped.length < ids.length) conflicts.push(c);
+    for (const id of grouped.filter((x) => !merged.has(x))) {
+      merged.add(id);
+      const clashing = isClash(c) ? new Set(all.filter((x) => isClash(x) && x.relationIds?.includes(id)).flatMap((x) => x.studentIds)) : null;
+      const groups = groupsOf.get(id).map((g) => (clashing ? g.filter((s) => clashing.has(s)) : g));
+      conflicts.push({ ...c, kind: clashing ? 'SEPARATE_GROUPS_VIOLATION' : 'SEPARATE_GROUPS', studentIds: groups.flat(), groups });
+    }
+  }
+  return { ...diagnosis, conflicts };
 }
 
 /**
@@ -214,7 +241,7 @@ export async function runAuto(sheet, { timeLimitMs = 10000, onProgress = null, w
     let lines = [];
     if (kind === 'full' && diagnosis?.source === 'preflight') lines = preflightIssueLines(diagnosis.issues ?? [], names);
     else if (kind === 'repair' && diagnosis) {
-      const view = infeasibleView(diagnosis, names);
+      const view = infeasibleView(mergeGroupConflicts(diagnosis, relations, new Set(normalizeSheet(students).rows.map((s) => s.id))), names);
       if (st === 'BLOCKED_BY_CRITERIA') {
         // 무엇이 문제인지 + "허용 폭을 넓히면 풀리는가"(가정 계산일 뿐 — 기준을 스스로 넓혀 적용하지 않는다)
         const unit = built.criteria?.academicUnit ?? null;

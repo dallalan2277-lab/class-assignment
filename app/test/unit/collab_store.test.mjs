@@ -38,6 +38,7 @@ const sdk = {
       },
     };
   },
+  updateDoc: async (p, v) => { data.set(key(p), { ...data.get(key(p)), ...v }); },
   runTransaction: async (_db, fn) => {
     const ops = sdk.writeBatch();
     const result = await fn({ get: async (p) => ({ exists: () => data.has(key(p)), data: () => data.get(key(p)) }), set: ops.set, update: ops.update });
@@ -47,7 +48,7 @@ const sdk = {
 };
 globalThis.storeMock = sdk;
 const defs = Object.keys(sdk).map((k) => `export const ${k}=globalThis.storeMock.${k};`).join('');
-const stub = `${defs}export let connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithCredential,signOut,onAuthStateChanged,connectFirestoreEmulator,getDoc,getDocFromServer,setDoc,updateDoc,deleteDoc;`;
+const stub = `${defs}export let connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithCredential,signOut,onAuthStateChanged,connectFirestoreEmulator,getDoc,getDocFromServer,setDoc,deleteDoc;`;
 const config = "export const activeFirebaseConfig=()=>({}),isEmulatorMode=()=>false,ROOM_ID='main';export let EMULATOR,emulatorLoginEmail;";
 const hooks = registerHooks({
   resolve(s, ctx, next) {
@@ -145,6 +146,61 @@ test("학생 지우기: 세 명 '꼭 다른 반'에서 한 명이 빠져도 남�
   assert.deepEqual(left.map((r) => [r.type, r.members, r.note, r.createdBy]), [['must_separate', ['s1', 's2'], '', 'owner@example.com']]);
   assert.equal(check(), 1, '남은 두 명의 위반은 여전히 보인다');
   assert.equal(sizes.length, 1, '관계 정리와 학생 지우기가 한 묶음');
+});
+
+test('그룹 대 그룹: 정한 필드만 저장하고, 학생을 지워도 남은 두 그룹의 경계가 밀리지 않는다', async () => {
+  const group = (left, right) => ({ type: 'must_separate_groups', members: [...left, ...right], splitAt: left.length, note: '메모(가상)' });
+  const b = fresh(); for (let i = 0; i < 6; i++) data.set(stu(i), {});
+  data.set(rel(0), relation());
+  const id = await b.replaceRelation('r0', { ...group(['s0', 's1'], ['s2', 's3', 's4']), extra: 1 }); // 모양을 다듬는 함수는 addRelation 과 같다
+  const saved = () => keys('relations/').map((k) => data.get(k));
+  assert.deepEqual(data.get(`relations/${id}`), { ...group(['s0', 's1'], ['s2', 's3', 's4']), createdBy: 'owner@example.com', createdAt: 0 });
+  await assert.rejects(b.addRelation({ ...group(['s0'], ['s1']), splitAt: 2 }), /두 그룹에 학생을 한 명 이상씩/);
+  await assert.rejects(b.addRelation({ type: 'must_separate', members: ['s0', 's1'], splitAt: 1 }), /그룹 대 그룹 관계에서만/);
+  assert.equal(saved().length, 1);
+  const shape = () => saved().map((r) => [r.type, r.members.slice(0, r.splitAt), r.members.slice(r.splitAt), r.note]);
+  await b.deleteStudent('s3'); // 뒤 그룹 가운데 학생
+  assert.deepEqual(shape(), [['must_separate_groups', ['s0', 's1'], ['s2', 's4'], '메모(가상)']]);
+  await b.deleteStudent('s0'); // 앞 그룹 맨 앞 학생
+  assert.deepEqual(shape(), [['must_separate_groups', ['s1'], ['s2', 's4'], '메모(가상)']]);
+  await b.deleteStudent('s1'); // 앞 그룹이 비면 남은 둘은 같은 그룹이라 지킬 조건이 없다
+  assert.deepEqual(saved(), []);
+  assert.deepEqual(keys('students/'), [stu(2), stu(4), stu(5)]);
+});
+
+test('명단과 관계를 함께 바꾸기: 관계는 새 학생을 가리키고, 표시는 켜진 것만 저장한다. 실패하면 이전 것이 그대로다', async () => {
+  const list = rows(3).map((r, i) => ({ ...r, id: undefined, ...(i === 0 ? { multicultural: true, specialClass: false } : {}) }));
+  const relations = [
+    { type: 'couple', members: [0, 2] }, { type: 'prefer_separate', members: [1, 2], note: '동명이인' },
+    { type: 'must_separate_groups', members: [0, 1, 2], splitAt: 1 }, { type: 'fixed', members: [1], classNo: 2 },
+  ];
+  const b = fresh(); data.set(stu(0), { name: '이전' }); data.set(rel(0), relation()); failWhen = () => true;
+  await assert.rejects(b.importStudents(list, { replace: true, relations }), /모의 실패/);
+  assert.deepEqual([...data.keys()], [stu(0), rel(0)]);
+  failWhen = null;
+  assert.equal(await b.importStudents(list, { replace: true, relations }), 3, '학생 수를 돌려준다');
+  const at = new Map(keys('students/').map((k) => [data.get(k).name, k.split('/')[1]]));
+  assert.deepEqual([...at.keys()], ['가상0', '가상1', '가상2']);
+  const [a, c, d] = [...at.values()];
+  const stamp = { createdBy: 'owner@example.com', createdAt: 0 };
+  assert.deepEqual(keys('relations/').map((k) => data.get(k)), [
+    { type: 'couple', members: [a, d], note: '', ...stamp }, { type: 'prefer_separate', members: [c, d], note: '동명이인', ...stamp },
+    { type: 'must_separate_groups', members: [a, c, d], note: '', splitAt: 1, ...stamp }, { type: 'fixed', members: [c], note: '', classNo: 2, ...stamp },
+  ]);
+  assert.equal(data.get(`students/${a}`).multicultural, true);
+  assert.equal('specialClass' in data.get(`students/${a}`), false);
+  assert.equal('multicultural' in data.get(`students/${c}`), false);
+  // 모양이 틀린 관계가 하나라도 있으면 아무것도 건드리지 않는다
+  const before = [...data.keys()];
+  await assert.rejects(b.importStudents(list, { replace: true, relations: [{ type: 'couple', members: [0, 0] }] }), /같은 학생을 두 번/);
+  assert.deepEqual([...data.keys()], before);
+});
+
+test('학생 표시는 칸처럼 하나씩 저장하고, 모르는 칸은 저장하지 않는다', async () => {
+  const b = fresh(); data.set(stu(0), { name: '가상' });
+  await b.updateCell('s0', 'specialClass', true);
+  assert.deepEqual(data.get(stu(0)), { name: '가상', specialClass: true, updatedBy: 'owner@example.com', updatedAt: 0, updatedField: 'specialClass' });
+  for (const field of ['baseClass', 'secret']) await assert.rejects(b.updateCell('s0', field, 1), /없는 칸/);
 });
 
 test('나눠 쓰다 중간에 실패하면 어디까지 됐는지 알린다(다시 하면 이어서 된다)', async () => {

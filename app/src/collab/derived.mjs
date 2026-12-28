@@ -1,3 +1,5 @@
+import { MARKS, nameKey } from './cells.mjs';
+
 /** 학생 표의 표시용 정보. 원래 행과 정렬 순서는 그대로 둔다. */
 export function practiceSummary(students) {
   const total = students.length;
@@ -17,17 +19,23 @@ export function recentEditors(students, { me, who = (email) => email, now = Date
   return [...latest].sort((a, b) => b[1] - a[1]).map(([email, at]) => ({ email, name: who(email), at }));
 }
 
-const compact = (value) => String(value ?? '').replace(/\s+/g, '');
-
 export function duplicateNameSet(students) {
   const seen = new Set(), duplicates = new Set();
   for (const student of students) {
-    const name = compact(student.name);
+    const name = nameKey(student.name);
     if (!name) continue;
     if (seen.has(name)) duplicates.add(name);
     seen.add(name);
   }
   return duplicates;
+}
+
+/** 그 학생에게 붙일 표시 글자들: 다문화·특수반, 그리고 이름이 같은 학생이 더 있으면 동명이인. */
+export function markLabels(student, duplicates) {
+  return [
+    ...MARKS.filter(({ key }) => student[key] === true).map(({ label }) => label),
+    ...(duplicates?.has(nameKey(student.name)) ? ['동명이인'] : []),
+  ];
 }
 
 function progress(total, done) {
@@ -43,7 +51,7 @@ export function classProgressSummary(analysis) {
 }
 
 export function filterInputStudents(students, { range = 'all', unseenOnly, unseenIds, unseenSnap, query } = {}) {
-  const search = compact(query);
+  const search = nameKey(query);
   const seat = /^(\d+)(?:반|-)(\d+)번?$/.exec(search);
   const cls = /^(\d+)반$/.exec(search);
   const unseen = unseenOnly ? new Set(unseenIds) : null;
@@ -56,7 +64,7 @@ export function filterInputStudents(students, { range = 'all', unseenOnly, unsee
       if (s.prevClass !== Number(seat[1]) || s.number !== Number(seat[2])) continue;
     } else if (cls) {
       if (s.prevClass !== Number(cls[1])) continue;
-    } else if (search && !compact(s.name).includes(search)) continue;
+    } else if (search && !nameKey(s.name).includes(search)) continue;
 
     const inside = range === 'all' || (range === 'none' ? s.prevClass == null : s.prevClass === Number(range));
     if (!inside) {

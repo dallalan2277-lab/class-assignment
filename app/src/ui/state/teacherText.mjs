@@ -179,7 +179,7 @@ export function violationText(v, names) {
   const who = () => listNames(v?.studentIds, names);
   switch (v?.code) {
     case 'MUST_SEPARATE_VIOLATION':
-      return `${who()}: 꼭 다른 반이어야 하는데(필수 분리) 같은 반${v.classId ? `(${names.cls(v.classId)})` : ''}에 있습니다.`;
+      return `${who()}: ${v.betweenGroups ? '그룹 대 그룹으로 꼭 다른 반이어야 하는데' : '꼭 다른 반이어야 하는데(필수 분리)'} 같은 반${v.classId ? `(${names.cls(v.classId)})` : ''}에 있습니다.`;
     case 'MUST_TOGETHER_VIOLATION':
       return `${who()}: 꼭 같은 반이어야 하는데(필수 동반) 서로 다른 반${v.classIds?.length ? `(${v.classIds.map(names.cls).join(', ')})` : ''}에 있습니다.`;
     case 'FIXED_VIOLATION':
@@ -386,12 +386,16 @@ export function repairMinimalityLines(m) {
   return out;
 }
 
+const groupPairText = (c, names) => (c.groups ?? []).map((ids) => listNames(ids, names)).join(' ↔ ');
+
 /** 필수 조건 하나(보정 엔진 diagnosis.conflicts 한 건) → 학생 이름·관계 종류·반 고정·정원을 담은 한 줄 */
 export function repairConditionText(c, names) {
   const who = c?.studentIds?.length ? listNames(c.studentIds, names) : '';
   const cls = (id) => (id ? names.cls(id) : '');
   switch (c?.kind ?? c?.code) {
     case 'MUST_SEPARATE': return `${who}: 꼭 다른 반이어야 함(필수 분리)`;
+    case 'SEPARATE_GROUPS': return `${groupPairText(c, names)}: 그룹 대 그룹으로 꼭 다른 반이어야 함`;
+    case 'SEPARATE_GROUPS_VIOLATION': return `${groupPairText(c, names)}: 그룹 대 그룹으로 꼭 다른 반이어야 하는데 같은 반인 학생이 있습니다.`;
     case 'MUST_TOGETHER': return `${who}: 꼭 같은 반이어야 함(필수 동반)`;
     case 'FIXED': return `${who}: ${cls(c.classId ?? c.classIds?.[0]) || '정한 반'}에 고정(학급 고정)`;
     case 'CAPACITY': {
@@ -409,6 +413,7 @@ export function repairDecisionText(c, names) {
   const cls = (id) => (id ? names.cls(id) : '');
   switch (c?.kind ?? c?.code) {
     case 'MUST_SEPARATE': return `${who}: '꼭 다른 반'을 '되도록 다른 반'으로 낮출지 정해 주세요.`;
+    case 'SEPARATE_GROUPS': return `${groupPairText(c, names)}: '그룹 대 그룹 꼭 다른 반' 관계를 지우거나 그룹의 학생을 줄일지 정해 주세요.`;
     case 'MUST_TOGETHER': return `${who}: '꼭 같은 반'을 '되도록 같은 반'으로 낮출지 정해 주세요.`;
     case 'FIXED': return `${who}: ${cls(c.classId ?? c.classIds?.[0]) || '정한 반'} 고정을 풀지 정해 주세요.`;
     case 'CAPACITY': return `${cls(c.classId ?? c.classIds?.[0]) || '해당 반'}: 정원을 바꿀지 정해 주세요(기초 반편성 파일을 고쳐 다시 가져와야 합니다).`;
@@ -429,7 +434,7 @@ export function infeasibleView(diagnosis, names) {
   const settingKinds = new Set();
   for (const c of conflicts) {
     const k = c?.kind ?? c?.code;
-    if (k === 'MUST_SEPARATE' || k === 'MUST_TOGETHER') settingKinds.add('relation');
+    if (k === 'MUST_SEPARATE' || k === 'MUST_TOGETHER' || k === 'SEPARATE_GROUPS') settingKinds.add('relation');
     else settingKinds.add('class');
   }
   return {
@@ -485,11 +490,11 @@ export function baseMovedHintText(before, after) {
   return '기초 배정과 달라지는 학생 수는 그대로입니다.';
 }
 
-/** 깨진 권장 조건 한 쌍 → 문장 */
+/** 깨진 권장 조건 한 쌍 → 문장. relationType 은 공동 편집 표의 관계 종류(남친/여친이면 까닭을 함께 적는다) */
 export function preferBrokenText(b, names) {
   const who = listNames(b?.studentIds, names);
   return b?.type === 'PREFER_SEPARATE'
-    ? `${who}: 되도록 떨어뜨려 달라고 했는데(분리 권장) 같은 반${b.classIds?.[0] ? `(${names.cls(b.classIds[0])})` : ''}입니다.`
+    ? `${who}: ${b.relationType === 'couple' ? '남친/여친이라 ' : ''}되도록 떨어뜨려 달라고 했는데(분리 권장) 같은 반${b.classIds?.[0] ? `(${names.cls(b.classIds[0])})` : ''}입니다.`
     : `${who}: 되도록 함께 두어 달라고 했는데(동반 권장) 다른 반${b?.classIds?.length ? `(${b.classIds.map(names.cls).join(', ')})` : ''}입니다.`;
 }
 

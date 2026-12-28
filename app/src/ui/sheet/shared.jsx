@@ -1,7 +1,7 @@
 // shared.jsx — 공동 편집 표의 두 탭("입력 표" / "새 반 보기")이 함께 쓰는 작은 도구.
 // 새 시각 요소를 만들지 않는다. 그림·아이콘은 common.jsx 의 Icon 만 쓴다.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { FIELD_KEYS } from '../../collab/cells.mjs';
+import { FIELD_KEYS, MARK_KEYS } from '../../collab/cells.mjs';
 import { GRADE_META } from '../components/common.jsx';
 
 export const FLASH_MS = 4000;
@@ -74,7 +74,7 @@ export function useRemoteFlashes(students, me) {
     for (const s of students) {
       const old = prev.get(s.id);
       if (!old || s._local || !s.updatedBy || s.updatedBy === me) continue;
-      for (const k of FIELD_KEYS) if (old[k] !== s[k]) add[`${s.id}:${k}`] = { by: s.updatedBy, until };
+      for (const k of [...FIELD_KEYS, ...MARK_KEYS]) if (old[k] !== s[k]) add[`${s.id}:${k}`] = { by: s.updatedBy, until };
     }
     if (Object.keys(add).length) setFlashes((f) => ({ ...f, ...add }));
   }, [students, me]);

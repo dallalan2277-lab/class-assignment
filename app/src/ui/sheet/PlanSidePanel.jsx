@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { RELATION_LABELS } from '../../collab/cells.mjs';
+import { RELATION_LABELS, relationMates } from '../../collab/cells.mjs';
 import { Banner, fmt1 } from '../components/common.jsx';
 import { gradeLabel, studentLabel } from './shared.jsx';
 import { Drawer } from './shell.jsx';
@@ -176,7 +176,7 @@ export function MovePreview({ selection, operation, preview, onGo, analysis, any
             {related.map(({ studentId }) => <div key={studentId}>
               <strong>{studentLabel(byId.get(studentId))}</strong>
               {relBy.get(studentId).map((r) => <p class="small" key={r.id}>{RELATION_LABELS[r.type]} · {r.type === 'fixed'
-                ? newClass(r.classNo) : r.members.filter((id) => id !== studentId).map((id) => studentLabel(byId.get(id))).join(', ')}</p>)}
+                ? newClass(r.classNo) : relationMates(r, studentId).map((id) => studentLabel(byId.get(id))).join(', ')}</p>)}
             </div>)}
           </details>}
         </div>

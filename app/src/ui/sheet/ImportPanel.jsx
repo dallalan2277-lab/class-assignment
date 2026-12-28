@@ -4,12 +4,14 @@
 // 가져오기 모듈(importSheet)·엑셀 도구(xlsx)는 쓸 때 import() 로 불러온다.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
+import { MARKS, RELATION_LABELS, RELATION_TYPES } from '../../collab/cells.mjs';
 import { normalizeSheet } from '../../collab/toInstance.mjs';
 import { Banner, ConfirmModal, Dropzone, FileButton } from '../components/common.jsx';
 import { downloadBytes, loadXlsx, settingsPatch } from './shared.jsx';
 
 const loadImporter = () => import('../../collab/importSheet.mjs');
 const refText = (ref) => (ref ? [ref.sheet, ref.row ? `${ref.row}번째 줄` : ''].filter(Boolean).join(' ') : '');
+const ISSUES_SHOWN = 12;
 const KIND_TEXT = { roster: '학생 명단', basePlan: '기초 배정안(새 반이 정해진 명단)' };
 
 export function ImportPanel({ backend, students, settings, rawSettings, onClose }) {
@@ -63,9 +65,10 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
   const fill = async (replace) => {
     setBusy(true); setErr(''); setConfirm(false);
     try {
-      const n = await backend.importStudents(parsed.rows, { replace });
+      const { rows, relations } = parsed;
+      const n = await backend.importStudents(rows, { replace, relations });
       await syncSettings(parsed);
-      setDone(`학생 ${n}명을 표에 채웠습니다.${parsed.kind === 'basePlan' ? ' 편성 방식을 "기초 배정안 보정"으로 맞췄습니다.' : ''}`);
+      setDone(`학생 ${n}명${relations.length ? `과 관계 ${relations.length}건` : ''}을 표에 채웠습니다.${parsed.kind === 'basePlan' ? ' 편성 방식을 "기초 배정안 보정"으로 맞췄습니다.' : ''}`);
       setParsed(null); setPaste('');
     } catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
   };
@@ -83,7 +86,10 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
   };
 
   const errors = parsed?.issues.filter((i) => i.severity === 'error') ?? [];
-  const warns = parsed?.issues.filter((i) => i.severity !== 'error') ?? [];
+  const warns = ['warn', 'info'].flatMap((level) => parsed?.issues.filter((i) => i.severity === level) ?? []);
+  const rels = parsed?.relations ?? [];
+  const relCounts = RELATION_TYPES.map((t) => [RELATION_LABELS[t], rels.filter((r) => r.type === t).length]).filter(([, n]) => n);
+  const markCounts = MARKS.map(({ key, label }) => [label, parsed?.rows.filter((r) => r[key]).length]).filter(([, n]) => n);
   const sum = parsed?.summary;
   const scoreHead = parsed?.scoreKind === 'rank' ? '석차' : '성적';
 
@@ -93,7 +99,7 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
         <h2 class="sheet-sub-head">명단 가져오기</h2>
         <button type="button" class="btn btn--ghost row-end" onClick={onClose}>닫기</button>
       </div>
-      <p class="small muted">나이스나 평가 담당 선생님께 받은 엑셀을 그대로 쓰면 됩니다. "반·번호·이름·성별" 열이 있으면 학생 명단, "새 반(배정 반)" 열까지 있으면 기초 배정안으로 읽습니다. 파일은 이 창에서만 읽고 어디에도 올리지 않습니다.</p>
+      <p class="small muted">나이스나 평가 담당 선생님께 받은 엑셀을 그대로 쓰면 됩니다. "반·번호·이름·성별" 열이 있으면 학생 명단, "새 반(배정 반)" 열까지 있으면 기초 배정안으로 읽습니다. "다문화·특수반·구여친/구남친·동명이인·고정 반" 열과, 떨어뜨릴 학생·같은 반이 될 학생을 "학생1·학생2…" 칸에 적은 시트도 함께 읽습니다. 파일은 이 창에서만 읽고 어디에도 올리지 않습니다.</p>
       <div class="sheet-import-src">
         <Dropzone onFiles={onFiles} disabled={reading || busy}>
           <strong>엑셀·CSV 파일을 여기에 끌어다 놓거나</strong>
@@ -123,7 +129,11 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
             {sum.classes.length ? <> · 이전 반 {sum.classes.length}개({sum.classes.map((c) => `${c.prevClass}반 ${c.count}명`).join(', ')})</> : null}
             {parsed.kind === 'basePlan' && sum.baseClasses.length ? <> · 기초 반 {sum.baseClasses.length}개({sum.baseClasses.map((c) => `${c.baseClass}반 ${c.count}명`).join(', ')})</> : null}
             {parsed.scoreKind ? <> · {scoreHead} 열 있음</> : null}
+            {markCounts.map(([label, n]) => <span key={label}> · {label} {n}명</span>)}
           </p>
+          {rels.length ? (
+            <p data-testid="import-relations"><strong>관계 {rels.length}건</strong> · {relCounts.map(([label, n]) => `${label} ${n}건`).join(', ')}</p>
+          ) : null}
           {parsed.rows.length ? (
             <div class="table-wrap">
               <table class="table">
@@ -143,13 +153,14 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
           ) : null}
           {errors.length ? (
             <Banner kind="error" title={`고쳐야 할 곳 ${errors.length}건 — 고친 파일을 다시 읽어 주세요`}>
-              <ul data-testid="import-errors">{errors.slice(0, 12).map((i, k) => <li key={k}>{i.message}{refText(i.ref) ? <span class="small"> ({refText(i.ref)})</span> : null}</li>)}</ul>
-              {errors.length > 12 ? <p class="small">… {errors.length - 12}건 더</p> : null}
+              <ul data-testid="import-errors">{errors.slice(0, ISSUES_SHOWN).map((i, k) => <li key={k}>{i.message}{refText(i.ref) ? <span class="small"> ({refText(i.ref)})</span> : null}</li>)}</ul>
+              {errors.length > ISSUES_SHOWN ? <p class="small">… {errors.length - ISSUES_SHOWN}건 더</p> : null}
             </Banner>
           ) : null}
           {warns.length ? (
             <Banner kind="warn" title="확인해 볼 것">
-              <ul>{warns.slice(0, 8).map((i, k) => <li key={k}>{i.message}{refText(i.ref) ? <span class="small"> ({refText(i.ref)})</span> : null}</li>)}</ul>
+              <ul data-testid="import-warnings">{warns.slice(0, ISSUES_SHOWN).map((i, k) => <li key={k}>{i.message}{refText(i.ref) ? <span class="small"> ({refText(i.ref)})</span> : null}</li>)}</ul>
+              {warns.length > ISSUES_SHOWN ? <p class="small">… {warns.length - ISSUES_SHOWN}건 더</p> : null}
             </Banner>
           ) : null}
 
@@ -168,7 +179,7 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
                 ) : null}
                 <button type="button" class="btn btn--ghost" onClick={() => setParsed(null)}>취소</button>
               </div>
-              {parsed.kind === 'basePlan' ? <p class="small muted">"기초 반만 연결하기"는 담임 선생님들이 넣은 등급·관계·메모를 그대로 두고, 같은 이전 반·번호·이름을 찾아 기초 반과 새 반만 채웁니다.</p> : null}
+              {parsed.kind === 'basePlan' ? <p class="small muted">"기초 반만 연결하기"는 담임 선생님들이 넣은 등급·관계·메모를 그대로 두고, 같은 이전 반·번호·이름을 찾아 기초 반과 새 반만 채웁니다{rels.length || markCounts.length ? '(파일의 관계와 표시는 넣지 않습니다)' : ''}.</p> : null}
             </div>
           )}
           {linkIssues ? (
@@ -181,7 +192,7 @@ export function ImportPanel({ backend, students, settings, rawSettings, onClose 
 
       {confirm ? (
         <ConfirmModal title="기존 명단을 지우고 새로 채울까요?" danger confirmLabel="지우고 새로 채우기" onCancel={() => setConfirm(false)} onConfirm={() => fill(true)}>
-          <p>표의 학생 {existing.length}명과 담임 선생님들이 넣은 <strong>등급·관계·메모가 모두 지워지고</strong>, 읽은 명단 {parsed?.summary.students}명으로 새로 채워집니다. 모든 선생님 화면이 바뀌고 되돌릴 수 없습니다.</p>
+          <p>표의 학생 {existing.length}명과 담임 선생님들이 넣은 <strong>등급·관계·메모가 모두 지워지고</strong>, 읽은 명단 {parsed?.summary.students}명{rels.length ? `과 관계 ${rels.length}건` : ''}으로 새로 채워집니다. 모든 선생님 화면이 바뀌고 되돌릴 수 없습니다.</p>
         </ConfirmModal>
       ) : null}
     </section>

@@ -88,9 +88,10 @@ export function analyzeSheet({ students = [], relations = [], settings = null } 
     problems.hard = verifyPlan({ students, relations, settings }, { editing: true }).hard;
     if (assignedRows.length) {
       const diag = diagnoseBase(built.instance, built.assignment, eff.repair);
+      const typeOf = new Map((relations ?? []).map((r) => [r?.id, r?.type]));
       for (const b of diag.prefer.broken) {
         problems.prefer.push({
-          code: `${b.type}_BROKEN`, text: preferBrokenText(b, names), studentIds: b.studentIds.slice(), relationId: b.relationId, classNos: uniq(b.classIds.map(classNoOf)),
+          code: `${b.type}_BROKEN`, text: preferBrokenText({ ...b, relationType: typeOf.get(b.relationId) }, names), studentIds: b.studentIds.slice(), relationId: b.relationId, classNos: uniq(b.classIds.map(classNoOf)),
         });
       }
       if (complete) {

@@ -6,7 +6,7 @@ import { DEFAULT_BALANCE, ENGINE_SCHEMA_VERSION } from '../core/adapter/toEngine
 import { academicSettingsFor } from '../core/importers/basePlan.mjs';
 import { resolveCriteria } from '../core/validator/repairCheck.mjs';
 import { REPAIR_CAPACITY_SLACK, DEFAULT_NET_TOLERANCE, validNetTolerance, validSoftMoveBudget } from '../core/schema/schema.mjs';
-import { LIMITS } from './cells.mjs';
+import { GROUP_SEPARATE, LIMITS, relationGroups } from './cells.mjs';
 
 /** [개정 1] 보정 방식의 필수 정원 = 기초 인원 ± REPAIR_CAPACITY_SLACK(2) */
 export { REPAIR_CAPACITY_SLACK };
@@ -22,6 +22,7 @@ export const DEFAULT_REPAIR = Object.freeze({
 
 const ENGINE_TYPE = Object.freeze({
   must_separate: 'MUST_SEPARATE', must_together: 'MUST_TOGETHER', prefer_separate: 'PREFER_SEPARATE', prefer_together: 'PREFER_TOGETHER',
+  couple: 'PREFER_SEPARATE',
 });
 const GENDER = Object.freeze({ 남: 'M', 여: 'F' });
 const GRADES = [-4, -3, -2, -1, 0, 1, 2, 3];
@@ -95,6 +96,7 @@ export function settingsFor(norm, settings) {
  * 관계 문서 → 엔진 관계·학급 고정. 지워진 학생(명단에 없거나 빈 줄)을 가리키는 관계는 건너뛴다.
  * - 꼭 관계 묶음에서 한 명이 지워졌어도 남은 학생이 2명 이상이면 남은 학생끼리는 그대로 지킨다(필수 조건을 몰래 버리지 않음) → reducedRelations.
  * - 남은 학생이 모자라면 통째로 건너뜀 → danglingRelations. 모양이 틀린 관계(중복만 남음·모르는 종류·반 번호 없음) → invalidRelations.
+ * - 그룹 대 그룹은 서로 다른 그룹의 학생 쌍마다 '꼭 다른 반' 하나로 푼다(relationId 는 모두 같다). 같은 그룹 안은 묶지 않는다.
  */
 export function convertRelations(relations, activeIds) {
   const out = { relations: [], fixed: [], danglingRelations: [], reducedRelations: [], invalidRelations: [] };
@@ -108,6 +110,18 @@ export function convertRelations(relations, activeIds) {
       if (uniq.length !== 1 || !isInt(r.classNo) || r.classNo < 1 || r.classNo > LIMITS.classMax) { out.invalidRelations.push(r.id); continue; }
       if (lost) { out.danglingRelations.push(r.id); continue; }
       out.fixed.push({ studentId: members[0], classId: classIdOf(r.classNo), relationId: r.id });
+      continue;
+    }
+    if (r.type === GROUP_SEPARATE) {
+      // 학생이 겹치면 나누는 자리를 믿을 수 없다. 추측하지 않고 모양이 틀린 관계로 알린다.
+      const groups = uniq.length === r.members?.length ? relationGroups(r) : null;
+      if (!groups) { out.invalidRelations.push(r.id); continue; }
+      const [left, right] = groups.map((g) => g.filter((m) => activeIds.has(m)));
+      if (!left.length || !right.length) { out.danglingRelations.push(r.id); continue; }
+      if (lost) out.reducedRelations.push(r.id);
+      for (const a of left) for (const b of right) {
+        out.relations.push({ relationId: r.id, type: 'MUST_SEPARATE', members: [a, b], groupKind: 'pair', relationType: r.type });
+      }
       continue;
     }
     const type = ENGINE_TYPE[r.type];

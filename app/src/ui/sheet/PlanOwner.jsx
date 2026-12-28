@@ -1,6 +1,7 @@
 // 계산과 반영은 별도로 확인한다. 탭을 옮겨도 계산 상태는 SharedSheet에 남는다.
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
+import { MARK_KEYS } from '../../collab/cells.mjs';
 import { CLASS_COUNT_MIN, CLASS_COUNT_MAX } from '../../collab/toInstance.mjs';
 import { autoMoveBudget, validSoftMoveBudget } from '../../core/schema/schema.mjs';
 import { NEGATIVE_TOLERANCE } from '../../core/validator/repairBurden.mjs';
@@ -435,13 +436,14 @@ function PlanSettingsDrawer({ backend, analysis, rawSettings, control, anyScore,
 function ExportDialog({ rows, relations, analysis, practice, anyScore, close }) {
   const { settings: eff, plan } = analysis;
   const [err, setErr] = useState('');
-  const [sens, setSens] = useState({ grade: false, score: false });
+  const [sens, setSens] = useState({ grade: false, score: false, marks: false });
+  const anyMark = rows.some((s) => MARK_KEYS.some((k) => s[k] === true));
   const exportBlocked = plan.unassignedIds.length + plan.outOfRangeIds.length;
   const doExport = async (kind) => {
     setErr('');
     try {
       const [{ buildExport }, XLSX] = await Promise.all([import('../../collab/exportSheet.mjs'), loadXlsx()]);
-      const includeSensitive = kind === 'teacher' ? Object.keys(sens).filter((k) => sens[k] && (k !== 'score' || anyScore)) : [];
+      const includeSensitive = kind === 'teacher' ? Object.keys(sens).filter((k) => sens[k] && (k !== 'score' || anyScore) && (k !== 'marks' || anyMark)) : [];
       const r = await buildExport({ students: rows, relations, settings: eff }, { kind, format: 'xlsx', XLSX, includeSensitive });
       if (!r.ok) { setErr(r.issues.slice(0, 3).map((i) => i.message).join(' ')); return; }
       downloadBytes(r.data, r.fileName, r.mime);
@@ -459,12 +461,13 @@ function ExportDialog({ rows, relations, analysis, practice, anyScore, close }) 
           <button type="button" class="btn" disabled={!!exportBlocked} onClick={() => doExport('public')} data-testid="export-public">게시용 엑셀 내려받기</button>
           <label class="check small"><input type="checkbox" checked={sens.grade} onChange={(e) => setSens({ ...sens, grade: e.currentTarget.checked })} data-testid="export-grade" /><span>교사용에 등급 넣기</span></label>
           {anyScore ? <label class="check small"><input type="checkbox" checked={sens.score} onChange={(e) => setSens({ ...sens, score: e.currentTarget.checked })} /><span>교사용에 {eff.scoreKind === 'rank' ? '석차' : '성적'} 넣기</span></label> : null}
+          {anyMark ? <label class="check small"><input type="checkbox" checked={sens.marks} onChange={(e) => setSens({ ...sens, marks: e.currentTarget.checked })} data-testid="export-marks" /><span>교사용에 다문화·특수반 넣기</span></label> : null}
         </div>
         {exportBlocked ? (
           <p class="small field-error" data-testid="export-blocked">새 반이 비었거나 새 학급 수 밖인 학생이 {exportBlocked}명 있어 내려받을 수 없습니다. 학생 표에서 새 반을 모두 채운 뒤 내려받아 주세요.</p>
         ) : null}
         {plan.problems.hard.length ? <p class="small plan-note">꼭 고칠 문제가 {plan.problems.hard.length}건 남아 있습니다. 확인한 뒤 내려받아 주세요.</p> : null}
-        <p class="small muted">게시용에는 새 반·새 번호·이름·성별·이전 반·이전 번호만 들어갑니다(등급·성적·메모·관계·기초 반 없음).</p>
+        <p class="small muted">게시용에는 새 반·새 번호·이름·성별·이전 반·이전 번호만 들어갑니다(등급·성적·메모·관계·다문화·특수반·기초 반 없음).</p>
       </div>
     </Dialog>
   );

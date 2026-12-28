@@ -48,6 +48,7 @@ export function Cell({ backend, student, field, label, flash, who, onTyping, onO
   const errId = `err-${student.id}-${key}`;
   const lastBy = student.updatedBy && student.updatedField === key ? `마지막 수정: ${who(student.updatedBy)}` : undefined;
   const locked = key === 'note' && readOnlyNote;
+  const cut = key === 'name' && value?.length > 10 ? value : ''; // 칸보다 긴 이름은 마우스를 올리면 다 보인다
   const cls = ['cell', `cell-${key}`, flash ? 'is-remote' : '', error ? 'is-error' : '', locked ? 'is-locked' : '', extraCls].filter(Boolean).join(' ');
   const tag = flash ? <span class="cell-by" data-testid="cell-by">{who(flash.by)}</span> : null;
 
@@ -100,7 +101,7 @@ export function Cell({ backend, student, field, label, flash, who, onTyping, onO
   const cancel = () => { setEditing(false); setError(''); setDraft(null); };
 
   return (
-    <td class={cls} title={locked ? '오른쪽 상세 패널에서 이 메모를 고치는 중입니다' : lastBy}>
+    <td class={cls} title={locked ? '오른쪽 상세 패널에서 이 메모를 고치는 중입니다' : [cut, lastBy].filter(Boolean).join(' · ') || undefined}>
       <input class="sheet-input" value={shown} data-cell={id} data-col={key} readOnly={locked || undefined}
         inputMode={field.kind === 'text' ? undefined : 'decimal'}
         aria-label={`${student.name || '학생'} ${name}${locked ? ' (상세 패널에서 고치는 중)' : ''}`}

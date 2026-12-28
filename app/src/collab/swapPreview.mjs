@@ -8,7 +8,7 @@ import { classIdOf, classNoOf, makeInstance, normalizeSheet, settingsFor } from 
 export function sheetSig(students, relations, rawSettings) {
   return JSON.stringify([
     students.map((s) => [s.id, s.newClass, s.baseClass, s.grade, s.gender, s.prevClass, s.number, s.score, s.name]),
-    (relations ?? []).map((r) => [r.id, r.type, r.members, r.classNo]).sort(([a], [b]) => a.localeCompare(b)),
+    (relations ?? []).map((r) => [r.id, r.type, r.members, r.classNo, r.splitAt]).sort(([a], [b]) => a.localeCompare(b)),
     rawSettings ?? null,
   ]);
 }

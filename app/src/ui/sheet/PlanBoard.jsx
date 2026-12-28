@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { planComparator } from '../../collab/cells.mjs';
 import { decideCellKey } from './gridKeys.mjs';
 import { problemCounts } from '../../collab/analysis.mjs';
-import { duplicateNameSet, filterInputStudents } from '../../collab/derived.mjs';
+import { duplicateNameSet, filterInputStudents, markLabels } from '../../collab/derived.mjs';
 import { fmt1, fmtGrade, GRADES_ASC, GradeToken, SlidingSeg } from '../components/common.jsx';
 import { academicMeanLabel } from '../state/teacherText.mjs';
 import { classOptions, gradeClass, gradeLabel, seatText, studentLabel, useStableGroups, useTyping } from './shared.jsx';
@@ -174,7 +174,7 @@ export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuer
       </div>
       {mode === 'board'
         ? <ClassBoard {...props} order={order} scoreKind={scoreKind} rows={rows} analysis={analysis} items={items} selection={selection} />
-        : <PlanTable {...props} order={order} scoreKind={scoreKind} k={k} list={items} hasBase={rows.some((s) => Number.isInteger(s.baseClass))} />}
+        : <PlanTable {...props} order={order} scoreKind={scoreKind} k={k} rows={rows} list={items} hasBase={rows.some((s) => Number.isInteger(s.baseClass))} />}
       <div class="plan-main-foot">
         <span role="status">
           {items.length !== rows.length && <strong>검색 결과 {items.length}명 · </strong>}
@@ -223,9 +223,10 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
                 const flash = flashes[`${s.id}:newClass`];
                 const cls = ['student-card', picked, conflict ? 'is-conflict' : changed ? 'is-moved' : '',
                   !matches.has(s.id) && 'is-dim', flash && 'is-remote'].filter(Boolean).join(' ');
-                const sameName = duplicates.has(s.name?.replace(/\s+/g, ''));
+                const marks = markLabels(s, duplicates);
+                const sameName = marks.includes('동명이인');
                 const score = scoreText(s.score, scoreKind);
-                const title = [studentLabel(s), gradeLabel(s.grade), score && `${scoreKind === 'rank' ? '석차' : '성적'} ${score}`,
+                const title = [studentLabel(s), ...marks, gradeLabel(s.grade), score && `${scoreKind === 'rank' ? '석차' : '성적'} ${score}`,
                   ...flags.map((f) => f === '!' ? '꼭 고칠 문제' : f),
                   flash && `${who(flash.by)} 선생님이 수정`].filter(Boolean).join(' · ');
                 return (
@@ -238,9 +239,10 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
                       <span class="card-name" title={studentLabel(s)}>{s.name || '(이름 없음)'}</span>
                       <span class={`card-grade ${gradeClass(s.grade)}`} title={gradeLabel(s.grade)}>{s.grade == null ? '—' : fmtGrade(s.grade)}</span>
                     </span>
-                    {(score || flags.length > 0) && <span class="card-flags">
+                    {(score || flags.length > 0 || marks.length > 0) && <span class="card-flags">
                       {score && <span class="card-score">{score}</span>}
                       {flags.map((flag) => <span class="card-flag" key={flag}>{flag}</span>)}
+                      {marks.map((mark) => <span class="mark-chip" key={mark}>{mark}</span>)}
                     </span>}
                   </button>
                 );
@@ -254,10 +256,11 @@ export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, p
   );
 }
 
-export function PlanTable({ list, k, hasBase, relBy, flashes, who, changeCell, warnings, undo, offline, busy, targetClass, order, scoreKind }) {
+export function PlanTable({ rows, list, k, hasBase, relBy, flashes, who, changeCell, warnings, undo, offline, busy, targetClass, order, scoreKind }) {
   const [frozen, onTyping] = useTyping();
   const groups = useStableGroups(list, (items) => groupRows(items, k, false, order, scoreKind), frozen, [k, order, scoreKind]);
   const cols = 7 + (hasBase ? 1 : 0) + (scoreKind ? 1 : 0);
+  const duplicates = duplicateNameSet(rows);
   return (
     <div class="sheet-wrap">
       <table class="sheet plan-sheet" data-testid="plan-students">
@@ -290,7 +293,7 @@ export function PlanTable({ list, k, hasBase, relBy, flashes, who, changeCell, w
               return (
                 <Fragment key={s.id}>
                   <tr data-plan-id={s.id}>
-                    <td class="plan-cell">{s.name || '(이름 없음)'}</td>
+                    <td class="plan-cell">{s.name || '(이름 없음)'}{markLabels(s, duplicates).map((mark) => <span class="mark-chip" key={mark}>{mark}</span>)}</td>
                     <td class="plan-cell">{s.gender || '—'}</td>
                     <td class="plan-cell">이전 {seatText(s)}</td>
                     <td class="plan-cell">{Number.isInteger(s.grade) ? <GradeToken grade={s.grade} /> : <span class="grade g-un">아직 안 봄</span>}</td>

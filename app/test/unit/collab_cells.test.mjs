@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FIELDS, FIELD_KEYS, parseCell, formatCell, isValidStudent, compareStudents, sortStudents,
-  groupByPrevClass, demoStudents, emptyStudent, planComparator,
+  groupByPrevClass, demoStudents, emptyStudent, planComparator, MARKS, RELATION_LABELS, relationConflict, relationProblem,
 } from '../../src/collab/cells.mjs';
 
 test('칸 정의: 데이터 모델의 8칸이 순서대로 있다', () => {
@@ -48,7 +48,8 @@ test('parseCell: 성별·이름·메모', () => {
   assert.deepEqual(parseCell('gender', ''), { ok: true, value: '' });
   assert.equal(parseCell('gender', '기타').ok, false);
   assert.deepEqual(parseCell('name', '  홍길동(가상) '), { ok: true, value: '홍길동(가상)' });
-  assert.equal(parseCell('name', 'ㄱ'.repeat(41)).ok, false);
+  assert.equal(parseCell('name', 'ㄱ'.repeat(80)).ok, true, '이름이 긴 다문화 학생');
+  assert.equal(parseCell('name', 'ㄱ'.repeat(81)).ok, false);
   assert.equal(parseCell('note', '가'.repeat(500)).ok, true);
   assert.equal(parseCell('note', '가'.repeat(501)).ok, false);
   assert.equal(parseCell('nope', '1').ok, false);
@@ -90,6 +91,28 @@ test('반편성 정렬: 등급·석차·성적, 빈 값은 뒤로, 같은 값은
   assert.deepEqual(numbers('gradeLow'), [4, 2, 3, 5, 1]);
   assert.deepEqual(numbers('score', 'rank'), [5, 2, 3, 4, 1]);
   assert.deepEqual(numbers('score', 'score'), [4, 2, 3, 5, 1]);
+});
+
+test('학생 표시: 다문화·특수반은 켬/끔이고, 표시가 없는 예전 학생도 맞는 값이다', () => {
+  assert.deepEqual(MARKS.map((m) => m.label), ['다문화', '특수반']);
+  assert.ok(MARKS.every((m) => m.key.length <= 20 && !FIELD_KEYS.includes(m.key)));
+  for (const { key } of MARKS) {
+    for (const v of [true, false, undefined]) assert.equal(isValidStudent({ ...emptyStudent(), [key]: v }), true, `${key} ${v}`);
+    for (const v of [null, 'O', 1]) assert.equal(isValidStudent({ ...emptyStudent(), [key]: v }), false, `${key} ${v}`);
+  }
+});
+
+test('남친/여친: 두 명 사이에만, 같은 두 명에게 한 번만, 같은 반 관계와는 함께 넣지 못한다', () => {
+  const couple = { type: 'couple', members: ['a', 'b'], note: '' };
+  assert.equal(relationProblem(couple), null);
+  for (const bad of [{ members: ['a'] }, { members: ['a', 'b', 'c'] }, { members: ['a', 'a'] }, { classNo: 1 }, { splitAt: 1 }]) {
+    assert.ok(relationProblem({ ...couple, ...bad }), JSON.stringify(bad));
+  }
+  const conflict = (type) => relationConflict(couple, [{ id: 'r', type, members: ['b', 'a'] }], (id) => id);
+  assert.match(conflict('couple'), /이미 '남친\/여친\(되도록 다른 반\)' 관계가 있습니다/);
+  for (const type of ['must_together', 'prefer_together']) assert.ok(conflict(type).includes(RELATION_LABELS[type]), type);
+  for (const type of ['must_separate', 'prefer_separate']) assert.equal(conflict(type), null, type);
+  assert.ok(relationConflict({ type: 'must_together', members: ['a', 'b'] }, [{ id: 'r', ...couple }], (id) => id));
 });
 
 test('합성 명단: 136명, 남 67·여 69, 5개 반, 이름에 (가상), 모두 규칙에 맞는 값', () => {

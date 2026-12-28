@@ -221,6 +221,16 @@ test('보정 방식 기초 대비: 바뀐 학생과 미배정(to:null)', () => {
   assert.equal(b.canRun.blockers[0].code, 'BASE_INCOMPLETE');
 });
 
+test('남친/여친이 같은 반이면 되도록 지킬 조건으로 까닭과 함께 알리고, 학생 표시는 계산을 바꾸지 않는다', () => {
+  const students = small(); // 1반 s0·s3
+  const relations = [{ id: 'c', type: 'couple', members: ['s0', 's3'], note: '' }, { id: 'p', type: 'prefer_separate', members: ['s1', 's4'], note: '' }];
+  const { problems } = analyzeSheet({ students, relations, settings: FULL3 }).plan;
+  assert.deepEqual(problems.hard, []);
+  assert.deepEqual(problems.prefer.map((p) => [p.relationId, p.studentIds, p.text.includes('남친/여친이라 되도록 떨어뜨려')]), [['c', ['s0', 's3'], true], ['p', ['s1', 's4'], false]]);
+  const marked = students.map((s, i) => ({ ...s, multicultural: i % 2 === 0, specialClass: i < 3 }));
+  assert.deepEqual(analyzeSheet({ students: marked, relations, settings: FULL3 }), analyzeSheet({ students, relations, settings: FULL3 }));
+});
+
 test('성능: 가상 300명 10반 + 관계 60건 분석 한 번이 50ms 안팎', () => {
   const sheet = big();
   analyzeSheet(sheet); analyzeSheet(sheet); // 데우기

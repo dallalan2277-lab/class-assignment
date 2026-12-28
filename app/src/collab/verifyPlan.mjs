@@ -2,6 +2,7 @@
 import { validateHard } from '../core/validator/validator.mjs';
 import { resizeLimits } from '../core/validator/resizeLimits.mjs';
 import { violationText } from '../ui/state/teacherText.mjs';
+import { GROUP_SEPARATE } from './cells.mjs';
 import { capacity, normalizeSheet, settingsFor, convertRelations, classIdOf, classNoOf } from './toInstance.mjs';
 
 const isInt = Number.isInteger;
@@ -47,6 +48,7 @@ export function verifyPlan({ students = [], relations = [], settings = null }, {
     ids.add(id);
   }
   const conv = convertRelations(relations, ids);
+  const groupIds = new Set(conv.relations.filter(r => r.relationType === GROUP_SEPARATE).map(r => r.relationId));
   const entries = engineAssignment === undefined
     ? rows.filter(s => s.newClass != null).map(s => [s.id, isInt(s.newClass) ? classIdOf(s.newClass) : null])
     : engineAssignment;
@@ -67,7 +69,7 @@ export function verifyPlan({ students = [], relations = [], settings = null }, {
     }
     const studentIds = (v.studentIds ?? []).filter(id => v.code !== 'MUST_TOGETHER_VIOLATION' || where.has(id));
     hard.push({
-      code: v.code, text: violationText({ ...v, studentIds }, names), studentIds,
+      code: v.code, text: violationText({ ...v, studentIds, betweenGroups: groupIds.has(v.relationId) }, names), studentIds,
       ...(v.relationId ? { relationId: v.relationId } : {}),
       classNos: v.code === 'UNKNOWN_CLASS' ? [] : classNosOf(v),
       ...(v.code === 'CAPACITY_VIOLATION' ? { direction: v.count > v.max ? 'over' : 'under' } : {}),

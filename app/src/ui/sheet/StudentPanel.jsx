@@ -4,14 +4,14 @@
 // 고치는 사이 다른 선생님이 같은 메모를 바꾸면 자동 저장을 멈추고, 교사가 [내 글로 저장]·[바뀐 내용으로] 중 하나를 고를 때까지 쓰지 않는다.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { friendlyError } from '../../collab/backend.mjs';
-import { FIELDS, GRADE_VALUES, LIMITS, parseCell } from '../../collab/cells.mjs';
+import { FIELDS, GRADE_VALUES, LIMITS, MARKS, parseCell } from '../../collab/cells.mjs';
 import { ConfirmModal, GRADE_META, fmtTime } from '../components/common.jsx';
 import { RelationEditor } from './RelationEditor.jsx';
 import { seatText, studentLabel } from './shared.jsx';
 
 const GRADES_LTR = [...GRADE_VALUES].sort((a, b) => a - b); // −4 … +3
 const NOTE_SAVE_MS = 1500;
-const fieldName = (k) => (k === 'create' ? '처음 만듦' : FIELDS.find((f) => f.key === k)?.label ?? k);
+const fieldName = (k) => (k === 'create' ? '처음 만듦' : [...FIELDS, ...MARKS].find((f) => f.key === k)?.label ?? k);
 const toMs = (t) => (t instanceof Date ? t.getTime() : t?.toMillis?.() ?? (Number.isFinite(t) ? t : null));
 const isInt = (v) => Number.isInteger(v);
 
@@ -173,17 +173,18 @@ function NoteEditor({ backend, student, me, who, onNoteEditing, onUnsaved }) {
  * @param student 고른 학생(없으면 안내 화면)
  * @param relFocusTrigger 표의 관계 칸 단추를 누를 때마다 바뀜 → 관계 넣기 펼치고 찾기 칸 초점
  * @param onNoteEditing(id|null) 메모를 고치는 중인 학생(표의 메모 칸을 잠시 읽기 전용으로)
- * @param onPendingRel(bool) 상대 학생을 골라 놓고 아직 넣지 않았는가
+ * @param onPendingRel(bool) 학생을 골라 놓고 아직 넣지 않았는가
  * @param onNoteUnsaved(unsaved, conflict) 아직 서버에 닿지 않은 메모가 있는가 · 다른 선생님 수정과 부딪혀 저장을 멈췄는가
  * @param onClose Esc(다른 데서 쓰지 않은 Esc)·닫기
  */
 export function StudentPanel({
-  backend, student, rows, byId, selfRels = [], me, isOwner, who, classCount, offline = false,
+  backend, student, rows, byId, relations, selfRels = [], me, isOwner, who, classCount, offline = false,
   relFocusTrigger = 0, onNoteEditing, onPendingRel, onNoteUnsaved, onClose, onDeleted, dupNames,
 }) {
   const [gradeErr, setGradeErr] = useState('');
+  const [markErr, setMarkErr] = useState('');
   const [removing, setRemoving] = useState(false);
-  useEffect(() => { setGradeErr(''); setRemoving(false); }, [student?.id]);
+  useEffect(() => { setGradeErr(''); setMarkErr(''); setRemoving(false); }, [student?.id]);
   if (!student) return <EmptyPanel />;
 
   const g = student.grade;
@@ -194,6 +195,10 @@ export function StudentPanel({
     if (v === (has ? g : null)) return;
     setGradeErr('');
     backend.updateCell(student.id, 'grade', v).catch((e) => setGradeErr(friendlyError(e)));
+  };
+  const setMark = (key, on) => {
+    setMarkErr('');
+    backend.updateCell(student.id, key, on).catch((e) => setMarkErr(friendlyError(e)));
   };
   const lastAt = toMs(student.updatedAt);
 
@@ -215,6 +220,15 @@ export function StudentPanel({
             {fixed ? <span class="sp-badge is-fixed">새 {fixed.classNo}반 고정</span> : null}
           </div>
         ) : null}
+        <div class="sp-marks" role="group" aria-label="학생 표시">
+          {MARKS.map(({ key, label }) => (
+            <label class="check" key={key}>
+              <input type="checkbox" checked={student[key] === true} data-testid={`mark-${key}`} onChange={(e) => setMark(key, e.currentTarget.checked)} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+        {markErr ? <p class="field-error" role="alert">{markErr}</p> : null}
       </div>
 
       <section class="sp-section" aria-labelledby={`sp-grade-${student.id}`}>
@@ -240,7 +254,7 @@ export function StudentPanel({
         {gradeErr ? <p class="field-error" role="alert">{gradeErr}</p> : null}
       </section>
 
-      <RelationEditor key={`rel-${student.id}`} backend={backend} student={student} rows={rows} byId={byId} selfRels={selfRels} me={me} isOwner={isOwner}
+      <RelationEditor key={`rel-${student.id}`} backend={backend} student={student} rows={rows} byId={byId} relations={relations} selfRels={selfRels} me={me} isOwner={isOwner}
         classCount={classCount} who={who} relFocusTrigger={relFocusTrigger} onPendingChange={onPendingRel} />
 
       <NoteEditor key={`note-${student.id}`} backend={backend} student={student} me={me} who={who} onNoteEditing={onNoteEditing} onUnsaved={onNoteUnsaved} />
