@@ -155,6 +155,7 @@ export function PlanMain({
   const k = analysis.settings.classCount;
   const board = mode === 'board';
   const scoreKind = showScore ? analysis.settings.scoreKind : null;
+  const [gradeColors, setGradeColors] = useState(true);
   const [plain, setPlain] = useState(false);
   const [sizes, setSizes] = useState({ all: 16, one: 20 });
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -228,7 +229,7 @@ export function PlanMain({
   const canMoveHere = current && canMoveTo(active, selection, props.bundles, analysis);
   const changeSize = (step) => setSizes((prev) => ({ ...prev, [sizeKey]: prev[sizeKey] + step }));
   return (
-    <section class={`plan-main${board ? ' roster-main' : ''}${toolsOpen ? ' tools-open' : ''}`} aria-label="새 반별 학생"
+    <section class={`plan-main${board ? ' roster-main' : ''}${board && gradeColors && !plain ? ' grade-colors' : ''}${toolsOpen ? ' tools-open' : ''}`} aria-label="새 반별 학생"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
         if (toolsOpen) setToolsOpen(false);
@@ -265,6 +266,8 @@ export function PlanMain({
             onClick={openProblems} aria-label="문제" title="꼭 고칠 문제와 되도록 지킬 조건 확인">
             {problemCount > 0 && <BoardIcon kind="문제" />} 문제 {problemCount}건
           </button>}
+          <label><input type="checkbox" checked={gradeColors && !plain} disabled={plain}
+            onChange={(e) => setGradeColors(e.currentTarget.checked)} /> 등급 색상 표시</label>
           <label><input type="checkbox" checked={plain} onChange={(e) => setPlain(e.currentTarget.checked)} /> 이름만 보기</label>
           <div class="roster-size" role="group" aria-label="이름 크기">
             <button type="button" aria-label="이름 작게" disabled={size <= (single ? 17 : 14)} onClick={() => changeSize(-1)}>−</button>
