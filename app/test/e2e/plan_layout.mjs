@@ -59,6 +59,8 @@ async function captureRanks() {
     else assert.equal(await main.locator('thead th:nth-child(5)').innerText(), '석차');
     for (const [width, height] of [[1366, 768], [768, 1024], [390, 800]]) {
       await page.setViewportSize({ width, height });
+      const tools = main.locator('.roster-toggle[aria-expanded="false"]');
+      if (board && await tools.isVisible()) await tools.click();
       await page.mouse.move(1, 1);
       await page.evaluate(() => document.fonts.ready);
       await main.evaluate(el => el.scrollIntoView({ block: 'center' }));
@@ -175,6 +177,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="input-progress"]')?.textContent.includes('136/136명'));
   await captureGrade(ids[0]);
   await page.click('#tab-plan');
+  await page.locator('.plan-focused .plan-focus').click();
   await settings.click();
   await page.getByTestId('repair-criteria').waitFor();
   await capture('a');
@@ -188,6 +191,7 @@ try {
   await capture('b');
   await criteria.locator('summary').click();
   const mixing = criteria.getByRole('group', { name: '이전 반별 학생 분산' });
+  await criteria.locator('#emphasis-mixing-hint').waitFor({ state: 'visible' });
   assert.equal(await criteria.locator('#emphasis-mixing-hint').innerText(), '같은 반이었던 학생들이 특정 새 반에 몰리지 않도록 합니다.');
   await mixing.getByText('보통').press('ArrowRight');
   assert.ok(await mixing.getByText('강하게').evaluate(b => b.matches(':focus-visible') && getComputedStyle(b).outlineWidth !== '0px'));

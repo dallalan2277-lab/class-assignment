@@ -1,0 +1,377 @@
+/* 반편성 결과에만 적용. 교실의 작은 화면에서도 반 제목과 열 머리글을 고정한다. */
+.sheet-app:has(> .sheet-header):has(.plan-focused) {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.sheet-app:has(> .sheet-header) > .sheet-main--wide:has(.plan-focused) {
+  max-width: none;
+  padding: 0;
+  min-height: 0;
+  overflow: auto;
+  gap: 0;
+}
+.sheet-app .sheet-panel:has(.plan-focused),
+.sheet-app .plan-tab.plan-focused {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.plan-tab.plan-focused .plan-workspace {
+  flex: 1 1 auto;
+  min-height: 12rem;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.plan-focused .plan-main { border: 0; border-radius: 0; }
+.roster-main {
+  --board-edge: #d3deeb;
+  --board-ink: #18293e;
+  --board-muted: #495e77;
+  --board-wash: #f0f4f8;
+  --board-selected: #2059bf;
+  --board-warn: #8b4109;
+  --board-pad: 12px;
+  --board-gap: 9px;
+  container: roster / inline-size;
+  font-family: 'Pretendard Variable', 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--board-ink);
+  background: var(--board-wash);
+}
+.roster-main .plan-main-head,
+.roster-main .plan-main-foot {
+  padding: 6px var(--board-pad);
+  gap: 7px 12px;
+  border-color: var(--board-edge);
+  background: var(--surface);
+  font-size: .875rem;
+  line-height: 1.38;
+}
+.roster-main .plan-main-head { min-height: 48px; }
+.roster-main .plan-main-foot {
+  min-height: 36px;
+  padding-block: 4px;
+  color: var(--board-muted);
+  font-size: .815rem;
+}
+.roster-main .plan-main-foot [role="status"] {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.roster-main .plan-main-head :is(.input, .btn),
+.roster-main .plan-main-foot .btn,
+.roster-main .roster-move {
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: .875rem;
+  font-weight: 550;
+  line-height: 1.35;
+  min-height: 34px;
+  white-space: nowrap;
+}
+.roster-main .plan-main-head .input { min-width: 0; font-weight: 450; padding-block: 3px; }
+.roster-main .plan-main-head input[type="search"] { flex: 1 1 10rem; }
+.roster-main .plan-main-foot .btn { font-size: .815rem; padding: 2px 10px; min-height: 28px; }
+.roster-main .roster-mode, .roster-main .plan-filters, .roster-main .roster-actions { gap: 7px; }
+.roster-main .roster-mode, .roster-main .roster-actions { flex-wrap: nowrap; }
+.roster-main .roster-mode .seg { padding: 3px; gap: 2px; border-radius: 8px; background: #edf1f6; }
+.roster-main .roster-mode .seg-btn {
+  min-height: 30px; height: auto; padding: 3px 14px; line-height: 1.35; font-size: .9rem;
+  color: var(--board-muted); font-weight: 600; white-space: nowrap; border-radius: 6px;
+}
+.roster-main .roster-mode .seg-pill { border-radius: 6px; background: var(--board-selected); box-shadow: none; }
+.roster-main .roster-mode .seg-btn[aria-pressed="true"]:not(:disabled) { color: white; background: transparent; }
+.roster-main .roster-mode .seg-btn[aria-pressed="true"]:focus-visible { outline-color: white; outline-offset: -4px; }
+.roster-main .roster-mode .roster-toggle { display: none; }
+.roster-main .plan-filters { flex: 1 1 26rem; max-width: 32rem; flex-wrap: nowrap; }
+.roster-main .roster-options, .roster-options label, .roster-size, .roster-main .roster-legend,
+.roster-legend > span, .roster-results {
+  display: flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.roster-main .roster-options { gap: 15px; }
+.roster-options label { cursor: pointer; color: #31465d; font-weight: 500; }
+.roster-options input { width: 17px; height: 17px; margin: 0; cursor: pointer; accent-color: var(--board-selected); }
+.roster-main .roster-problems.has-problems {
+  color: var(--board-warn); background: #fffaf2; border-color: #e6c9a5;
+}
+.roster-main .roster-problems.has-problems:hover { background: #ffedcf; }
+.roster-size {
+  gap: 0; overflow: hidden; border: 1px solid #bccbda; border-radius: 7px;
+  color: #33465d; font-size: .85rem; text-align: center;
+}
+.roster-size button, .roster-results button, .roster-class, .roster-main .student-card {
+  padding: 0; border: 0; background: none; cursor: pointer; font: inherit;
+}
+.roster-size output { min-width: 5.5rem; font-weight: 500; }
+.roster-size button { width: 31px; height: 32px; font-size: 1.08rem; }
+.roster-size button:disabled { opacity: .45; cursor: default; }
+.roster-size button:hover:not(:disabled), .roster-results button:hover { background: #eaf2ff; }
+.roster-main .roster-legend { gap: 12px; font-size: .8rem; }
+.roster-legend > span { gap: 4px; }
+.roster-legend > span:last-child:not(:only-child) { padding-left: 12px; border-left: 1px solid var(--board-edge); }
+.roster-results {
+  flex: none; justify-content: space-between; padding: 3px var(--board-pad);
+  font-size: .84rem; color: #204b87; background: #f0f6ff; border-bottom: 1px solid var(--board-edge);
+}
+.roster-results button { padding: 4px 8px; border-radius: 5px; font-weight: 600; }
+
+/* 공통 줄을 공유해 이름이 여러 줄이어도 이웃 반의 행이 어긋나지 않는다. */
+.roster-main .class-board {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 7px var(--board-pad);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 78px 8px 5px;
+  scrollbar-color: #a8bacd transparent;
+  scrollbar-width: thin;
+  position: relative;
+  container: lanes / inline-size;
+  --lane-min: 12.9rem;
+  --row-min: max(1.66rem, calc(var(--name-size) + .66rem));
+}
+.roster-grid {
+  display: grid; grid-template-columns: repeat(var(--lanes), minmax(var(--lane-min), 1fr));
+  gap: 0 var(--board-gap); align-items: stretch;
+  width: max(100%, calc(var(--lanes) * (var(--lane-min) + var(--board-gap)) - var(--board-gap)));
+}
+.roster-main .class-board:not(.is-filtered) .roster-grid {
+  min-height: min(100%, calc(var(--lines) * 2.65rem + 4rem));
+}
+.roster-main .class-lane {
+  background: var(--surface); min-width: 0; border: 1px solid var(--board-edge);
+  border-radius: 8px; overflow: clip;
+}
+.roster-main .lane-body { display: contents; }
+@supports (grid-template-rows: subgrid) {
+  .roster-grid { grid-template-rows: max-content repeat(var(--lines), auto); }
+  .roster-main .class-lane {
+    display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr);
+  }
+}
+.roster-main .lane-head {
+  position: sticky; top: -7px; z-index: 2;
+  display: flex; flex-direction: column; background: #e7eef8; color: #203754;
+}
+.roster-class {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px;
+  min-height: 37px; width: 100%; padding: 5px 12px;
+  color: inherit; letter-spacing: -.02em; line-height: 1.3;
+}
+.roster-class:hover { background: #d9e7fc; color: #134d9c; }
+.roster-class .lane-title { font-size: 1.06rem; font-weight: 720; }
+.roster-class .lane-count { font-size: .835rem; font-weight: 530; }
+.roster-class .lane-gender { margin-left: auto; color: #465e7a; font-size: .8rem; font-weight: 450; white-space: nowrap; }
+.roster-main .lane-head .roster-move {
+  min-height: 26px; padding: 2px; margin: 0 7px 5px;
+  font-weight: 600; font-size: .8rem; color: var(--accent);
+}
+.roster-main .lane-more {
+  display: block; font-size: .835rem; padding: 10px 4px; text-align: center; color: var(--board-muted);
+}
+.roster-grid-row {
+  display: grid; width: 100%; min-width: 0; align-items: center; text-align: left;
+  --seat-col: 2.45rem; --score-col: 3.1rem; --grade-col: 2.1rem;
+  grid-template-columns: var(--seat-col) minmax(0,1fr) var(--score-col) var(--grade-col);
+  column-gap: 7px; padding-inline: 10px;
+}
+.roster-main .no-score .roster-grid-row { grid-template-columns: var(--seat-col) minmax(0,1fr) var(--grade-col); }
+.roster-main .roster-cols {
+  flex: 0 0 26px; margin-top: auto; min-height: 26px;
+  color: #4b617a; background: #f9fbfd; font-size: .77rem; font-weight: 550;
+  line-height: 1.3; border-bottom: 1px solid #dbe4ee;
+}
+.roster-score-label, .roster-main .card-score { text-align: right; }
+.roster-grade-label, .roster-main .card-grade { text-align: center; }
+.roster-main .student-card {
+  display: flex; align-items: center; width: 100%; min-width: 0;
+  min-height: var(--row-min); text-align: left; background: #fff;
+  color: var(--board-ink); font-weight: 450; line-height: 1.3; letter-spacing: -.012em;
+}
+.roster-main .student-card.is-even { background: #f5f8fb; }
+.roster-main .student-card.is-fifth { border-top: 1px solid #dbe3ed; }
+.roster-main .card-seat, .roster-main .card-score {
+  font-size: .84375rem; font-weight: 450; color: var(--board-muted); font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere; letter-spacing: 0;
+}
+.roster-main .card-seat.same-name { font-weight: 700; color: #274974; }
+.roster-main .card-person, .roster-main .card-flags {
+  display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 2px 5px; padding-block: 2px;
+}
+.roster-main .card-name {
+  min-width: 0; font-size: var(--name-size); font-weight: 640; letter-spacing: -.022em;
+  color: #132439; line-height: 1.32; word-break: keep-all; overflow-wrap: anywhere;
+}
+.roster-main .card-name.latin-name {
+  font-family: 'Segoe UI', 'Noto Sans KR', var(--font);
+  font-size: max(.82rem, calc(var(--name-size) - .075rem)); font-weight: 600;
+  line-height: 1.2; text-wrap: balance;
+}
+.roster-main :is(.card-flag, .mark-chip) {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; color: #485f7b; font-size: .74rem;
+  font-weight: 550; line-height: 1.3; margin: 0; border: 0; padding: 0; border-radius: 0; background: none;
+}
+.roster-main .card-flag.is-warning { color: var(--board-warn); }
+.roster-main :is(.card-flag, .mark-chip, .roster-legend) svg { flex: none; width: 15px; height: 15px; }
+.roster-main .card-grade {
+  background: transparent; border: 0;
+  font-family: 'Segoe UI', 'Noto Sans KR', sans-serif; font-size: .905rem; font-weight: 650;
+  color: #40536c; letter-spacing: -.015em;
+}
+.roster-main .card-grade:is(.g-m4,.g-m3,.g-m2,.g-m1) { color: #943e2d; }
+.roster-main .card-grade:is(.g-p1,.g-p2,.g-p3) { color: #146650; }
+.roster-main .card-grade.g-un { color: #62748c; font-weight: 450; }
+.roster-main .student-card.is-conflict { background: #fff3e2; }
+.roster-main .is-conflict .card-name { color: #713603; }
+.roster-main .student-card.is-remote { background: var(--warn-bg); }
+.roster-main .student-card:hover { background: #e8f1ff; }
+.roster-main .student-card.is-picked-a { background: #d9e9ff; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.roster-main .student-card.is-picked-b { background: var(--pick-b-soft); box-shadow: inset 0 0 0 1.5px var(--pick-b); }
+.roster-main .student-card.is-picked-a .card-name { color: #103d7d; }
+.roster-main .student-card.is-picked-b .card-name { color: var(--pick-b); }
+.roster-main .is-target:is(.class-lane, .student-card) { outline: 2px solid #bc6507; outline-offset: -2px; }
+.roster-main .student-card.is-target { background: var(--warn-bg); }
+.roster-main :is(.student-card,.roster-class,.roster-size button):focus-visible {
+  outline: 2px solid #1259c9; outline-offset: -2px;
+}
+
+/* 한 반 크게. 반 전환과 이동 미리보기는 서로 다른 버튼이다. */
+.roster-main .roster-tabs {
+  flex: none; display: flex; align-items: stretch; overflow-x: auto;
+  margin: 7px var(--board-pad) 0; border: 1px solid #c9d7e8; border-radius: 8px;
+  color: #364f6f; background: white; scrollbar-width: thin;
+}
+.roster-tabs .roster-class {
+  flex: 1 0 auto; width: auto; min-height: 44px; padding: 5px 12px; justify-content: center;
+  border-right: 1px solid #dce5ee;
+}
+.roster-tabs .roster-class:last-child { border: 0; }
+.roster-tabs .roster-class .lane-gender { margin-left: 4px; }
+.roster-tabs .roster-class[aria-pressed="true"] {
+  background: #e4efff; color: #134da5; box-shadow: inset 0 -3px var(--board-selected);
+}
+.roster-tabs [aria-pressed="true"] .lane-gender { color: inherit; }
+.roster-main .class-board.is-zoom {
+  --lane-min: 0px;
+  --board-gap: 14px;
+  --row-min: max(2.25rem, calc(var(--name-size) + .95rem));
+  scroll-padding-top: 44px;
+}
+.roster-main .is-zoom:not(.is-filtered) .roster-grid {
+  min-height: min(100%, calc(var(--lines) * 4.25rem + 2.15rem));
+}
+.roster-main .is-zoom .roster-cols {
+  min-height: 34px; background: #f3f7fc; color: #405873; font-size: .86rem;
+}
+.roster-main .is-zoom .card-name { line-height: 1.33; }
+.roster-main .is-zoom .card-grade { font-size: 1rem; }
+.roster-main .is-zoom .card-grade > span {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: min(100%, 2.38rem); min-height: 26px; border-radius: 6px; background: #ebf0f6;
+}
+.roster-main .is-zoom .card-grade:is(.g-m4,.g-m3,.g-m2,.g-m1) > span { background: #fcebe6; }
+.roster-main .is-zoom .card-grade:is(.g-p1,.g-p2,.g-p3) > span { background: #e3f3ed; }
+.roster-main .is-zoom .card-grade.g-un > span { background: transparent; }
+.roster-main .is-detail .roster-grid-row {
+  --seat-col: clamp(5.6rem,7cqi,8.125rem); --score-col: clamp(3.9rem,6cqi,6rem);
+  --grade-col: clamp(3rem,4cqi,5rem); --flag-col: clamp(6.5rem,9cqi,9.25rem);
+  grid-template-columns: var(--seat-col) minmax(0,1fr) var(--flag-col) var(--score-col) var(--grade-col);
+  column-gap: clamp(6px, .65cqi, 12px); padding-inline: clamp(12px,1.35cqi,28px);
+}
+.roster-main .is-detail.no-score .roster-grid-row {
+  grid-template-columns: var(--seat-col) minmax(0,1fr) var(--flag-col) var(--grade-col);
+}
+.roster-main .names-only .roster-grid-row { grid-template-columns: var(--seat-col) minmax(0,1fr); }
+.roster-main .is-detail :is(.card-flag,.mark-chip) { font-size: .86rem; gap: 5px; }
+.roster-main .is-detail :is(.card-flag,.mark-chip) svg { width: 17px; height: 17px; }
+.roster-main .is-detail :is(.card-seat,.card-score) { font-size: 1rem; }
+
+.class-board:not(.is-zoom) .roster-grid:has(> .class-lane:nth-child(7)) {
+  --lane-min: 10.9rem; --board-gap: 5px;
+}
+@container lanes (width < 1520px) {
+  .roster-main .roster-grid:has(> .class-lane:nth-child(7)) .roster-grid-row {
+    --seat-col: 2rem; --score-col: 2.5rem; --grade-col: 1.65rem;
+    padding-inline: 5px; column-gap: 3px;
+  }
+  .roster-grid:has(> .class-lane:nth-child(7)) .roster-class .lane-gender { font-size: .74rem; }
+}
+@container lanes (width < 1580px) {
+  .class-board:not(.is-zoom) .roster-grid-row {
+    --seat-col: 2.15rem; --score-col: 2.7rem; --grade-col: 1.8rem;
+    padding-inline: 7px; column-gap: 4px;
+  }
+  .class-board:not(.is-zoom) .roster-class { gap: 3px 6px; padding-inline: 8px; }
+  .roster-main .class-board:not(.is-zoom) .card-person { column-gap: 4px; }
+  .roster-main .class-board:not(.is-zoom) :is(.card-score,.card-seat,.lane-gender) { font-size: .8rem; }
+  .roster-main .class-board:not(.is-zoom) .latin-name { font-size: max(.82rem,calc(var(--name-size) - .12rem)); }
+}
+@container roster (width < 1330px) {
+  .roster-main .roster-mode .seg-btn { padding-inline: 9px; }
+  .roster-main .plan-filters { flex-basis: 21rem; max-width: 28rem; }
+  .roster-main .plan-main-head :is(.input,.btn) { padding-inline: 7px; font-size: .84rem; }
+  .roster-main .roster-options { gap: 9px; }
+  .roster-tabs .roster-class .lane-gender { display: none; }
+  .roster-main .roster-legend { display: none; }
+}
+@container roster (width < 1100px) {
+  .roster-main .plan-main-head { gap: 5px 12px; padding: 5px 8px; }
+  .roster-main .plan-filters { flex: 1 1 23rem; max-width: none; }
+  .roster-main .roster-options { flex: 1 0 auto; justify-content: flex-end; }
+  .roster-main .roster-tip { display: none; }
+  .roster-main .roster-actions { flex-wrap: wrap; gap: 4px; }
+  .roster-main .roster-results { white-space: normal; }
+}
+/* 검토 창을 옆에 붙인 PC는 보드 폭이 좁아져도 정렬과 검색을 노출한다. */
+@media (max-width: 980px), (max-height: 480px) {
+  .roster-main .roster-mode .roster-toggle { display: inline-flex; }
+  .roster-main .roster-mode { width: 100%; }
+  .roster-main .roster-toggle { margin-left: auto; }
+  .roster-main:not(.tools-open) :is(.plan-filters,.roster-options) { display: none; }
+}
+@container roster (width < 720px) {
+  .roster-main .plan-main-foot { padding: 5px 8px; gap: 4px; }
+  .roster-main .plan-main-foot [role="status"] { font-size: .775rem; }
+  .roster-main .roster-mode { gap: 5px; }
+  .roster-main .plan-main-head .roster-mode .btn,
+  .roster-main .roster-mode .seg-btn { font-size: .8rem; padding-inline: 7px; }
+  .roster-main .roster-mode .seg-btn { min-height: 29px; }
+  .roster-main .roster-tabs { margin-inline: 6px; }
+  .roster-tabs .roster-class { min-height: 43px; padding: 4px 8px; gap: 2px; flex-direction: column; }
+  .roster-tabs .roster-class .lane-title { font-size: .87rem; }
+  .roster-tabs .roster-class .lane-count { font-size: .74rem; }
+  .roster-main .class-board { padding-inline: 6px; --row-min: 2.35rem; }
+  .roster-main .roster-options { justify-content: space-between; width: 100%; flex-wrap: wrap; }
+  .roster-main .roster-size { gap: 0; font-size: .8rem; }
+  .roster-main .roster-size output { min-width: 4.65rem; }
+  .roster-main .roster-size button { width: 26px; }
+  .roster-main .is-zoom:not(.is-detail) .roster-grid-row {
+    padding-inline: 8px; column-gap: 5px; --seat-col: 2.4rem; --score-col: 3rem; --grade-col: 2rem;
+  }
+  .roster-main .plan-filters :is(.input,select) { min-width: 0; }
+  .roster-main .plan-filters input[type="search"] { flex: 1 1 6rem; }
+}
+@container roster (width < 520px) {
+  .roster-main .plan-filters { width: 100%; flex-wrap: wrap; }
+  .roster-main .plan-filters input[type="search"] { flex: 1 0 100%; }
+  .roster-main .plan-filters select { flex: 1; }
+  .roster-main .roster-options { font-size: .79rem; gap: 5px; }
+  .roster-main .plan-main-head .roster-options .roster-problems { font-size: .78rem; padding: 3px 6px; gap: 3px; }
+  .roster-main .roster-actions { flex: 1 0 auto; }
+  .roster-main .roster-mode { flex-wrap: wrap; }
+  .roster-main .roster-mode .seg-btn span { display: none; }
+  .roster-main .plan-main-head .roster-mode .btn, .roster-main .roster-mode .seg-btn { padding-inline: 6px; }
+  .roster-main .roster-mode .seg { min-width: 0; }
+  .roster-main .plan-main-foot [role="status"] { flex-basis: 100%; }
+  .roster-main .plan-main-foot { max-height: 28dvh; overflow: auto; }
+}
+@media (max-height: 535px) {
+  .roster-main .plan-main-head { max-height: 42dvh; overflow: auto; }
+  .plan-focused .roster-main .plan-main-foot { max-height: 24dvh; overflow: auto; }
+  .roster-main .roster-tabs { margin-top: 4px; }
+}
+@media (forced-colors: active) {
+  .roster-main [aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

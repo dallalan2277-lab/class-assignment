@@ -93,6 +93,16 @@ test('반편성 정렬: 등급·석차·성적, 빈 값은 뒤로, 같은 값은
   assert.deepEqual(numbers('score', 'score'), [4, 2, 3, 5, 1]);
 });
 
+test('명단 이름순은 동명이인을 이전 반과 번호 순서로 구분한다', () => {
+  const rows = [
+    { name: '나예시', prevClass: 1, number: 1 },
+    { name: '가예시', prevClass: 2, number: 2 },
+    { name: '가예시', prevClass: 1, number: 3 },
+    { name: '가예시', prevClass: 1, number: 2 },
+  ];
+  assert.deepEqual(rows.sort(planComparator('name')).map((s) => s.number), [2, 3, 2, 1]);
+});
+
 test('학생 표시: 다문화·특수반은 켬/끔이고, 표시가 없는 예전 학생도 맞는 값이다', () => {
   assert.deepEqual(MARKS.map((m) => m.label), ['다문화', '특수반']);
   assert.ok(MARKS.every((m) => m.key.length <= 20 && !FIELD_KEYS.includes(m.key)));

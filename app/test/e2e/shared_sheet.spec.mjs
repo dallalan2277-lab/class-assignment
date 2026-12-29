@@ -98,9 +98,13 @@ async function typeCell(page, id, field, text) {
 }
 async function saveState(page) { return page.getAttribute('[data-save-state]', 'data-save-state'); }
 /** 탭 바꾸기("학생 입력" = input / "반편성 결과" = plan). 주소 해시도 따라 바뀐다. */
-async function gotoTab(page, tab) {
+async function gotoTab(page, tab, { overview = true } = {}) {
   await page.click(`#tab-${tab}`);
   await page.waitForSelector(`[data-tab="${tab}"]`, { timeout: T });
+  // 기존 시나리오는 반별 통계와 담당자 도구를 펼친 상태에서 진행한다.
+  if (tab === 'plan' && overview && await page.locator('.plan-focused .plan-focus').isVisible()) {
+    await page.locator('.plan-focus').click();
+  }
 }
 
 // ── 새 화면 틀(2026-12-18: 한 줄 머리 · 담당자 도구 서랍 · 편성 기준 서랍 · 내보내기 대화상자 · 보드/표 전환)에 맞춘 도우미 ──
@@ -159,6 +163,11 @@ async function showPlanTable(page) {
 /** 반편성 결과 오른쪽 검토 판의 칸 고르기("문제" / "옮기기" / "자동 편성"). */
 async function showSide(page, name) {
   const b = UI.sideTab(page, name);
+  if (!await b.isVisible()) {
+    await page.locator('.plan-main, .plan-review-tools').getByRole('button', {
+      name: name === '자동 편성' ? '자동 편성 결과' : name, exact: true,
+    }).click();
+  }
   if (await b.getAttribute('aria-pressed') !== 'true') await b.click();
 }
 /** 확인 창(.modal)의 단추 누르기. */
@@ -495,6 +504,40 @@ async function main() {
     const rels = await serverRelations();
     check(rels.length >= 4, 'A·B 같은 표 136명, 가상 관계가 함께 들어감', `관계 ${rels.length}건`);
     await s2.pB.evaluate(() => { window.__noReload = 'B-2'; });
+  });
+
+  await runner.scenario('반편성 — 전체 명단에서 반 제목으로 확대하고 선택·정렬·검색을 유지한다', async () => {
+    const page = s2.pA;
+    const before = await serverStudents();
+    const assigned = (list) => list.map((s) => [s.id, s.newClass]).sort(([a], [b]) => a.localeCompare(b));
+    await gotoTab(page, 'plan', { overview: false });
+    const board = page.locator('.plan-focused .class-board');
+    const card = board.locator('.student-card');
+    check(await card.count() === 136 && !await page.locator('.roster-tabs').count(), '기본 화면은 모든 반의 명단');
+    const id = await card.first().getAttribute('data-plan-id');
+    const who = before.find((s) => s.id === id);
+    await card.first().click();
+    await board.locator(`[data-zoom-class="${who.newClass}"]`).click();
+    const one = page.locator('.roster-tabs');
+    check(await card.count() === before.filter((s) => s.newClass === who.newClass).length &&
+      await board.locator('.is-picked-a').count() === 1, '반 제목은 배정하지 않고 선택한 학생의 반만 확대');
+    await one.locator('[aria-pressed="false"]').first().click();
+    check(await page.locator('.plan-main-foot .roster-move').isVisible(), '다른 반을 열어도 학생 선택을 유지');
+    await page.getByRole('button', { name: '선택 해제', exact: true }).click();
+    const sort = page.getByLabel('정렬', { exact: true });
+    await sort.selectOption('name');
+    const search = page.getByLabel('학생 검색', { exact: true });
+    await search.fill(`${who.prevClass}-${who.number}`);
+    await board.locator(`[data-plan-id="${id}"]`).waitFor();
+    await page.getByLabel('이름만 보기').check();
+    check(!await board.locator('.card-score, .card-grade').count(), '이름만 보기에는 등급·석차를 표시하지 않음');
+    await page.getByLabel('이름만 보기').uncheck();
+    await page.locator('.plan-main [aria-label="보기 방식"]').getByRole('button', { name: '보드', exact: true }).click();
+    check(await card.count() === 1 && await sort.inputValue() === 'name', '전체 보드에 검색·정렬 유지');
+    await page.locator('.roster-results button').click();
+    check(await card.count() === 136 && JSON.stringify(assigned(before)) === JSON.stringify(assigned(await serverStudents())),
+      '반 확대·전환·표시 변경은 공동 배정을 건드리지 않음');
+    await gotoTab(page, 'input');
   });
 
   await runner.scenario('반편성 — 가상 명단의 석차, 새 반 안 정렬과 입력 탭 숨김 연동', async () => {
@@ -975,6 +1018,7 @@ async function main() {
     check(!await page.getByTestId('plan-ok').count() && await problems.locator('[data-code="EMPTY_CLASS"]').count() === 2, '빈 반 두 개는 꼭 고칠 문제');
     await problems.locator('[data-code="EMPTY_CLASS"]').last().click();
     await page.locator('.class-lane.is-target[data-class-no="7"]').waitFor({ timeout: T });
+    await showSide(page, '문제');
     await problems.locator('[data-code="CAPACITY_VIOLATION"]').first().click();
     await page.locator('.class-lane.is-target:not([data-class-no="7"])').first().waitFor({ timeout: T });
     const related = new Set((await serverRelations()).flatMap(r => r.members));
@@ -982,12 +1026,16 @@ async function main() {
     const a = free[0], b = free.find(r => r.newClass !== a.newClass && r.gender === a.gender);
     const card = r => page.locator(`.student-card[data-plan-id="${r.id}"]`);
     await card(a).click();
+    if (!await page.locator('.preview-box').isVisible()) await page.locator('.roster-actions').getByText('미리 보기').click();
     await page.locator('.preview-box select').selectOption('7');
     check(await page.locator('.verdict-badge').innerText() === '문제 해결' && !(await page.locator('.preview-box').innerText()).includes('참고 ·'), '빈 반 이동 미리 보기와 보정 안내 숨김');
+    await closeOverlay(page, '.sheet-drawer[aria-label="반편성 검토"]');
     await card(b).click();
     check((await page.locator('.preview-box').innerText()).includes('맞교환') && !await page.locator('.preview-box .plan-note').count(), '재편성 전 맞교환 미리 보기');
     await page.locator('.preview-box').getByText('취소').click();
 
+    // 7개 반의 명단은 검토 창이 서랍으로 뜬다. 여러 차례 결과를 대조할 때는 양쪽이 뜨는 표를 사용한다.
+    await showPlanTable(page);
     await run.click();
     await modal.locator('button:focus').waitFor();
     check(await modal.locator('button:focus').innerText() === '취소' && await level('절충').getAttribute('aria-pressed') === 'true'

@@ -6,7 +6,7 @@ import { ConfirmModal } from '../components/common.jsx';
 import { PlanActionBar, useAutoAssign } from './PlanOwner.jsx';
 import { ClassBalanceTable, PlanKpis, PlanMain } from './PlanBoard.jsx';
 import { PlanSidePanel } from './PlanSidePanel.jsx';
-import { jumpToRows, readPlanView, readScorePref, relationsByStudent, studentLabel, useMedia, writePlanView } from './shared.jsx';
+import { jumpToRows, readPlanView, readScorePref, relationsByStudent, studentLabel, writePlanView } from './shared.jsx';
 import { useDocked } from './shell.jsx';
 
 function calculate(sheet, selection, bundles) {
@@ -27,18 +27,18 @@ export function PlanTab({
   jump, clearJump, selectedId, setSelectedId, practice, offline, goInput, openImport, auto, setAuto, onToast,
 }) {
   const { plan, settings } = analysis;
+  const [mode, setMode] = useState(() => readPlanView() ?? 'board');
+  const [zoom, setZoom] = useState(null);
+  // 배정 전에는 편성 도구를 먼저 보여 주고, 배정한 명단은 넓게 펼쳐 시작한다.
+  const [focusList, setFocusList] = useState(() => !!plan.assigned);
   const desktop = useDocked();
-  const wide = useMedia('(min-width: 1280px)', false);
-  const [preference, setPreference] = useState(readPlanView);
-  const mode = preference ?? (settings.classCount <= 7 && wide ? 'board' : 'table');
-  const [focusList, setFocusList] = useState(false);
-  const focused = desktop && mode === 'board' && focusList;
-  // 여러 반을 비교할 때는 검토 창을 필요할 때만 열어 명단 폭을 확보한다.
-  const compare = desktop && mode === 'board' && (focused || settings.classCount >= 7);
+  const focused = mode === 'board' && focusList;
+  // 7개 반 이상은 현황을 펼쳐도 비교할 수 있도록 검토 창을 서랍으로 유지한다.
+  const compare = mode === 'board' && (focused || (desktop && settings.classCount >= 7));
   const docked = desktop && !compare;
   const [query, setQuery] = useState('');
   const [planCls, setPlanCls] = useState('all');
-  const [order, setOrder] = useState('seat');
+  const [order, setOrder] = useState(() => mode === 'board' ? 'gradeLow' : 'seat');
   const [scorePref] = useState(readScorePref);
   const [pending, setPending] = useState(null);
   const [filter, setFilter] = useState(null);
@@ -107,12 +107,11 @@ export function PlanTab({
     if (choice.a && choice.a === selectedId) setSelectedId?.(null);
     setChoice({}); setError(''); setOpen(false);
   };
-  const changeView = (value) => {
-    if (value !== 'board') setFocusList(false);
-    setPreference(value); writePlanView(value);
-  };
+  const changeView = (value) => { setZoom(null); setMode(value); writePlanView(value); };
   const onGo = (target) => {
     setOpen(false);
+    // 문제 목록에는 여러 반이 함께 올 수 있으므로 모든 대상을 보드에 다시 그린다.
+    setZoom(null);
     setQuery('');
     setPlanCls('all');
     setPending({ ...target });
@@ -250,11 +249,6 @@ export function PlanTab({
   );
 
   const common = { analysis, selection, bundles, relBy, preview, move, clear, offline, busy: busy || auto.applying, undo };
-  const reviewTools = !docked && <div class="row plan-review-tools">
-    <button type="button" class="btn" onClick={() => showProblems(null)}>문제</button>
-    <button type="button" class="btn" onClick={() => show('move')}>옮기기</button>
-    {isOwner && <button type="button" class="btn" onClick={showAuto}>자동 편성 결과</button>}
-  </div>;
   return (
     <div class={`plan-tab${compare ? ' plan-compare' : ''}${focused ? ' plan-focused' : ''}`} data-tab="plan">
       {(!focused || offline || auto.running || control.dialog) &&
@@ -264,11 +258,16 @@ export function PlanTab({
         {plan.assigned === 0 && <p class="small muted" data-screen="plan-unassigned">아직 새 반이 정해진 학생이 없습니다. {isOwner ? '편성 기준을 확인하고 자동 편성을 시작하거나 직접 배정하세요.' : '담당 선생님이 편성하면 여기에 나타납니다.'}</p>}
         <ClassBalanceTable analysis={analysis} anyScore={showScore} onGo={onGo} />
       </div>
-      {!desktop && reviewTools}
-      <div class="plan-workspace" style={desktop ? { minHeight: '11rem' } : { height: '75dvh', gridTemplateRows: 'minmax(0, 1fr)' }}>
+      {!desktop && !focused && <div class="row plan-review-tools">
+        <button type="button" class="btn" onClick={() => showProblems(null)}>문제</button>
+        <button type="button" class="btn" onClick={() => show('move')}>옮기기</button>
+        {isOwner && <button type="button" class="btn" onClick={showAuto}>자동 편성 결과</button>}
+      </div>}
+      <div class="plan-workspace" style={desktop || focused ? { minHeight: '11rem' } : { height: '75dvh', gridTemplateRows: 'minmax(0, 1fr)' }}>
         <PlanMain {...common} {...{ mode, changeView, planCls, setPlanCls, order, setOrder, showScore, query, setQuery, rows, flashes, who, pick, changeCell, warnings }}
-          compare={compare} reviewTools={compare && reviewTools} focused={focused}
-          toggleFocus={desktop && mode === 'board' ? () => setFocusList(!focused) : null}
+          {...{ zoom, setZoom, compare, focused, isOwner, showAuto }}
+          toggleOverview={() => setFocusList(!focused)}
+          openProblems={() => showProblems(null)}
           openPreview={docked ? null : () => show('move')}
           targetClass={pending?.classNos?.[0]} />
         <PlanSidePanel {...common} {...{ tab, docked, open, filter, showProblems, onGo, begin, gather, operation, apply,

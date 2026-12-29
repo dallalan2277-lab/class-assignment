@@ -230,6 +230,7 @@ export const sortStudents = (list) => list.slice().sort(compareStudents);
 
 /** 새 반 안에서만 쓰는 표시 순서. 빈 값은 양방향 모두 마지막에 둔다. */
 export function planComparator(order, scoreKind) {
+  if (order === 'name') return (a, b) => (a.name || '').localeCompare(b.name || '', 'ko') || compareStudents(a, b);
   if (order === 'score') {
     const direction = scoreKind === 'rank' ? 1 : -1;
     return (a, b) => nullLast(a.score, b.score, direction) || compareStudents(a, b);

@@ -1,12 +1,13 @@
 import { Fragment } from 'preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { planComparator } from '../../collab/cells.mjs';
 import { decideCellKey } from './gridKeys.mjs';
 import { problemCounts } from '../../collab/analysis.mjs';
 import { duplicateNameSet, filterInputStudents, markLabels } from '../../collab/derived.mjs';
 import { fmt1, fmtGrade, GRADES_ASC, GradeToken, SlidingSeg } from '../components/common.jsx';
 import { academicMeanLabel } from '../state/teacherText.mjs';
-import { classOptions, gradeClass, gradeLabel, seatText, studentLabel, useStableGroups, useTyping } from './shared.jsx';
+import { ClassBoard, BoardIcon, BoardLegend, canMoveTo, MoveHere } from './RosterBoard.jsx';
+import { classOptions, gradeClass, seatText, useStableGroups, useTyping } from './shared.jsx';
 
 export function PlanKpis({ analysis, onShow }) {
   const { plan, total } = analysis;
@@ -138,130 +139,162 @@ function groupRows(items, k, includeEmpty, order, scoreKind) {
     .map(([key, students]) => ({ key, students, label: key === 'none' ? '미배정' : key > k ? `새 ${key}반(범위 밖)` : classText(key) }));
 }
 
-export function PlanMain({ mode, changeView, planCls, setPlanCls, query, setQuery, rows, analysis, selection, clear, openPreview, order, setOrder, showScore, reviewTools, focused, toggleFocus, ...props }) {
-  const scoreKind = showScore ? analysis.settings.scoreKind : null;
+export function PlanMain({
+  mode, changeView, planCls, setPlanCls, query, setQuery, rows, analysis, selection, clear,
+  openPreview, order, setOrder, showScore, zoom, setZoom, compare, focused, toggleOverview,
+  openProblems, showAuto, isOwner, ...props
+}) {
   const options = classOptions(analysis.input.classes);
   const cls = options.some((o) => o.value === planCls) ? planCls : 'all';
   const { items } = useMemo(() => filterInputStudents(rows, { range: cls, query }), [rows, cls, query]);
   const { a, b, target } = selection;
   const label = (s) => `${s.name || seatText(s)} · ${classText(s.newClass)}`;
   const hint = selection.hint || (props.bundles.get(a?.id)?.incomplete
-    ? '배정된 학생이나 반 머리의 ‘여기로 옮기기’를 눌러 반을 고르세요.'
+    ? '옮길 반을 고른 뒤 ‘여기로 옮기기’를 눌러 미리 보세요.'
     : '다른 반 학생을 눌러 맞교환하거나 옮길 반을 고르세요.');
   const k = analysis.settings.classCount;
+  const board = mode === 'board';
+  const scoreKind = showScore ? analysis.settings.scoreKind : null;
+  const [plain, setPlain] = useState(false);
+  const [sizes, setSizes] = useState({ all: 16, one: 20 });
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const boardRef = useRef(null);
+  const scroll = useRef({ top: 0, left: 0 });
+  const lastClass = useRef(null);
+  const groups = useMemo(() => {
+    if (!board) return [];
+    const matches = new Set(items.map((s) => s.id));
+    return groupRows(rows, k, true, order, scoreKind).map((group) => ({
+      ...group, total: group.students.length, students: group.students.filter((s) => matches.has(s.id)),
+    }));
+  }, [board, rows, k, order, scoreKind, items]);
+  const current = groups.find((group) => group.key === zoom);
+  const sizeKey = current ? 'one' : 'all';
+  const size = sizes[sizeKey];
+  const filtered = !!query.trim() || cls !== 'all';
+  const firstMatch = groups.find((g) => g.students.length);
+  const zoomTo = (key) => {
+    if (!current && key != null) {
+      const el = boardRef.current;
+      if (el) scroll.current = { top: el.scrollTop, left: el.scrollLeft };
+    }
+    if (key != null) lastClass.current = key;
+    setZoom(key);
+  };
+  const view = (next) => {
+    if (next === 'one') {
+      if (current) return;
+      const selected = groups.find((g) => g.students.some((s) => s.id === a?.id));
+      const last = groups.find((g) => g.key === lastClass.current && (!filtered || g.students.length));
+      zoomTo((selected || last || firstMatch || groups[0]).key);
+    } else if (next === 'board' && board) zoomTo(null);
+    else changeView(next);
+  };
+
+  // 검색 결과가 다른 반에만 있으면 그 반을 열되, 사용자가 이후 빈 반을 고르는 것은 허용한다.
+  useLayoutEffect(() => {
+    if (boardRef.current) boardRef.current.scrollTop = 0;
+    if (current && filtered && !current.students.length && firstMatch) zoomTo(firstMatch.key);
+    if (!current && boardRef.current) {
+      const col = boardRef.current.querySelector('.class-lane:has(.student-card)');
+      boardRef.current.scrollLeft = filtered && col ? col.offsetLeft - 8 : 0;
+    }
+  }, [query, cls]);
+  useLayoutEffect(() => {
+    if (zoom != null && !current) setZoom(null);
+  }, [zoom, current?.key]);
+  useLayoutEffect(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    if (current) {
+      el.scrollTo(0, 0);
+      const tab = el.parentElement.querySelector('.roster-tabs [aria-pressed="true"]');
+      tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!document.activeElement?.matches('input,select')) tab?.focus({ preventScroll: true });
+    } else if (lastClass.current != null) {
+      el.scrollTo(scroll.current.left, scroll.current.top);
+      const title = el.querySelector(`[data-zoom-class="${lastClass.current}"]`);
+      if (!document.activeElement?.matches('input,select')) title?.focus({ preventScroll: true });
+    }
+  }, [current?.key]);
+  const single = !!current;
+  const problemCount = analysis.plan.problems.hard.length;
+  const viewOptions = [
+    { value: 'board', label: <><span aria-hidden="true">전체 </span>보드</>, title: '전체 반 한눈에 보기' },
+    ...(board ? [{ value: 'one', label: '한 반 크게' }] : []),
+    { value: 'table', label: '표' },
+  ];
+  const active = current?.key;
+  const canMoveHere = current && canMoveTo(active, selection, props.bundles, analysis);
+  const changeSize = (step) => setSizes((prev) => ({ ...prev, [sizeKey]: prev[sizeKey] + step }));
   return (
-    <section class="plan-main" aria-label="새 반별 학생">
+    <section class={`plan-main${board ? ' roster-main' : ''}${toolsOpen ? ' tools-open' : ''}`} aria-label="새 반별 학생"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+        if (toolsOpen) setToolsOpen(false);
+        else if (single && !e.target.matches('input, select')) zoomTo(null);
+      }}>
       <div class="plan-main-head">
-        <div class="row">
-          <h3>새 반별 학생</h3>
-          <SlidingSeg aria-label="보기 방식" value={mode} onChange={changeView}
-            options={[{ value: 'board', label: '보드' }, { value: 'table', label: '표' }]} />
-          {toggleFocus && <button type="button" class="btn plan-focus" aria-pressed={focused} onClick={toggleFocus}>
-            {focused ? '집중 해제' : '명단 집중'}
-          </button>}
+        <div class="row roster-mode">
+          {!board && <h3>새 반별 학생</h3>}
+          <SlidingSeg aria-label="보기 방식" value={single ? 'one' : mode} onChange={view} options={viewOptions} />
+          {board && <button type="button" class="btn roster-overview plan-focus" aria-expanded={!focused}
+            title={focused ? '반별 균형과 편성 도구 펼치기' : '넓은 화면에서 학생 명단만 보기'}
+            onClick={toggleOverview}>{focused ? (isOwner ? '현황·편성' : '반별 현황') : '명단 집중'}</button>}
+          {board && <button type="button" class="btn roster-toggle" aria-expanded={toolsOpen}
+            onClick={() => setToolsOpen(!toolsOpen)}>{toolsOpen ? '닫기' : '검색·설정'}</button>}
         </div>
-        {reviewTools}
         <div class="row plan-filters">
           <input class="input" type="search" aria-label="학생 검색" placeholder="이름 또는 2-15" value={query}
-            style={{ width: '10rem' }} onInput={(e) => setQuery(e.currentTarget.value)} />
+            style={{ width: '10rem' }} onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) setToolsOpen(false); }} />
           <select class="input" aria-label="이전 반으로 거르기" style={{ width: 'auto' }} value={String(cls)}
             onChange={(e) => setPlanCls(options[e.currentTarget.selectedIndex].value)}>
             {options.map((o) => <option key={o.value} value={String(o.value)}>{o.value === 'all' ? '이전 반 전체' : o.label}</option>)}
           </select>
           <select class="input" aria-label="정렬" style={{ width: 'auto' }} value={order} onChange={(e) => setOrder(e.currentTarget.value)}>
             <option value="seat">이전 반·번호순</option>
+            <option value="name">이름순</option>
             <option value="gradeHigh">등급 높은 순</option>
             <option value="gradeLow">등급 낮은 순</option>
             {scoreKind && <option value="score">{scoreKind === 'rank' ? '석차 앞선 순' : '성적 높은 순'}</option>}
           </select>
         </div>
+        {board && <div class="roster-options">
+          {compare && <button type="button" class={`btn roster-problems${problemCount ? ' has-problems' : ''}`}
+            onClick={openProblems} aria-label="문제" title="꼭 고칠 문제와 되도록 지킬 조건 확인">
+            {problemCount > 0 && <BoardIcon kind="문제" />} 문제 {problemCount}건
+          </button>}
+          <label><input type="checkbox" checked={plain} onChange={(e) => setPlain(e.currentTarget.checked)} /> 이름만 보기</label>
+          <div class="roster-size" role="group" aria-label="이름 크기">
+            <button type="button" aria-label="이름 작게" disabled={size <= (single ? 17 : 14)} onClick={() => changeSize(-1)}>−</button>
+            <output>이름 크기 <b>{size}</b></output>
+            <button type="button" aria-label="이름 크게" disabled={size >= (single ? 25 : 21)} onClick={() => changeSize(1)}>+</button>
+          </div>
+        </div>}
       </div>
-      {mode === 'board'
-        ? <ClassBoard {...props} order={order} scoreKind={scoreKind} rows={rows} analysis={analysis} items={items} selection={selection} />
+      {board && filtered && <div class="roster-results" role="status">
+        <span>{items.length ? `검색 결과 ${items.length}명` : '조건에 맞는 학생이 없습니다.'}</span>
+        <button type="button" onClick={() => { setQuery(''); setPlanCls('all'); }}>조건 지우기</button>
+      </div>}
+      {board
+        ? <ClassBoard {...props} {...{ rows, analysis, selection, groups, current, zoomTo, boardRef, plain, size, filtered, scoreText, scoreKind }} />
         : <PlanTable {...props} order={order} scoreKind={scoreKind} k={k} rows={rows} list={items} hasBase={rows.some((s) => Number.isInteger(s.baseClass))} />}
       <div class="plan-main-foot">
         <span role="status">
-          {items.length !== rows.length && <strong>검색 결과 {items.length}명 · </strong>}
+          {!board && items.length !== rows.length && <strong>검색 결과 {items.length}명 · </strong>}
           {a ? <>{label(a)}{b ? ` ↔ ${label(b)}` : target ? ` → ${classText(target)}` : ` 선택됨 · ${hint}`}</>
-            : mode === 'board' ? '학생을 선택하면 이동이나 맞교환 결과를 미리 볼 수 있습니다.' : '새 반을 고르면 모든 선생님 화면에 바로 반영됩니다.'}
+            : board ? <><span class="roster-tip">{single ? '전체 보드를 누르면 모든 반이 보입니다.' : '반 제목을 누르면 한 반이 크게 보입니다.'} </span>학생을 선택하면 이동·맞교환을 미리 볼 수 있습니다.</> : '새 반을 고르면 모든 선생님 화면에 바로 반영됩니다.'}
         </span>
-        {a && <div class="row">
-          {openPreview && <button type="button" class="btn" onClick={openPreview}>미리 보기</button>}
-          <button type="button" class="btn" onClick={clear}>선택 해제</button>
+        {board && !a && !plain && <BoardLegend single={single} />}
+        {(a || compare) && <div class="row roster-actions">
+          {canMoveHere && <MoveHere to={active} move={props.move} />}
+          {openPreview && <button type="button" class="btn" onClick={openPreview}>{a ? '미리 보기' : '옮기기'}</button>}
+          {a && <button type="button" class="btn" onClick={clear}>선택 해제</button>}
+          {compare && isOwner && !a && <button type="button" class="btn" onClick={showAuto}>자동 편성 결과</button>}
         </div>}
       </div>
     </section>
-  );
-}
-
-export function ClassBoard({ rows, items, analysis, bundles, relBy, selection, pick, move, preview, flashes, who, order, scoreKind, compare }) {
-  const { a, b } = selection;
-  const k = analysis.settings.classCount;
-  const groups = useMemo(() => groupRows(rows, k, true, order, scoreKind), [rows, k, order, scoreKind]);
-  const matches = new Set(items.map((s) => s.id));
-  const hard = new Set(analysis.plan.problems.hard.flatMap((p) => p.studentIds));
-  const duplicates = duplicateNameSet(rows);
-  return (
-    <div class="class-board" style={compare ? { '--lane-rows': Math.max(1, ...groups.map((g) => g.students.length)) } : undefined}>
-      {groups.map(({ key, label, students }) => {
-        const stat = analysis.plan.classes[key - 1];
-        const after = preview?.classes[key]?.after;
-        const canMove = a && !b && stat && (a.newClass !== key || bundles.get(a.id)?.split || bundles.get(a.id)?.incomplete);
-        return (
-          <section class="class-lane" key={key} data-class-no={key} aria-label={label}>
-            <div class="lane-head" data-class-no={key} style={{ flexWrap: 'wrap', gap: '3px', paddingInline: 'var(--sp-2)' }}>
-              <span class="lane-title">{label}</span>
-              {(!compare || !canMove) && <span class="lane-count">{students.length}{after && after.size !== students.length && ` → ${after.size}`}명
-                {stat && ` · 남${stat.M} 여${stat.F}`}</span>}
-              {canMove && <button type="button" class="btn" aria-label={`여기로 옮기기 · 새 ${key}반`}
-                style={{ width: compare ? 'auto' : '100%', minHeight: '28px', fontSize: 'var(--fs-sm)' }} onClick={() => move(key)}>여기로 옮기기</button>}
-            </div>
-            <div class="lane-body">
-              {students.map((s) => {
-                const conflict = hard.has(s.id);
-                const fixed = relBy.get(s.id)?.some((r) => r.type === 'fixed');
-                const bundle = bundles.get(s.id)?.size > 1;
-                const changed = s.baseClass != null && s.newClass !== s.baseClass;
-                const flags = [conflict && '!', fixed && '고정', bundle && '묶음', changed && '변경'].filter(Boolean);
-                const picked = a?.id === s.id ? 'is-picked-a' : b?.id === s.id ? 'is-picked-b' : '';
-                const flash = flashes[`${s.id}:newClass`];
-                const cls = ['student-card', picked, conflict ? 'is-conflict' : changed ? 'is-moved' : '',
-                  !matches.has(s.id) && 'is-dim', flash && 'is-remote'].filter(Boolean).join(' ');
-                const marks = markLabels(s, duplicates);
-                const sameName = marks.includes('동명이인');
-                const score = scoreText(s.score, scoreKind);
-                const scoreEl = score && <span class="card-score">{score}</span>;
-                const flagEls = flags.map((flag) => <span class="card-flag" key={flag}>{flag}</span>);
-                const inlineMark = compare && flags.length === 1;
-                const title = [studentLabel(s), ...marks, gradeLabel(s.grade), score && `${scoreKind === 'rank' ? '석차' : '성적'} ${score}`,
-                  ...flags.map((f) => f === '!' ? '꼭 고칠 문제' : f),
-                  flash && `${who(flash.by)} 선생님이 수정`].filter(Boolean).join(' · ');
-                return (
-                  <button type="button" key={s.id} data-plan-id={s.id} class={cls} aria-pressed={!!picked} title={title}
-                    aria-label={title} onClick={() => pick(s.id)} style={{ scrollMarginTop: '4rem', flexDirection: 'column',
-                      justifyContent: 'center', gap: '2px',
-                      background: flash && !picked ? 'var(--warn-bg)' : undefined }}>
-                    <span class="card-top">
-                      <span class="card-seat" style={{ fontWeight: sameName ? 700 : undefined }}>{s.prevClass ?? '?'}-{s.number ?? '?'}</span>
-                      <span class="card-name" title={studentLabel(s)}>{s.name || '(이름 없음)'}</span>
-                      {inlineMark && flagEls}
-                      {compare && scoreEl}
-                      <span class={`card-grade ${gradeClass(s.grade)}`} title={gradeLabel(s.grade)}>{s.grade == null ? '—' : fmtGrade(s.grade)}</span>
-                    </span>
-                    {((!compare && score) || (!inlineMark && flags.length > 0) || marks.length > 0) && <span class="card-flags">
-                      {!compare && scoreEl}
-                      {!inlineMark && flagEls}
-                      {marks.map((mark) => <span class="mark-chip" key={mark}>{mark}</span>)}
-                    </span>}
-                  </button>
-                );
-              })}
-              {!students.length && <span class="lane-more">배정된 학생 없음</span>}
-            </div>
-          </section>
-        );
-      })}
-    </div>
   );
 }
 
